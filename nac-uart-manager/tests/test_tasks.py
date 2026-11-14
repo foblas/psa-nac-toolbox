@@ -55,15 +55,17 @@ def test_enable_ssh_plan_and_copy_toggle(tmp_path):
     values, errors = coerce_values(task, raw)
     assert errors == {}
     plans = task.plans(values, _runner())
-    assert [s.action_id for s, _ in plans] == ["transfer_dropbear", "fw_add_port", "svc_dropbear"]
-    fw_cmds = " ".join(plans[1][1].nac_commands)
+    assert [s.action_id for s, _ in plans] == ["transfer_dropbear", "svc_dropbear", "fw_add_port"]
+    fw_cmds = " ".join(plans[2][1].nac_commands)
     assert "--dport 2222" in fw_cmds and "192.168.100.3" in fw_cmds
-    assert "-p 2222" in " ".join(plans[2][1].nac_commands)
+    assert "-p 2222" in " ".join(plans[1][1].nac_commands)
+    copy_cmds = " ".join(plans[0][1].nac_commands)
+    assert "--dport 9001" in copy_cmds and "(during copy only)" in copy_cmds and "(closed after copy)" in copy_cmds
     assert task.danger() == DangerLevel.MEDIUM
     assert "ssh -p 2222 root@192.168.100.29" in task.success_hint(values)
 
     values["copy_binary"] = False
-    assert [s.action_id for s in task.active_steps(values)] == ["fw_add_port", "svc_dropbear"]
+    assert [s.action_id for s in task.active_steps(values)] == ["svc_dropbear", "fw_add_port"]
 
 
 def test_enable_ssh_missing_binary_is_a_form_error(tmp_path):

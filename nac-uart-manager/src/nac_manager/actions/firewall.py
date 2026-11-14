@@ -13,7 +13,96 @@ from nac_manager.models import (
     JournalEntry,
     Reversibility,
 )
+from nac_manager.shell.command_runner import CommandRunner
 from nac_manager.shell.quoting import validate_ip, validate_port
+
+
+# --- Port rule helpers -------------------------------------------------------
+# A "port rule" is the INPUT+OUTPUT pair that lets one PC talk to one TCP
+# port on the NAC. iptables prints rules in canonical form
+# (`-A INPUT -s 1.2.3.4/32 -i unifi0 -p tcp -m tcp --dport 22 -j ACCEPT`),
+# so rules are compared by their fields, never by the text we inserted.
+
+def port_rule_specs(iface: str, ip: str, port: int) -> dict[str, str]:
+    """iptables rule specs (without -I/-D/chain) keyed by chain."""
+    return {
+        "INPUT": f"-i {iface} -s {ip} -p tcp --dport {port} -j ACCEPT",
+        "OUTPUT": f"-o {iface} -d {ip} -p tcp --sport {port} -j ACCEPT",
+    }
+
+
+def _rule_fields(line: str) -> dict[str, str]:
+    tokens = line.split()
+    fields: dict[str, str] = {}
+    for i, tok in enumerate(tokens[:-1]):
+        if tok.startswith("-") and not tokens[i + 1].startswith("-"):
+            fields.setdefault(tok, tokens[i + 1])
+    return fields
+
+
+def port_rule_matches(line: str, chain: str, iface: str, ip: str, port: int) -> bool:
+    f = _rule_fields(line)
+    inbound = chain == "INPUT"
+    want = {
+        "-A": chain,
+        "-i" if inbound else "-o": iface,
+        "-p": "tcp",
+        "--dport" if inbound else "--sport": str(port),
+        "-j": "ACCEPT",
+    }
+    addr = f.get("-s" if inbound else "-d", "")
+    return all(f.get(k) == v for k, v in want.items()) and addr in (ip, f"{ip}/32")
+
+
+def present_port_rules(runner: CommandRunner, iface: str, ip: str, port: int) -> set[str]:
+    """Chains ("INPUT"/"OUTPUT") that already contain the port rule."""
+    present = set()
+    for chain in ("INPUT", "OUTPUT"):
+        r = runner.run(f"iptables -S {chain}", timeout=5.0)
+        if any(port_rule_matches(line, chain, iface, ip, port) for line in r.stdout.splitlines()):
+            present.add(chain)
+    return present
+
+
+class TemporaryPortRule:
+    """Open a port rule for the duration of a `with` block.
+
+    Only chains that don't already allow the port are touched, and exactly
+    those are removed again on exit, so a rule the user added beforehand is
+    never deleted and a half-added pair is never left behind.
+    """
+
+    def __init__(self, runner: CommandRunner, iface: str, ip: str, port: int) -> None:
+        self._runner = runner
+        self._specs = port_rule_specs(iface, ip, port)
+        self._args = (iface, ip, port)
+        self.added: list[str] = []
+        self.preexisting: set[str] = set()
+
+    def __enter__(self) -> "TemporaryPortRule":
+        self.preexisting = present_port_rules(self._runner, *self._args)
+        for chain, spec in self._specs.items():
+            if chain in self.preexisting:
+                continue
+            r = self._runner.run(f"iptables -I {chain} 1 {spec}", timeout=5.0)
+            if not r.success:
+                self.__exit__(None, None, None)
+                raise RuntimeError(f"Could not open temporary {chain} rule: {r.stdout}")
+            self.added.append(chain)
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        for chain in reversed(self.added):
+            self._runner.run(f"iptables -D {chain} {self._specs[chain]}", timeout=5.0)
+        self.added.clear()
+
+    @staticmethod
+    def plan_commands(iface: str, ip: str, port: int) -> tuple[list[str], list[str]]:
+        """(open, close) commands for showing in a plan."""
+        specs = port_rule_specs(iface, ip, port)
+        opened = [f"iptables -I {c} 1 {s}   (during copy only)" for c, s in specs.items()]
+        closed = [f"iptables -D {c} {s}   (closed after copy)" for c, s in specs.items()]
+        return opened, closed
 
 
 @register
@@ -103,95 +192,82 @@ class AddPortRule(Action):
         port = validate_port(int(kwargs["port"]))
         src = validate_ip(kwargs["source_ip"])
         iface = kwargs.get("interface", "unifi0")
-        input_spec = f"-i {iface} -s {src} -p tcp --dport {port} -j ACCEPT"
-        output_spec = f"-o {iface} -d {src} -p tcp --sport {port} -j ACCEPT"
+        specs = port_rule_specs(iface, src, port)
 
         journal.status = ActionStatus.RUNNING
         start = time.time()
 
-        # Check for duplicates first
-        step = self._add_substep(journal, "check_duplicates")
-        r = self._runner.run("iptables -S INPUT", timeout=5.0)
-        if input_spec.replace("-i ", "-A INPUT -i ") in r.stdout or f"-A INPUT {input_spec}" in r.stdout:
-            self._complete_substep(step, "warning", note="Rule may already exist")
-            journal.status = ActionStatus.FAILED
-            journal.error = "Duplicate rule detected — not adding"
-            journal.duration = time.time() - start
-            return journal
-        self._complete_substep(step, "done")
+        # Only add what is missing; an already-allowed port is not an error,
+        # and a pre-existing rule is never recorded as ours (so undo won't
+        # remove it).
+        step = self._add_substep(journal, "check_existing")
+        present = present_port_rules(self._runner, iface, src, port)
+        self._complete_substep(step, "done", already_present=sorted(present))
 
-        # Add INPUT rule
-        step = self._add_substep(journal, "add_input_rule")
-        r = self._runner.run(f"iptables -I INPUT 1 {input_spec}", timeout=5.0)
-        journal.commands.append({"command": r.command, "exit_code": r.exit_code})
-        if not r.success:
-            self._complete_substep(step, "error")
-            journal.status = ActionStatus.FAILED
-            journal.error = f"Failed to add INPUT rule: {r.stdout}"
-            journal.duration = time.time() - start
-            return journal
-        self._complete_substep(step, "done")
-
-        # Add OUTPUT rule
-        step = self._add_substep(journal, "add_output_rule")
-        r = self._runner.run(f"iptables -I OUTPUT 1 {output_spec}", timeout=5.0)
-        journal.commands.append({"command": r.command, "exit_code": r.exit_code})
-        if not r.success:
-            self._complete_substep(step, "error")
-            # Rollback INPUT rule
-            self._runner.run(f"iptables -D INPUT {input_spec}", timeout=5.0)
-            journal.status = ActionStatus.FAILED
-            journal.error = f"Failed to add OUTPUT rule (INPUT rolled back): {r.stdout}"
-            journal.duration = time.time() - start
-            return journal
-        self._complete_substep(step, "done")
+        added: list[str] = []
+        for chain, spec in specs.items():
+            if chain in present:
+                continue
+            step = self._add_substep(journal, f"add_{chain.lower()}_rule")
+            r = self._runner.run(f"iptables -I {chain} 1 {spec}", timeout=5.0)
+            journal.commands.append({"command": r.command, "exit_code": r.exit_code})
+            if not r.success:
+                self._complete_substep(step, "error")
+                for c in added:  # roll back the half-added pair
+                    self._runner.run(f"iptables -D {c} {specs[c]}", timeout=5.0)
+                journal.status = ActionStatus.FAILED
+                journal.error = f"Failed to add {chain} rule: {r.stdout}" + (" (rolled back)" if added else "")
+                journal.duration = time.time() - start
+                return journal
+            self._complete_substep(step, "done")
+            added.append(chain)
 
         journal.resources = {
-            "input_spec": input_spec,
-            "output_spec": output_spec,
+            "added_chains": added,
+            "specs": specs,
             "port": port,
             "source_ip": src,
             "interface": iface,
         }
-        journal.undo_plan = f"iptables -D INPUT {input_spec} && iptables -D OUTPUT {output_spec}"
-        journal.reversibility = Reversibility.FULLY
+        if added:
+            journal.undo_plan = " && ".join(f"iptables -D {c} {specs[c]}" for c in added)
+            journal.reversibility = Reversibility.FULLY
+        else:
+            journal.after_state = {"note": "Port was already allowed; nothing added"}
+            journal.reversibility = Reversibility.READ_ONLY
         journal.duration = time.time() - start
         journal.status = ActionStatus.VERIFIED
         return journal
 
     def verify(self, journal: JournalEntry, **kwargs: Any) -> JournalEntry:
-        input_spec = journal.resources.get("input_spec", "")
-        r = self._runner.run("iptables -S INPUT", timeout=5.0)
-        if input_spec and input_spec not in r.stdout:
+        res = journal.resources
+        present = present_port_rules(self._runner, res["interface"], res["source_ip"], res["port"])
+        missing = {"INPUT", "OUTPUT"} - present
+        if missing:
             journal.status = ActionStatus.FAILED
-            journal.error = "Verification failed: INPUT rule not found after add"
+            journal.error = f"Verification failed: {', '.join(sorted(missing))} rule not found after add"
         return journal
 
     def undo(self, journal: JournalEntry) -> JournalEntry:
-        input_spec = journal.resources.get("input_spec", "")
-        output_spec = journal.resources.get("output_spec", "")
-        if not input_spec or not output_spec:
+        res = journal.resources
+        added = res.get("added_chains")
+        if added is None:  # entry written by an older version
             journal.status = ActionStatus.UNDO_FAILED
-            journal.error = "Missing rule specifications for undo"
+            journal.error = "Entry predates exact undo support; remove the rule from the Firewall tab"
             return journal
-
-        # Verify rules still exist before removing
-        r = self._runner.run("iptables -S INPUT", timeout=5.0)
-        if input_spec not in r.stdout and f"-A INPUT {input_spec}" not in r.stdout:
-            journal.status = ActionStatus.UNDO_FAILED
-            journal.error = "INPUT rule no longer present — cannot undo"
+        if not added:
+            journal.status = ActionStatus.UNDONE  # nothing was added
             return journal
-
-        r1 = self._runner.run(f"iptables -D INPUT {input_spec}", timeout=5.0)
-        r2 = self._runner.run(f"iptables -D OUTPUT {output_spec}", timeout=5.0)
-        if r1.success and r2.success:
-            journal.status = ActionStatus.UNDONE
-        elif r1.success:
-            journal.status = ActionStatus.UNDO_FAILED
-            journal.error = "INPUT rule removed but OUTPUT failed"
-        else:
-            journal.status = ActionStatus.UNDO_FAILED
-            journal.error = f"Failed to remove rules: {r1.stdout} / {r2.stdout}"
+        present = present_port_rules(self._runner, res["interface"], res["source_ip"], res["port"])
+        errors = []
+        for chain in added:
+            if chain not in present:
+                continue  # already gone
+            r = self._runner.run(f"iptables -D {chain} {res['specs'][chain]}", timeout=5.0)
+            if not r.success:
+                errors.append(f"{chain}: {r.stdout}")
+        journal.status = ActionStatus.UNDO_FAILED if errors else ActionStatus.UNDONE
+        journal.error = "; ".join(errors)
         return journal
 
 
@@ -239,38 +315,56 @@ class RemovePortRule(Action):
         port = validate_port(int(kwargs["port"]))
         src = validate_ip(kwargs["source_ip"])
         iface = kwargs.get("interface", "unifi0")
-        input_spec = f"-i {iface} -s {src} -p tcp --dport {port} -j ACCEPT"
-        output_spec = f"-o {iface} -d {src} -p tcp --sport {port} -j ACCEPT"
+        specs = port_rule_specs(iface, src, port)
 
         journal.status = ActionStatus.RUNNING
         start = time.time()
-        r1 = self._runner.run(f"iptables -D INPUT {input_spec}", timeout=5.0)
-        r2 = self._runner.run(f"iptables -D OUTPUT {output_spec}", timeout=5.0)
-        journal.commands.append({"command": r1.command, "exit_code": r1.exit_code})
-        journal.commands.append({"command": r2.command, "exit_code": r2.exit_code})
+        present = present_port_rules(self._runner, iface, src, port)
+        removed: list[str] = []
+        errors: list[str] = []
+        for chain in ("INPUT", "OUTPUT"):
+            if chain not in present:
+                continue
+            r = self._runner.run(f"iptables -D {chain} {specs[chain]}", timeout=5.0)
+            journal.commands.append({"command": r.command, "exit_code": r.exit_code})
+            if r.success:
+                removed.append(chain)
+            else:
+                errors.append(f"{chain}: {r.stdout}")
 
         journal.resources = {
-            "input_spec": input_spec,
-            "output_spec": output_spec,
+            "removed_chains": removed,
+            "specs": specs,
             "port": port,
             "source_ip": src,
             "interface": iface,
         }
-        journal.undo_plan = f"iptables -I INPUT 1 {input_spec} && iptables -I OUTPUT 1 {output_spec}"
-        journal.reversibility = Reversibility.FULLY
+        journal.undo_plan = " && ".join(f"iptables -I {c} 1 {specs[c]}" for c in removed)
+        journal.reversibility = Reversibility.FULLY if removed else Reversibility.READ_ONLY
         journal.duration = time.time() - start
-        journal.status = ActionStatus.VERIFIED if (r1.success and r2.success) else ActionStatus.PARTIALLY_APPLIED
+        if errors:
+            journal.status = ActionStatus.PARTIALLY_APPLIED
+            journal.error = "; ".join(errors)
+        else:
+            journal.status = ActionStatus.VERIFIED
+            if not present:
+                journal.after_state = {"note": "No matching rule was present; nothing removed"}
         return journal
 
     def undo(self, journal: JournalEntry) -> JournalEntry:
-        input_spec = journal.resources.get("input_spec", "")
-        output_spec = journal.resources.get("output_spec", "")
-        if not input_spec:
+        res = journal.resources
+        removed = res.get("removed_chains")
+        if removed is None:
             journal.status = ActionStatus.UNDO_FAILED
+            journal.error = "Entry predates exact undo support; re-add the rule from the Firewall tab"
             return journal
-        r1 = self._runner.run(f"iptables -I INPUT 1 {input_spec}", timeout=5.0)
-        r2 = self._runner.run(f"iptables -I OUTPUT 1 {output_spec}", timeout=5.0)
-        journal.status = ActionStatus.UNDONE if (r1.success and r2.success) else ActionStatus.UNDO_FAILED
+        errors = []
+        for chain in removed:
+            r = self._runner.run(f"iptables -I {chain} 1 {res['specs'][chain]}", timeout=5.0)
+            if not r.success:
+                errors.append(f"{chain}: {r.stdout}")
+        journal.status = ActionStatus.UNDO_FAILED if errors else ActionStatus.UNDONE
+        journal.error = "; ".join(errors)
         return journal
 
 

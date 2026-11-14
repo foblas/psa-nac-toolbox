@@ -174,9 +174,10 @@ TASKS: list[Task] = [
         name="Enable SSH access",
         category="Access",
         description=(
-            "Copy dropbearmulti to the NAC, open the SSH port in the firewall for this PC only, "
-            "and start the Dropbear SSH server (root, blank password). Everything lives in /tmp "
-            "and is gone after a reboot."
+            "Copy dropbearmulti to the NAC (the transfer port is opened for this PC only while "
+            "copying), start the Dropbear SSH server (root, blank password), then allow the SSH "
+            "port from this PC only. Everything lives in /tmp and is gone after a reboot; the "
+            "server and the SSH rule can be undone from the Journal."
         ),
         params=[
             ActionParam("local_path", "dropbearmulti binary on this PC", type="path"),
@@ -198,12 +199,14 @@ TASKS: list[Task] = [
                 },
                 when=lambda v: v.get("copy_binary", True),
             ),
+            # Start the server before opening the port, so a failed start
+            # never leaves a firewall hole behind.
+            TaskStep("svc_dropbear", "Start Dropbear SSH", params=lambda v: {"port": v["ssh_port"]}),
             TaskStep(
-                "fw_add_port", "Allow SSH from this PC",
+                "fw_add_port", "Allow SSH from this PC (stays open)",
                 params=lambda v: {"port": v["ssh_port"], "source_ip": v["source_ip"],
                                   "interface": v["interface"]},
             ),
-            TaskStep("svc_dropbear", "Start Dropbear SSH", params=lambda v: {"port": v["ssh_port"]}),
         ],
         success_hint=lambda v: f"Connect with:  ssh -p {v['ssh_port']} root@{v['nac_ip']}",
     ),
