@@ -70,7 +70,13 @@ class DashboardScreen(VerticalScroll):
         status = self.query_one("#connection-status", Static)
         self.app.call_from_thread(status.update, f"Connecting to {port}...")
 
-        ok = self.manager.connect(port)
+        try:
+            ok = self.manager.connect(port)
+        except Exception as e:
+            self.app.call_from_thread(status.update, "Connection failed")
+            self.add_log(f"Connection error: {e}", "error")
+            return
+
         if ok:
             self.app.call_from_thread(status.update, f"Connected: {port}")
             self.app.call_from_thread(self._update_buttons, True)
@@ -85,6 +91,7 @@ class DashboardScreen(VerticalScroll):
                 self.add_log(f"{len(unfinished)} unfinished journal entries from previous session", "warning")
         else:
             self.app.call_from_thread(status.update, "Connection failed")
+            self.add_log(f"Could not connect to {port}", "error")
 
     def _do_disconnect(self) -> None:
         self.manager.disconnect()
