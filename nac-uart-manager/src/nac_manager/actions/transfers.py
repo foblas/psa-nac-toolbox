@@ -163,6 +163,78 @@ class TransferFile(Action):
 
 
 @register
+class DownloadFile(Action):
+    id = "download_file"
+    name = "Download file from NAC"
+    description = "Copy a file from the NAC to this PC over the network (BusyBox nc)"
+    category = "transfer"
+    danger = DangerLevel.LOW  # opens a port to this PC only, for the duration of the copy
+    reversibility = Reversibility.READ_ONLY  # nothing on the NAC is changed
+    params = [
+        ActionParam("remote_path", "File on the NAC"),
+        ActionParam("local_path", "Destination path on this PC"),
+        ActionParam("nac_ip", "NAC IP address", type="ip"),
+        ActionParam("source_ip", "This PC's IP address", type="ip"),
+        ActionParam("port", "Transfer port", type="int", required=False, default=9001),
+        ActionParam("interface", "NAC interface", required=False, default="unifi0"),
+    ]
+
+    def check(self, **kwargs: Any) -> list[str]:
+        issues = []
+        for key, label in (("nac_ip", "NAC IP"), ("source_ip", "This PC's IP")):
+            try:
+                validate_ip(kwargs.get(key, ""))
+            except ValueError:
+                issues.append(f"{label} missing or invalid")
+        if not Path(kwargs.get("local_path", "")).parent.is_dir():
+            issues.append(f"Local folder not found: {Path(kwargs.get('local_path', '')).parent}")
+        return issues
+
+    def plan(self, **kwargs: Any) -> ActionPlan:
+        remote = kwargs["remote_path"]
+        port = int(kwargs.get("port", 9001))
+        fw_open, fw_close = TemporaryPortRule.plan_commands(
+            kwargs.get("interface", "unifi0"), kwargs.get("source_ip", "?"), port)
+        return ActionPlan(
+            nac_commands=[f"sha256sum {remote}", *fw_open, f"busybox nc -l -p {port} < {remote} &", *fw_close],
+            host_commands=[f"TCP receive {kwargs.get('nac_ip', '?')}:{port} → {kwargs['local_path']}"],
+            description=f"Download {remote} → {kwargs['local_path']}",
+        )
+
+    def apply(self, journal: JournalEntry, **kwargs: Any) -> JournalEntry:
+        remote = kwargs["remote_path"]
+        local = Path(kwargs["local_path"])
+        nac_ip = validate_ip(kwargs["nac_ip"])
+        source_ip = validate_ip(kwargs["source_ip"])
+        port = validate_port(int(kwargs.get("port", 9001)))
+        iface = kwargs.get("interface", "unifi0")
+
+        journal.status = ActionStatus.RUNNING
+        start = time.time()
+        try:
+            with TemporaryPortRule(self._runner, iface, source_ip, port) as fw:
+                self._add_substep(journal, "open_transfer_port", "done",
+                                  added=list(fw.added), already_open=sorted(fw.preexisting))
+                step = self._add_substep(journal, "download")
+                progress = NetcatTransfer(self._runner).receive_file(
+                    remote, local, nac_ip, port, progress_cb=kwargs.get("progress_cb"))
+                self._complete_substep(step, "done")
+            journal.after_state = {
+                "local_path": str(local),
+                "size": progress.total_bytes,
+                "sha256": progress.local_hash,
+                "verified": progress.verified,
+                "rate_bps": round(progress.rate_bps),
+            }
+            journal.status = ActionStatus.VERIFIED
+        except (TransferError, RuntimeError, OSError) as e:
+            journal.status = ActionStatus.FAILED
+            journal.error = str(e)
+        journal.duration = time.time() - start
+        return journal
+
+
+@register
 class TransferDropbear(Action):
     id = "transfer_dropbear"
     name = "Transfer & set up Dropbear SSH"

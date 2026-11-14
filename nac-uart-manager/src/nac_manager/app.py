@@ -148,7 +148,8 @@ class NACManager:
         action = get_action(action_id, self._runner)
         entry = JournalEntry(
             action_name=action_id,
-            parameters=kwargs,
+            # callbacks (e.g. progress_cb) are passed to the action, not journaled
+            parameters={k: v for k, v in kwargs.items() if not callable(v)},
             device_fingerprint=self._device_info.hostname if self._device_info else "",
             session_id=self._session_id,
             reversibility=action.reversibility,

@@ -23,6 +23,7 @@ from textual import work
 from nac_manager.tui.worker_errors import WorkerErrorMixin
 from nac_manager.app import NACManager
 from nac_manager.shell.quoting import shell_quote
+from nac_manager.tasks import context_defaults
 
 
 @dataclass
@@ -532,6 +533,7 @@ class FileManagerScreen(WorkerErrorMixin, VerticalScroll):
             return
 
         local_path = Path(local_dir) / name
+        ctx = context_defaults(self.manager.device_info)
         self.app.call_from_thread(status.update, f"Copying {name} → NAC:{remote_dir}...")
         self.app.call_from_thread(log_widget.write,
             f"[bold]Copying {name} ({local_path.stat().st_size:,} bytes) → NAC:{remote_dir}[/]")
@@ -541,10 +543,10 @@ class FileManagerScreen(WorkerErrorMixin, VerticalScroll):
                 "local_path": str(local_path),
                 "remote_dir": remote_dir,
                 "remote_name": name,
-                "nac_ip": self._detect_nac_ip(),
-                "source_ip": "",
+                "nac_ip": ctx["nac_ip"],
+                "source_ip": ctx["source_ip"],
                 "port": "9001",
-                "interface": "unifi0",
+                "interface": ctx["interface"],
                 "manage_firewall": True,
             })
             if entry.status.value == "verified":
@@ -562,102 +564,90 @@ class FileManagerScreen(WorkerErrorMixin, VerticalScroll):
 
     @work(thread=True, exit_on_error=False)
     def _copy_nac_to_local(self, remote_dir: str, name: str, local_dir: str) -> None:
-        """Download a file from NAC to local via UART (base64 for small, netcat for large)."""
+        """Download a file from the NAC: over the network (nc) when possible,
+        otherwise over the serial line (much slower)."""
         log_widget = self.query_one("#fm-log", RichLog)
         status = self.query_one("#fm-status", Static)
+        say = lambda m: self.app.call_from_thread(log_widget.write, m)  # noqa: E731
+        show = lambda m: self.app.call_from_thread(status.update, m)  # noqa: E731
 
         if not self.manager.runner:
-            self.app.call_from_thread(log_widget.write, "[red]Not connected to NAC[/]")
+            say("[red]Not connected to NAC[/]")
             return
 
         remote_path = remote_dir.rstrip("/") + "/" + name
         local_path = Path(local_dir) / name
+        say(f"[bold]Downloading {escape(remote_path)} → {escape(str(local_path))}[/]")
 
-        self.app.call_from_thread(status.update, f"Copying NAC:{remote_path} → {local_path}...")
-        self.app.call_from_thread(log_widget.write,
-            f"[bold]Downloading {remote_path} → {local_path}[/]")
+        ctx = context_defaults(self.manager.device_info)
+        if ctx["nac_ip"] and ctx["source_ip"]:
+            def on_progress(p) -> None:
+                show(f"Downloading {name}: {p.percent:.0f}% ({p.sent_bytes:,}/{p.total_bytes:,})")
 
-        # Get file size first
-        r = self.manager.runner.run(f"wc -c < {shell_quote(remote_path)}", timeout=5.0)
-        if not r.success:
-            self.app.call_from_thread(log_widget.write, f"[red]Cannot stat remote file[/]")
-            return
-
-        try:
-            file_size = int(r.stdout.strip())
-        except ValueError:
-            file_size = 0
-
-        # For files under ~64KB, use base64 over UART (no network needed)
-        if file_size <= 65536:
-            self.app.call_from_thread(log_widget.write,
-                f"[dim]Small file ({file_size} bytes), using base64 over UART[/]")
-            r = self.manager.runner.run(
-                f"base64 {shell_quote(remote_path)}", timeout=30.0,
+            entry = self.manager.run_action(
+                "download_file", remote_path=remote_path, local_path=str(local_path),
+                nac_ip=ctx["nac_ip"], source_ip=ctx["source_ip"], interface=ctx["interface"],
+                port=9001, progress_cb=on_progress,
             )
-            if r.success:
-                import base64
-                try:
-                    data = base64.b64decode(r.stdout.strip())
-                    local_path.write_bytes(data)
-                    self.app.call_from_thread(log_widget.write,
-                        f"[green]Downloaded {len(data)} bytes to {local_path}[/]")
-                    self.app.call_from_thread(status.update, f"Downloaded {name} ✓")
-                    local_panel = self.query_one("#panel-local", FilePanel)
-                    self.app.call_from_thread(local_panel.refresh_listing)
-                    return
-                except Exception as e:
-                    self.app.call_from_thread(log_widget.write,
-                        f"[yellow]base64 decode failed: {e}, trying chunked[/]")
-
-        # For larger files, use chunked base64 (no TCP needed at all)
-        self.app.call_from_thread(log_widget.write,
-            f"[dim]Downloading via chunked base64 ({file_size:,} bytes)...[/]")
-
-        chunk_size = 48000  # ~64KB after base64 encoding, fits UART buffer
-        offset = 0
-        collected = bytearray()
-
-        import base64
-        while offset < file_size:
-            remaining = min(chunk_size, file_size - offset)
-            r = self.manager.runner.run(
-                f"dd if={shell_quote(remote_path)} bs=1 skip={offset} count={remaining} 2>/dev/null | base64",
-                timeout=60.0,
-            )
-            if not r.success or not r.stdout.strip():
-                self.app.call_from_thread(log_widget.write,
-                    f"[red]Failed at offset {offset}[/]")
-                self.app.call_from_thread(status.update, "Download failed")
+            if entry.status.value == "verified":
+                st = entry.after_state
+                say(f"[green]Downloaded {st['size']:,} bytes over the network "
+                    f"({st['rate_bps'] / 1024:,.0f} KB/s, SHA-256 {'verified' if st['verified'] else 'not checked'})[/]")
+                self._download_done(name)
                 return
+            say(f"[yellow]Network download failed: {escape(str(entry.error))}; "
+                f"falling back to the serial line (slow)[/]")
+        else:
+            say("[yellow]NAC or PC IP unknown; downloading over the serial line (slow)[/]")
+        self._download_over_uart(remote_path, local_path, name)
 
-            try:
-                chunk_data = base64.b64decode(r.stdout.strip())
-                collected.extend(chunk_data)
-                offset += remaining
-                pct = int(offset / file_size * 100) if file_size > 0 else 100
-                self.app.call_from_thread(status.update,
-                    f"Downloading {name}: {pct}% ({offset:,}/{file_size:,})")
-            except Exception as e:
-                self.app.call_from_thread(log_widget.write,
-                    f"[red]Decode error at offset {offset}: {e}[/]")
-                self.app.call_from_thread(status.update, "Download failed")
-                return
-
-        local_path.write_bytes(collected)
-        self.app.call_from_thread(log_widget.write,
-            f"[green]Downloaded {len(collected):,} bytes to {local_path}[/]")
-        self.app.call_from_thread(status.update, f"Downloaded {name} ✓")
+    def _download_done(self, name: str) -> None:
+        self.app.call_from_thread(self.query_one("#fm-status", Static).update, f"Downloaded {name} ✓")
         local_panel = self.query_one("#panel-local", FilePanel)
         self.app.call_from_thread(local_panel.refresh_listing)
 
-    def _detect_nac_ip(self) -> str:
-        info = self.manager.device_info
-        if info:
-            for iface, ip in info.ip_addresses.items():
-                if iface != "lo":
-                    return ip
-        return ""
+    def _download_over_uart(self, remote_path: str, local_path: Path, name: str) -> None:
+        import base64
+        log_widget = self.query_one("#fm-log", RichLog)
+        status = self.query_one("#fm-status", Static)
+        say = lambda m: self.app.call_from_thread(log_widget.write, m)  # noqa: E731
+        runner = self.manager.runner
+        quoted = shell_quote(remote_path)
+
+        r = runner.run(f"wc -c < {quoted}", timeout=5.0)
+        try:
+            file_size = int(r.stdout.strip())
+        except ValueError:
+            say("[red]Cannot stat remote file[/]")
+            return
+
+        block = 4096
+        blocks_per_chunk = 12  # 48 KB per round trip
+        collected = bytearray()
+        offset_blocks = 0
+        while len(collected) < file_size:
+            r = runner.run(
+                f"dd if={quoted} bs={block} skip={offset_blocks} count={blocks_per_chunk} 2>/dev/null | base64",
+                timeout=60.0,
+            )
+            try:
+                chunk = base64.b64decode(r.stdout.strip()) if r.success else b""
+            except ValueError:
+                chunk = b""
+            if not chunk:
+                say(f"[red]Serial download failed at {len(collected):,} bytes[/]")
+                self.app.call_from_thread(status.update, "Download failed")
+                return
+            collected.extend(chunk)
+            offset_blocks += blocks_per_chunk
+            pct = len(collected) * 100 // file_size if file_size else 100
+            self.app.call_from_thread(status.update,
+                f"Downloading {name} (serial): {pct}% ({len(collected):,}/{file_size:,})")
+
+        local_path.write_bytes(collected)
+        say(f"[green]Downloaded {len(collected):,} bytes over the serial line[/]")
+        self._download_done(name)
+
 
     @work(thread=True, exit_on_error=False)
     def action_make_dir(self) -> None:

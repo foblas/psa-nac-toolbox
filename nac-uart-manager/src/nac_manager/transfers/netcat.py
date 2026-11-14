@@ -172,6 +172,90 @@ class NetcatTransfer:
         return progress
 
 
+    def receive_file(
+        self,
+        remote_path: str,
+        local_path: Path,
+        nac_ip: str,
+        port: int = 9001,
+        progress_cb: Callable[[TransferProgress], None] | None = None,
+    ) -> TransferProgress:
+        """Download a file from the NAC over TCP.
+
+        The NAC serves the file with `busybox nc -l -p PORT < file`; BusyBox nc
+        shuts down its sending side at EOF, so we read until the socket closes.
+        The firewall must already allow the port (see TemporaryPortRule).
+        """
+        validate_ip(nac_ip)
+        validate_port(port)
+        quoted = shell_quote(remote_path)
+
+        size = remote_file_size(self._runner, quoted)
+        if size is None:
+            raise TransferError(f"Cannot read remote file: {remote_path}")
+        progress = TransferProgress(file_name=Path(remote_path).name, total_bytes=size)
+        progress.remote_hash = remote_sha256(self._runner, quoted) or ""
+
+        r = self._runner.run_background(f"busybox nc -l -p {port} < {quoted}", timeout=5.0)
+        nc_pid = next((int(l) for l in r.stdout.split() if l.isdigit()), None)
+        if not nc_pid:
+            raise TransferError(f"Failed to start nc sender: {r.stdout}")
+
+        part = local_path.with_name(local_path.name + ".part")
+        try:
+            sock = self._connect_with_retry(nac_ip, port)
+            progress.started_at = time.time()  # rate covers the data transfer only
+            try:
+                sock.settimeout(15)
+                with open(part, "wb") as f:
+                    while True:
+                        chunk = sock.recv(65536)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        progress.sent_bytes += len(chunk)
+                        if progress_cb:
+                            progress_cb(progress)
+            except OSError as e:
+                raise TransferError(f"Transfer failed at {progress.sent_bytes}/{size}: {e}")
+            finally:
+                sock.close()
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
+        finally:
+            self._runner.run(f"kill {nc_pid} 2>/dev/null", timeout=3.0)
+
+        progress.finished_at = time.time()
+        if progress.sent_bytes != size:
+            part.unlink(missing_ok=True)
+            raise TransferError(f"Size mismatch: remote={size}, received={progress.sent_bytes}")
+        progress.local_hash = local_sha256(part)
+        if progress.remote_hash:
+            if progress.remote_hash != progress.local_hash:
+                part.unlink(missing_ok=True)
+                raise TransferError(
+                    f"SHA-256 mismatch: remote={progress.remote_hash}, local={progress.local_hash}"
+                )
+            progress.verified = True
+        else:
+            log.warning("SHA-256 not available on device, size-only verification")
+        part.replace(local_path)
+        return progress
+
+    @staticmethod
+    def _connect_with_retry(ip: str, port: int, wait: float = 5.0) -> socket.socket:
+        """The listener is started over UART just before; give it a moment."""
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                return socket.create_connection((ip, port), timeout=5)
+            except OSError as e:
+                if time.monotonic() >= deadline:
+                    raise TransferError(f"TCP connection to {ip}:{port} failed: {e}")
+                time.sleep(0.3)
+
+
 class DropbearTransfer:
     """Transfer dropbear binaries and set up symlinks."""
 
