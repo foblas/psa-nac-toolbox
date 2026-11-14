@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 import time
 from dataclasses import dataclass, field
@@ -48,14 +49,23 @@ class FileEntry:
             return f"{self.size / (1024 * 1024 * 1024):.1f}G"
 
 
+_PERMS_RE = re.compile(r"^[-dlcbps][-rwxsStT]{9}[.+@]?$")
+
+# Directories first, then everything else; each group in ls order. Runs in a
+# subshell so the cd doesn't change the interactive shell's directory.
+NAC_LIST_CMD = "(cd {path} && {{ ls -la | grep '^d'; ls -la | grep -v '^d'; true; }})"
+
+
 def parse_ls_line(line: str) -> FileEntry | None:
     """Parse a single line of `ls -la` output into a FileEntry."""
     line = line.strip()
     if not line or line.startswith("total "):
         return None
     parts = line.split(None, 8)
+    if not _PERMS_RE.match(parts[0]):
+        return None  # error message or other non-listing output
     if len(parts) < 9:
-        if len(parts) >= 2 and parts[0].startswith(("d", "-", "l", "c", "b")):
+        if len(parts) >= 2:
             return FileEntry(
                 name=parts[-1],
                 is_dir=parts[0].startswith("d"),
@@ -210,9 +220,10 @@ class FilePanel(Vertical):
         self.manager = manager
         self.entries: list[FileEntry] = []
         self._is_active = False
+        self._listing_gen = 0  # bumped on every refresh; stale listings abort
 
     def compose(self) -> ComposeResult:
-        yield Static(self.panel_title, classes="panel-title")
+        yield Static(self.panel_title, classes="panel-title", id=f"title-{self.panel_id}")
         with Horizontal(classes="path-bar"):
             yield Input(value=self.current_path, id=f"path-{self.panel_id}")
             yield Button("Go", id=f"btn-go-{self.panel_id}", variant="primary")
@@ -226,62 +237,101 @@ class FilePanel(Vertical):
         table.add_column("Modified", width=10)
         self.refresh_listing()
 
-    def refresh_listing(self) -> None:
-        if self.side == "local":
-            self._refresh_local()
-        else:
-            self._refresh_nac()
+    # --- Listing -------------------------------------------------------------
+    # All table/entries mutations happen on the UI thread. Workers deliver
+    # entries in batches tagged with the generation they were started for;
+    # batches from a superseded listing are dropped (and the NAC listing is
+    # interrupted so the serial line frees up quickly).
 
-    def _refresh_local(self) -> None:
+    def refresh_listing(self) -> None:
+        self._listing_gen += 1
+        gen = self._listing_gen
         table = self.query_one(f"#table-{self.panel_id}", DataTable)
         table.clear()
-        self.entries = []
+        self.current_path = self.query_one(f"#path-{self.panel_id}", Input).value.strip()
 
-        path_input = self.query_one(f"#path-{self.panel_id}", Input)
-        self.current_path = path_input.value.strip()
+        if self.side == "nac" and not self.manager.runner:
+            self.entries = [FileEntry(name="(not connected)", is_dir=False)]
+            table.add_row("(not connected)", "", "", "")
+            self._set_title()
+            return
 
-        # Parent directory entry
-        self.entries.append(FileEntry(name="..", is_dir=True))
+        self.entries = [FileEntry(name="..", is_dir=True)]
         table.add_row("..", "<UP>", "", "")
+        table.loading = True
+        self._set_title("loading…")
+        if self.side == "local":
+            self._list_local(gen, self.current_path)
+        else:
+            self._list_nac(gen, self.current_path)
 
-        for entry in local_list_dir(self.current_path):
-            self.entries.append(entry)
-            name_display = f"/{entry.name}" if entry.is_dir else f" {entry.name}"
-            table.add_row(name_display, entry.display_size, entry.permissions[:10], entry.modified)
+    def _set_title(self, suffix: str = "") -> None:
+        title = self.query_one(f"#title-{self.panel_id}", Static)
+        title.update(f"{self.panel_title} — {escape(suffix)}" if suffix else self.panel_title)
 
-    @work(thread=True, exit_on_error=False)
-    def _refresh_nac(self) -> None:
+    def _append_entries(self, gen: int, batch: list[FileEntry]) -> None:
+        if gen != self._listing_gen:
+            return
         table = self.query_one(f"#table-{self.panel_id}", DataTable)
-        self.app.call_from_thread(table.clear)
-        self.entries = []
+        table.loading = False
+        self.entries.extend(batch)
+        table.add_rows(
+            (f"/{e.name}" if e.is_dir else f" {e.name}", e.display_size, e.permissions[:10], e.modified)
+            for e in batch
+        )
+        self._set_title(f"loading… {len(self.entries) - 1} entries")
 
-        path_input = self.query_one(f"#path-{self.panel_id}", Input)
-        self.current_path = path_input.value.strip()
-
-        if not self.manager.runner:
-            self.entries.append(FileEntry(name="(not connected)", is_dir=False))
-            self.app.call_from_thread(table.add_row, "(not connected)", "", "", "")
+    def _finish_listing(self, gen: int, error: str = "") -> None:
+        if gen != self._listing_gen:
             return
+        table = self.query_one(f"#table-{self.panel_id}", DataTable)
+        table.loading = False
+        if error:
+            self.entries.append(FileEntry(name=f"(error: {error[:60]})", is_dir=False))
+            table.add_row("(error)", "", "", "")
+            self._set_title(f"error: {error[:60]}")
+        else:
+            self._set_title(f"{len(self.entries) - 1} entries")
 
-        # Parent directory entry
-        self.entries.append(FileEntry(name="..", is_dir=True))
-        self.app.call_from_thread(table.add_row, "..", "<UP>", "", "")
+    @work(thread=True, exit_on_error=False, group="listing-local")
+    def _list_local(self, gen: int, path: str) -> None:
+        entries = local_list_dir(path)
+        self.app.call_from_thread(self._append_entries, gen, entries)
+        self.app.call_from_thread(self._finish_listing, gen)
 
-        r = self.manager.runner.run(f"ls -la {shell_quote(self.current_path)}", timeout=10.0)
-        if not r.success:
-            self.entries.append(FileEntry(name=f"(error: {r.stdout[:60]})", is_dir=False))
-            self.app.call_from_thread(table.add_row, f"(error)", "", "", "")
+    @work(thread=True, exit_on_error=False, group="listing-nac")
+    def _list_nac(self, gen: int, path: str) -> None:
+        runner = self.manager.runner
+        if not runner:
+            self.app.call_from_thread(self._finish_listing, gen, "not connected")
             return
+        other_output: list[str] = []
 
-        for line in r.stdout.split("\n"):
-            entry = parse_ls_line(line)
-            if entry and entry.name not in (".", ".."):
-                self.entries.append(entry)
-                name_display = f"/{entry.name}" if entry.is_dir else f" {entry.name}"
-                self.app.call_from_thread(
-                    table.add_row,
-                    name_display, entry.display_size, entry.permissions[:10], entry.modified,
-                )
+        def on_lines(lines: list[str]) -> bool:
+            if gen != self._listing_gen:
+                return False  # user navigated away: interrupt this listing
+            batch = []
+            for line in lines:
+                entry = parse_ls_line(line)
+                if entry is None:
+                    if line.strip() and not line.startswith("total "):
+                        other_output.append(line.strip())
+                elif entry.name not in (".", ".."):
+                    batch.append(entry)
+            if batch:
+                self.app.call_from_thread(self._append_entries, gen, batch)
+            return True
+
+        r = runner.run_streaming(NAC_LIST_CMD.format(path=shell_quote(path)), on_lines, idle_timeout=5.0)
+        if gen != self._listing_gen:
+            return
+        if r.timed_out:
+            error = "timed out"
+        elif not r.success:
+            error = other_output[-1] if other_output else f"exit code {r.exit_code}"
+        else:
+            error = ""
+        self.app.call_from_thread(self._finish_listing, gen, error)
 
     def get_selected_entry(self) -> FileEntry | None:
         table = self.query_one(f"#table-{self.panel_id}", DataTable)

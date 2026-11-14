@@ -7,6 +7,7 @@ import re
 import secrets
 import threading
 import time
+from typing import Callable
 
 from nac_manager.models import CommandResult
 from nac_manager.transports.base import Transport
@@ -111,20 +112,108 @@ class CommandRunner:
         with self._lock:
             return self._run_unlocked(command, timeout)
 
-    def _run_unlocked(self, command: str, timeout: float = 10.0) -> CommandResult:
-        nonce = secrets.token_hex(8)
-        start_marker = f"__NACSTART_{nonce}__"
-        end_marker = f"__NACEND_{nonce}__"
-
+    @staticmethod
+    def _frame(command: str, nonce: str) -> str:
         # Frame: print start marker, run command, capture $?, print end marker.
         # The console echoes the command line back, so the markers are built
         # from printf format arguments and never appear literally in the echo.
-        framed = (
+        return (
             f"printf '__NACSTART_%s__\\n' {nonce}; "
             f"{command}; "
             f"__nac_rc=$?; "
             f"printf '\\n__NACEND_%s___%d\\n' {nonce} \"$__nac_rc\"\n"
         )
+
+    def run_streaming(
+        self,
+        command: str,
+        on_lines: Callable[[list[str]], bool | None],
+        idle_timeout: float = 5.0,
+        max_time: float = 300.0,
+    ) -> CommandResult:
+        """Execute a command, delivering output lines in batches as they arrive.
+
+        *on_lines* is called with each batch of complete lines. If it returns
+        False the command is interrupted with Ctrl+C and the result is marked
+        timed out. Times out after *idle_timeout* seconds without any data,
+        so long outputs are not cut off as long as they keep flowing.
+        """
+        with self._lock:
+            nonce = secrets.token_hex(8)
+            start_marker = f"__NACSTART_{nonce}__"
+            end_re = re.compile(rf"__NACEND_{nonce}___(\d+)")
+
+            self._transport.flush_input()
+            start_time = last_data = time.monotonic()
+            self._transport.write(self._frame(command, nonce).encode())
+
+            buf = b""
+            started = False
+            blank_lines = 0  # held back: the end printf adds a leading newline
+            exit_code: int | None = None
+            collected: list[str] = []
+            aborted = timed_out = False
+
+            while exit_code is None:
+                chunk = self._transport.read(4096, timeout=0.1)
+                now = time.monotonic()
+                if not chunk:
+                    if now - last_data > idle_timeout or now - start_time > max_time:
+                        timed_out = True
+                        break
+                    time.sleep(0.01)
+                    continue
+                last_data = now
+                buf += chunk
+                *complete, buf = buf.split(b"\n")
+                batch: list[str] = []
+                for raw_line in complete:
+                    line = strip_ansi(raw_line).decode("utf-8", errors="replace").replace("\r", "")
+                    if not started:
+                        started = start_marker in line
+                        continue
+                    m = end_re.search(line)
+                    if m:
+                        exit_code = int(m.group(1))
+                        break
+                    if not line:
+                        blank_lines += 1
+                        continue
+                    batch.extend([""] * blank_lines)
+                    blank_lines = 0
+                    batch.append(line)
+                if batch:
+                    collected.extend(batch)
+                    if on_lines(batch) is False:
+                        aborted = True
+                        break
+
+            if aborted or (timed_out and started):
+                # Stop the command and discard whatever it still prints.
+                self._transport.write(b"\x03")
+                self._drain(quiet=0.3, limit=3.0)
+
+            return CommandResult(
+                command=command,
+                exit_code=exit_code,
+                stdout="\n".join(collected),
+                duration=time.monotonic() - start_time,
+                timed_out=timed_out or aborted,
+            )
+
+    def _drain(self, quiet: float, limit: float) -> None:
+        """Read and discard input until the line has been quiet for *quiet* s."""
+        deadline = time.monotonic() + limit
+        while time.monotonic() < deadline:
+            if not self._transport.read(4096, timeout=quiet):
+                break
+        self._transport.flush_input()
+
+    def _run_unlocked(self, command: str, timeout: float = 10.0) -> CommandResult:
+        nonce = secrets.token_hex(8)
+        start_marker = f"__NACSTART_{nonce}__"
+        end_marker = f"__NACEND_{nonce}__"
+        framed = self._frame(command, nonce)
 
         self._transport.flush_input()
         start_time = time.monotonic()
