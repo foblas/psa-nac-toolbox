@@ -209,7 +209,7 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             return
         task = self._current
         status = self.query_one("#task-run-status", Static)
-        if not self.manager.connected:
+        if task.needs_console() and not self.manager.connected:
             status.update("[red]Not connected. Connect on the Dashboard first.[/]")
             return
         values, errors = coerce_values(task, self._raw[task.id])

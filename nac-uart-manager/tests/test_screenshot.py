@@ -61,3 +61,54 @@ def test_rgb565():
     info = parse_fb_info(1, "virtual_size=2,1\nbits_per_pixel=16\nstride=4\nmode=\npan=0,0\n")
     raw = struct.pack("<HH", 0xF800, 0x07E0)  # pure red, pure green
     assert to_rgb(info, raw) == bytes((255, 0, 0, 0, 255, 0))
+
+
+def test_screenshot_task_plan_and_action(tmp_path, monkeypatch):
+    import nac_manager.app  # noqa: F401  (registers actions)
+    from nac_manager.actions import screenshot as action_mod
+    from nac_manager.actions.registry import get_action
+    from nac_manager.models import ActionStatus, DangerLevel, JournalEntry
+    from nac_manager.screenshot import ScreenshotError
+    from nac_manager.tasks import coerce_values, get_task
+
+    task = get_task("screenshot")
+    values, errors = coerce_values(task, {"nac_ip": "192.168.100.29", "out_dir": str(tmp_path),
+                                          "open_after": False})
+    assert errors == {} and values["fb"] == 0 and values["ssh_port"] == 2222
+    assert task.danger() == DangerLevel.SAFE
+    (step,) = task.active_steps(values)
+    params = step.params(values)
+
+    info = parse_fb_info(0, FB0)
+    monkeypatch.setattr(action_mod, "capture", lambda ssh, fb: (info, b"PNGDATA"))
+    entry = get_action("take_screenshot", None).apply(JournalEntry(), **params)  # type: ignore[arg-type]
+    assert entry.status == ActionStatus.VERIFIED, entry.error
+    (saved,) = tmp_path.glob("nac-fb0-*.png")
+    assert saved.read_bytes() == b"PNGDATA" and entry.after_state["saved"] == str(saved)
+
+    def refused(ssh, fb):
+        raise ScreenshotError("ssh root@192.168.100.29 -p 2222 failed (255): Connection refused")
+    monkeypatch.setattr(action_mod, "capture", refused)
+    entry = get_action("take_screenshot", None).apply(JournalEntry(), **params)  # type: ignore[arg-type]
+    assert entry.status == ActionStatus.FAILED and "Enable SSH" in entry.error
+
+
+def test_screenshot_runs_without_uart_connection(monkeypatch, tmp_path):
+    from nac_manager.actions import screenshot as action_mod
+    from nac_manager.app import NACManager
+    from nac_manager.config import AppConfig
+    from nac_manager.models import ActionStatus
+    from nac_manager.tasks import get_task
+
+    assert not get_task("screenshot").needs_console() and get_task("enable_ssh").needs_console()
+    monkeypatch.setattr(action_mod, "capture", lambda ssh, fb: (parse_fb_info(0, FB0), b"PNG"))
+    cfg = AppConfig()
+    cfg.journal.path = str(tmp_path / "j.db")
+    manager = NACManager(cfg)
+    manager.open_journal()
+    try:
+        entry = manager.run_action("take_screenshot", nac_ip="192.168.100.29", out_dir=str(tmp_path),
+                                   open_after=False)
+    finally:
+        manager.close_journal()
+    assert entry.status == ActionStatus.VERIFIED, entry.error

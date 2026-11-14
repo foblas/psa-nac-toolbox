@@ -46,6 +46,9 @@ class Action(abc.ABC):
     danger: DangerLevel = DangerLevel.SAFE
     reversibility: Reversibility = Reversibility.UNKNOWN
     params: list[ActionParam] = []
+    # False for actions that talk to the NAC some other way (e.g. SSH) and
+    # can run without the UART console.
+    needs_console: bool = True
 
     def __init__(self, runner: CommandRunner) -> None:
         self._runner = runner

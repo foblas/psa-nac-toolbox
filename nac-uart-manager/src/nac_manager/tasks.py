@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 from nac_manager.actions.base import ActionParam, ActionPlan
 from nac_manager.actions.registry import get_action, get_action_class
+from nac_manager.actions.screenshot import DEFAULT_SCREENSHOT_DIR
 from nac_manager.models import DangerLevel, DeviceInfo
 from nac_manager.shell.command_runner import CommandRunner
 
@@ -48,6 +49,9 @@ class Task:
 
     def active_steps(self, values: Params) -> list[TaskStep]:
         return [s for s in self.steps if s.when(values)]
+
+    def needs_console(self) -> bool:
+        return any(get_action_class(s.action_id).needs_console for s in self.steps)
 
     def danger(self) -> DangerLevel:
         levels = [get_action_class(s.action_id).danger for s in self.steps]
@@ -167,6 +171,27 @@ TASKS: list[Task] = [
         ],
         steps=[TaskStep("check_reachability", "Ping host",
                         params=lambda v: {"host": v["host"], "count": v["count"]})],
+        read_only=True,
+    ),
+    Task(
+        id="screenshot",
+        name="Take a screenshot",
+        category="Diagnostics",
+        description=(
+            "Save what a NAC display shows as a PNG on this PC. Uses SSH (run Enable SSH access "
+            "first). Framebuffer 0 is the main display, 2 the second one. Read-only."
+        ),
+        params=[
+            _P_NAC_IP,
+            ActionParam("ssh_port", "SSH port", type="int", required=False, default=2222),
+            ActionParam("fb", "Framebuffer (0 = main display)", type="int", required=False, default=0),
+            ActionParam("out_dir", "Folder on this PC", required=False,
+                        default=str(DEFAULT_SCREENSHOT_DIR)),
+            ActionParam("open_after", "Open the image", type="bool", required=False, default=True),
+        ],
+        steps=[TaskStep("take_screenshot", "Capture the display",
+                        params=lambda v: {k: v[k] for k in ("nac_ip", "ssh_port", "fb", "out_dir",
+                                                            "open_after")})],
         read_only=True,
     ),
     Task(

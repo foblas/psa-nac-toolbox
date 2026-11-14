@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from nac_manager.actions.base import Action, ActionPlan
-from nac_manager.actions.registry import get_action, list_actions
+from nac_manager.actions.registry import get_action, get_action_class, list_actions
 from nac_manager.config import AppConfig
 from nac_manager.journal.storage import JournalStorage
 from nac_manager.models import (
@@ -30,6 +30,7 @@ import nac_manager.actions.firewall  # noqa: F401
 import nac_manager.actions.services  # noqa: F401
 import nac_manager.actions.transfers  # noqa: F401
 import nac_manager.actions.files  # noqa: F401
+import nac_manager.actions.screenshot  # noqa: F401
 
 log = logging.getLogger(__name__)
 
@@ -142,10 +143,10 @@ class NACManager:
         return action.plan(**kwargs)
 
     def run_action(self, action_id: str, **kwargs: Any) -> JournalEntry:
-        if not self._runner:
+        if not self._runner and get_action_class(action_id).needs_console:
             raise RuntimeError("Not connected")
 
-        action = get_action(action_id, self._runner)
+        action = get_action(action_id, self._runner)  # type: ignore[arg-type]
         entry = JournalEntry(
             action_name=action_id,
             # callbacks (e.g. progress_cb) are passed to the action, not journaled
