@@ -88,9 +88,20 @@ class CommandRunner:
         # into a login prompt as a username. A shell answers with its prompt,
         # getty with "login:", and a pending password prompt with
         # "Login incorrect" (after a delay) followed by "login:".
+        prompts = ("login:", "password:", "# ", "$ ")
         self._transport.flush_input()
         self._transport.write(b"\n")
-        text = self._read_for(4.0, stop=("login:", "password:", "# ", "$ "))
+        text = self._read_for(4.0, stop=prompts)
+
+        if not any(p in text for p in prompts):
+            # No prompt at all: a program is holding the console in the
+            # foreground (e.g. `top` or `cat` left over from an earlier
+            # command). Interrupt it to get back to the shell.
+            log.info("No prompt on the console, sending Ctrl+C")
+            self._transport.write(b"\x03")
+            time.sleep(0.3)
+            self._transport.write(b"\n")
+            text = self._read_for(3.0, stop=prompts)
 
         if "password:" in text and "login:" not in text.rsplit("password:", 1)[-1]:
             # Stuck at a password prompt: let it fail back to login:
@@ -229,6 +240,12 @@ class CommandRunner:
         duration = time.monotonic() - start_time
 
         timed_out = end_pattern not in raw
+        if timed_out:
+            # Don't leave the command holding the console: everything after
+            # it (including the next connect) would talk to it, not the shell.
+            log.info("Command timed out, interrupting: %s", command)
+            self._transport.write(b"\x03")
+            self._drain(quiet=0.3, limit=3.0)
         raw_str = strip_ansi(raw).decode("utf-8", errors="replace").replace("\r", "")
 
         # Parse output between markers

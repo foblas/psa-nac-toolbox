@@ -31,6 +31,7 @@ class FakeConsole:
         self.output = "Linux imx6x-std 3.10.53 armv7l" if output is None else output
         self.rc = rc
         self.chunk_lines = chunk_lines  # >0: emit output slowly in chunks
+        self.hang_on = ""  # a command containing this never finishes ("busy")
         self.interrupted = False
         self.lines: list[str] = []
         self._buf = ""
@@ -53,6 +54,11 @@ class FakeConsole:
             time.sleep(0.01)
             while self.transport.written:
                 self._buf += self.transport.written.pop(0).decode(errors="replace")
+            if "\x03" in self._buf:  # Ctrl+C
+                self._buf = self._buf.rsplit("\x03", 1)[1]
+                if self.state == "busy":
+                    self.state = "shell"
+                    self._out("^C\n" + self.PROMPT)
             while "\n" in self._buf:
                 line, self._buf = self._buf.split("\n", 1)
                 self.lines.append(line)
@@ -61,8 +67,8 @@ class FakeConsole:
                 self._handle(line)
 
     def _handle(self, line: str) -> None:
-        if self.state == "dead":
-            return
+        if self.state in ("dead", "busy"):
+            return  # busy: a foreground program swallows input, no prompt
         if self.state == "login":
             if line == "root":
                 self.state = "shell"
@@ -80,6 +86,10 @@ class FakeConsole:
         if m:
             self._out(f"SYNC_{m.group(1)}\n")
         s, e = re.search(START_RE, line), re.search(END_RE, line)
+        if s and e and self.hang_on and self.hang_on in line:
+            self._out(f"__NACSTART_{s.group(1)}__\n")
+            self.state = "busy"
+            return
         if s and e:
             self._out(f"__NACSTART_{s.group(1)}__\n")
             lines = self.output.split("\n")
@@ -135,6 +145,23 @@ class TestEchoingConsole:
             result = runner.run("uname -a", timeout=3.0)
         assert result.exit_code == 0
         assert result.stdout == "Linux imx6x-std 3.10.53 armv7l"
+
+    def test_connect_interrupts_program_holding_console(self):
+        runner, transport = self._setup()
+        with FakeConsole(transport, "busy") as console:
+            assert runner.sync_prompt(timeout=2.0) is True
+            assert console.state == "shell"
+
+    def test_timed_out_command_is_interrupted(self):
+        runner, transport = self._setup()
+        with FakeConsole(transport, "shell") as console:
+            console.hang_on = "top"
+            r = runner.run("top", timeout=0.5)
+            assert r.timed_out
+            time.sleep(0.1)
+            assert console.state == "shell"  # Ctrl+C brought the shell back
+            r = runner.run("uname -a", timeout=2.0)
+        assert r.exit_code == 0 and "Linux" in r.stdout
 
     def test_run_streaming_delivers_batches(self):
         runner, transport = self._setup()
