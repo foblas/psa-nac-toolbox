@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from rich.markup import escape
@@ -13,6 +14,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Input, Label, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
+from nac_manager.actions.registry import get_action_class
 from nac_manager.app import NACManager
 from nac_manager.models import ActionStatus, DangerLevel
 from nac_manager.tasks import TASKS, Task, coerce_values, context_defaults, get_task
@@ -83,6 +85,7 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         self._current: Task | None = None
         self._raw: dict[str, dict[str, Any]] = {}  # task id -> form values
         self._busy = False
+        self._cancel = threading.Event()
         self._form_gen = 0
 
     # --- Layout ----------------------------------------------------------------
@@ -107,6 +110,7 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
                 yield Static("", id="task-plan")
             with Horizontal(id="task-buttons"):
                 yield Button("Run", id="btn-task-run", variant="primary", disabled=True)
+                yield Button("Stop", id="btn-task-stop", variant="error", disabled=True)
                 yield Static("", id="task-run-status")
             yield RichLog(id="task-output", wrap=True, markup=True, max_lines=2000)
 
@@ -205,6 +209,11 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
     # --- Running -------------------------------------------------------------------
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "btn-task-stop":
+            self._cancel.set()
+            event.button.disabled = True
+            self.query_one("#task-run-status", Static).update("Stopping…")
+            return
         if event.button.id != "btn-task-run" or not self._current or self._busy:
             return
         task = self._current
@@ -231,12 +240,16 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
 
     def _start(self, task: Task, values: dict[str, Any]) -> None:
         self._busy = True
+        self._cancel = threading.Event()
         self.query_one("#btn-task-run", Button).disabled = True
+        self.query_one("#btn-task-stop", Button).disabled = not any(
+            get_action_class(s.action_id).interactive for s in task.active_steps(values))
         self.query_one("#task-run-status", Static).update(f"Running {escape(task.name)}…")
         self._run_task(task, values)
 
     def _done(self, message: str) -> None:
         self._busy = False
+        self.query_one("#btn-task-stop", Button).disabled = True
         self.query_one("#task-run-status", Static).update(message)
         self._update_plan()  # re-enables Run if the form is valid
 
@@ -251,7 +264,15 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             steps = task.active_steps(values)
             for i, step in enumerate(steps, 1):
                 self._write(f"[bold]{i}/{len(steps)} {escape(step.label)}…[/]")
-                entry = self.manager.run_action(step.action_id, **step.params(values))
+                params = step.params(values)
+                if get_action_class(step.action_id).interactive:
+                    status = self.query_one("#task-run-status", Static)
+                    params.update(
+                        log=lambda m: self._write(escape(m)),
+                        status=lambda m, s=status: self.app.call_from_thread(s.update, escape(m)),
+                        cancel=self._cancel,
+                    )
+                entry = self.manager.run_action(step.action_id, **params)
                 ok = entry.status in _OK_STATUSES
                 color = "green" if entry.status == ActionStatus.VERIFIED else ("yellow" if ok else "red")
                 for sub in entry.substeps:

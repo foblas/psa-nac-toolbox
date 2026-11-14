@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 import uuid
@@ -31,8 +32,17 @@ import nac_manager.actions.services  # noqa: F401
 import nac_manager.actions.transfers  # noqa: F401
 import nac_manager.actions.files  # noqa: F401
 import nac_manager.actions.screenshot  # noqa: F401
+import nac_manager.actions.backup  # noqa: F401
 
 log = logging.getLogger(__name__)
+
+
+def _journalable(value: Any) -> bool:
+    try:
+        json.dumps(value)
+        return True
+    except (TypeError, ValueError):
+        return False
 
 
 class NACManager:
@@ -149,8 +159,8 @@ class NACManager:
         action = get_action(action_id, self._runner)  # type: ignore[arg-type]
         entry = JournalEntry(
             action_name=action_id,
-            # callbacks (e.g. progress_cb) are passed to the action, not journaled
-            parameters={k: v for k, v in kwargs.items() if not callable(v)},
+            # callbacks (e.g. progress_cb) and events are passed to the action, not journaled
+            parameters={k: v for k, v in kwargs.items() if _journalable(v)},
             device_fingerprint=self._device_info.hostname if self._device_info else "",
             session_id=self._session_id,
             reversibility=action.reversibility,

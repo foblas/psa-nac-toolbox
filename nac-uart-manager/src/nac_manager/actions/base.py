@@ -49,6 +49,9 @@ class Action(abc.ABC):
     # False for actions that talk to the NAC some other way (e.g. SSH) and
     # can run without the UART console.
     needs_console: bool = True
+    # True for long-running actions: the Tasks tab then passes log(str),
+    # status(str) and cancel (threading.Event) keyword arguments.
+    interactive: bool = False
 
     def __init__(self, runner: CommandRunner) -> None:
         self._runner = runner

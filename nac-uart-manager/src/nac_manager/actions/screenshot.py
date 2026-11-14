@@ -12,7 +12,8 @@ from typing import Any
 from nac_manager.actions.base import Action, ActionParam, ActionPlan
 from nac_manager.actions.registry import register
 from nac_manager.models import ActionStatus, DangerLevel, JournalEntry, Reversibility
-from nac_manager.screenshot import DEFAULT_PORT, NacSsh, ScreenshotError, capture
+from nac_manager.nac_ssh import DEFAULT_PORT, NacSsh, SshError
+from nac_manager.screenshot import capture
 from nac_manager.shell.quoting import validate_ip
 
 DEFAULT_SCREENSHOT_DIR = Path(__file__).resolve().parents[3] / "screenshots"
@@ -86,7 +87,7 @@ class TakeScreenshot(Action):
                     open_file(path)
                 except OSError:
                     pass
-        except (ScreenshotError, OSError, ValueError) as e:
+        except (SshError, OSError, ValueError) as e:
             journal.status = ActionStatus.FAILED
             hint = " Is SSH enabled? (Tasks > Enable SSH access)" if "ssh" in str(e).lower() else ""
             journal.error = f"{str(e).rstrip('.')}.{hint}"

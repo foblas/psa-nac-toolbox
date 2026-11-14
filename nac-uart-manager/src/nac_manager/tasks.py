@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 from nac_manager.actions.base import ActionParam, ActionPlan
 from nac_manager.actions.registry import get_action, get_action_class
+from nac_manager.actions.backup import GROUP_PARAM_INFO
 from nac_manager.actions.screenshot import DEFAULT_SCREENSHOT_DIR
 from nac_manager.models import DangerLevel, DeviceInfo
 from nac_manager.shell.command_runner import CommandRunner
@@ -192,6 +193,26 @@ TASKS: list[Task] = [
         steps=[TaskStep("take_screenshot", "Capture the display",
                         params=lambda v: {k: v[k] for k in ("nac_ip", "ssh_port", "fb", "out_dir",
                                                             "open_after")})],
+        read_only=True,
+    ),
+    Task(
+        id="backup",
+        name="Back up firmware",
+        category="Diagnostics",
+        description=(
+            "Copy the NAC's flash to this PC over SSH (run Enable SSH access first): raw NAND, "
+            "UBI volumes and eMMC partitions, each SHA-256 verified end to end. Saved in "
+            "nac-uart-manager/backups with a manifest. The link does ~2-3 MB/s; Stop keeps what "
+            "is done, and giving the same folder again resumes. Read-only."
+        ),
+        params=[
+            _P_NAC_IP,
+            ActionParam("ssh_port", "SSH port", type="int", required=False, default=2222),
+            *GROUP_PARAM_INFO,
+            ActionParam("out_dir", "Resume into folder (empty = new)", required=False, default=""),
+        ],
+        steps=[TaskStep("backup_firmware", "Back up flash",
+                        params=lambda v: dict(v))],
         read_only=True,
     ),
     Task(

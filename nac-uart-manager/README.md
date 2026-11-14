@@ -13,6 +13,28 @@ A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC he
 - **Service Lifecycle** — Start/stop managed processes (netcat shell, Dropbear SSH, FTP) with PID tracking
 - **Journal** — SQLite-backed operation log with timestamps, commands, undo metadata, and export
 - **CLI Mode** — `--no-tui` for scripted use: `nac-manager action list`, `nac-manager action run`, etc.
+- **Screenshot** (over SSH) — save what a NAC display shows as PNG (Tasks → Take a screenshot, or `nac-screenshot`)
+- **Firmware backup** (over SSH) — raw NAND, UBI volumes and eMMC partitions, each SHA-256 verified end to end, resumable (Tasks → Back up firmware, or `nac-backup`)
+
+## SSH tools
+
+Both need Dropbear running on the NAC (Tasks → Enable SSH access); they don't need the UART connection.
+
+```bash
+python -m nac_manager.screenshot                  # main display -> screenshots/
+python -m nac_manager.screenshot --fb 2 --every 5 # second display, every 5 s
+python -m nac_manager.backup --list               # what can be backed up, sizes
+python -m nac_manager.backup                      # NAND + UBI volumes + eMMC boot areas/p1 -> backups/nac-<time>/
+python -m nac_manager.backup --group emmc-p2 --out backups/nac-<time>   # add to / resume a backup
+```
+
+A backup folder holds one image per device, `manifest.json` (sizes, SHA-256, NAC warnings such as
+ECC errors), `SHA256SUMS` (check with `sha256sum -c SHA256SUMS`) and `info.txt` (partition tables,
+mounts, versions). Small NAND partitions are also dumped raw without ECC, with OOB data: the i.MX
+boot structures in `mtd0` use their own ECC layout and read back as "uncorrectable" through the
+normal path. UBI volumes and eMMC partitions that are mounted read-write are copied while in use.
+The link manages about 2-3 MB/s: the default set (~2 GB) takes ~15 minutes; the maps partition
+(p4, ~26 GB) takes hours.
 
 ## Quick Start
 
