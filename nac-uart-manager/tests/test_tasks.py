@@ -102,3 +102,26 @@ def test_enable_ssh_plan_sets_up_ssh_dir_once(tmp_path):
     without_copy = all_commands(False)  # binary already there: start step prepares it
     assert not any("mkdir" in c for c in without_copy)
     assert sum("chmod 755 /tmp/ssh/dropbearmulti" in c for c in without_copy) == 1
+
+
+def test_dropbear_start_uses_only_options_the_bundled_binary_supports():
+    """The NAC runs the bundled dropbearmulti; its server help is embedded
+    in the binary. Every flag we pass must be listed there."""
+    import re
+    from pathlib import Path
+
+    import pytest
+
+    from nac_manager.actions.services import StartDropbear
+
+    binary = Path(__file__).resolve().parents[2] / "manual_method" / "dropbearmulti"
+    if not binary.exists():
+        pytest.skip("bundled dropbearmulti not present")
+    data = binary.read_bytes()
+    start = data.index(b"Dropbear server v")
+    help_text = data[start:data.index(b"-V    Version", start)].decode("ascii", "replace")
+    supported = set(re.findall(r"^-([A-Za-z])", help_text, re.MULTILINE))
+
+    cmd = StartDropbear._start_command(2222).split(">")[0]
+    used = set(re.findall(r"(?:^|\s)-([A-Za-z])\b", cmd))
+    assert used and used <= supported, f"unsupported: {used - supported}"

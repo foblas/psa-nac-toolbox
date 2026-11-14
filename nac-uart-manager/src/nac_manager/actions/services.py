@@ -107,6 +107,9 @@ class StartNetcatShell(Action):
         return journal
 
 
+DROPBEAR_LOG = "/tmp/ssh/dropbear.log"
+
+
 @register
 class StartDropbear(Action):
     id = "svc_dropbear"
@@ -134,7 +137,7 @@ class StartDropbear(Action):
         cmds = self._prepare_commands(kwargs.get("use_multi", True)) if kwargs.get("prepare", True) else []
         cmds.extend([
             "test -f /tmp/ssh/hostkey || /tmp/ssh/dropbearkey -t ed25519 -f /tmp/ssh/hostkey",
-            f"/tmp/ssh/dropbear -E -B -p {port} -r /tmp/ssh/hostkey -P /tmp/ssh/dropbear.pid",
+            self._start_command(port),
         ])
         return ActionPlan(
             nac_commands=cmds,
@@ -144,6 +147,14 @@ class StartDropbear(Action):
             description=f"Start Dropbear SSH on port {port} (blank password auth)",
             warnings=["SSH with blank root password — use only on isolated test network"],
         )
+
+    @staticmethod
+    def _start_command(port: int) -> str:
+        # -B: allow blank password, -P: pid file. No -E: this build has no
+        # syslog and always logs to stderr, which in the background would
+        # be the serial console, so send it to a log file instead.
+        return (f"/tmp/ssh/dropbear -B -p {port} -r /tmp/ssh/hostkey -P /tmp/ssh/dropbear.pid"
+                f" >{DROPBEAR_LOG} 2>&1")
 
     @staticmethod
     def _prepare_commands(use_multi: bool) -> list[str]:
@@ -185,14 +196,15 @@ class StartDropbear(Action):
         # Start dropbear
         step = self._add_substep(journal, "start_dropbear")
         r = self._runner.run(
-            f"/tmp/ssh/dropbear -E -B -p {port} -r /tmp/ssh/hostkey -P /tmp/ssh/dropbear.pid",
+            self._start_command(port),
             timeout=10.0,
         )
         journal.commands.append({"command": r.command, "exit_code": r.exit_code})
         if not r.success:
             self._complete_substep(step, "error")
             journal.status = ActionStatus.FAILED
-            journal.error = f"Dropbear start failed: {r.stdout}"
+            log_tail = self._runner.run(f"tail -n 15 {DROPBEAR_LOG}", timeout=3.0).stdout
+            journal.error = f"Dropbear start failed (exit {r.exit_code}): {log_tail or r.stdout}"
             journal.duration = time.time() - start
             return journal
         self._complete_substep(step, "done")
