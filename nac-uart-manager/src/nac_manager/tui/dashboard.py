@@ -77,21 +77,28 @@ class DashboardScreen(VerticalScroll):
             self.add_log(f"Connection error: {e}", "error")
             return
 
-        if ok:
-            self.app.call_from_thread(status.update, f"Connected: {port}")
-            self.app.call_from_thread(self._update_buttons, True)
-            self.app.sub_title = f"Connected: {port}"
-            # Auto-discover
+        if not ok:
+            self.app.call_from_thread(status.update, "Connection failed")
+            self.add_log(f"Could not connect to {port}", "error")
+            return
+
+        self.app.call_from_thread(status.update, f"Connected: {port}")
+        self.app.call_from_thread(self._update_buttons, True)
+        self.app.sub_title = f"Connected: {port}"
+
+        try:
             info = self.manager.discover_device()
             if info:
                 self.app.call_from_thread(self._update_device_info)
-            # Check unfinished entries
+        except Exception as e:
+            self.add_log(f"Discovery failed: {e}", "error")
+
+        try:
             unfinished = self.manager.get_unfinished_entries()
             if unfinished:
                 self.add_log(f"{len(unfinished)} unfinished journal entries from previous session", "warning")
-        else:
-            self.app.call_from_thread(status.update, "Connection failed")
-            self.add_log(f"Could not connect to {port}", "error")
+        except Exception as e:
+            self.add_log(f"Journal check failed: {e}", "error")
 
     def _do_disconnect(self) -> None:
         self.manager.disconnect()
