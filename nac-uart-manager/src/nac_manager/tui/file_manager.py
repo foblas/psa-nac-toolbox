@@ -13,6 +13,7 @@ from typing import Literal
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, Label, RichLog, Static
 from textual import work
 
@@ -114,12 +115,69 @@ def local_list_dir(path: str) -> list[FileEntry]:
     return entries
 
 
+class FileViewerScreen(ModalScreen):
+    """Full-screen file viewer overlay. Press Esc to close."""
+
+    BINDINGS = [
+        Binding("escape", "close_viewer", "Close", show=True),
+    ]
+
+    CSS = """
+    FileViewerScreen {
+        align: center middle;
+    }
+    #viewer-container {
+        width: 100%;
+        height: 100%;
+        background: $surface;
+        border: solid $primary;
+    }
+    #viewer-title {
+        text-style: bold;
+        color: $accent;
+        background: $surface-darken-1;
+        padding: 0 1;
+        height: 1;
+    }
+    #viewer-content {
+        height: 1fr;
+    }
+    #viewer-footer {
+        height: 1;
+        background: $surface-darken-1;
+        color: $text-muted;
+        padding: 0 1;
+    }
+    """
+
+    def __init__(self, title: str, content: str) -> None:
+        super().__init__()
+        self._title = title
+        self._content = content
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="viewer-container"):
+            yield Static(self._title, id="viewer-title")
+            yield RichLog(id="viewer-content", wrap=True)
+            yield Static("Esc: Close  |  Up/Down: Scroll", id="viewer-footer")
+
+    def on_mount(self) -> None:
+        log = self.query_one("#viewer-content", RichLog)
+        for i, line in enumerate(self._content.split("\n")):
+            log.write(f"{i + 1:4d} │ {line}")
+
+    def action_close_viewer(self) -> None:
+        self.dismiss()
+
+
 class FilePanel(Vertical):
     """One side of the file manager — either NAC or Local."""
 
     BINDINGS = [
         Binding("enter", "open_selected", "Open", show=False),
         Binding("backspace", "go_up", "Go up", show=False),
+        Binding("home", "cursor_top", "Top", show=False),
+        Binding("end", "cursor_bottom", "Bottom", show=False),
     ]
 
     def __init__(
@@ -254,6 +312,18 @@ class FilePanel(Vertical):
         if event.input.id == f"path-{self.panel_id}":
             self.navigate_to(event.value.strip())
 
+    def action_cursor_top(self) -> None:
+        table = self.query_one(f"#table-{self.panel_id}", DataTable)
+        table.move_cursor(row=0)
+
+    def action_cursor_bottom(self) -> None:
+        table = self.query_one(f"#table-{self.panel_id}", DataTable)
+        table.move_cursor(row=table.row_count - 1)
+
+    def focus_table(self) -> None:
+        table = self.query_one(f"#table-{self.panel_id}", DataTable)
+        table.focus()
+
 
 class FileManagerScreen(VerticalScroll):
     """Dual-panel file manager screen — MC-style."""
@@ -298,6 +368,9 @@ class FileManagerScreen(VerticalScroll):
         yield Static("", id="fm-status")
         yield RichLog(id="fm-log", wrap=True, max_lines=200)
 
+    def on_mount(self) -> None:
+        self.query_one("#panel-nac", FilePanel).focus_table()
+
     def _get_active_panel(self) -> FilePanel:
         return self.query_one(f"#panel-{self._active_panel}", FilePanel)
 
@@ -309,12 +382,12 @@ class FileManagerScreen(VerticalScroll):
         self._active_panel = "local" if self._active_panel == "nac" else "nac"
         status = self.query_one("#fm-status", Static)
         status.update(f"Active: {self._active_panel.upper()} panel")
-        # Update copy button direction
         copy_btn = self.query_one("#btn-fm-copy", Button)
         if self._active_panel == "nac":
             copy_btn.label = "F5 Copy →"
         else:
             copy_btn.label = "F5 Copy ←"
+        self._get_active_panel().focus_table()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn-fm-view":
@@ -340,46 +413,40 @@ class FileManagerScreen(VerticalScroll):
             self._view_nac_file(panel.current_path, entry.name)
 
     def _view_local_file(self, directory: str, name: str) -> None:
-        log_widget = self.query_one("#fm-log", RichLog)
         full_path = Path(directory) / name
-        log_widget.clear()
-        log_widget.write(f"[bold]── {full_path} ──[/]")
         try:
             content = full_path.read_text(encoding="utf-8", errors="replace")
-            lines = content.split("\n")
-            for i, line in enumerate(lines[:200]):
-                log_widget.write(f"{i + 1:4d} │ {line}")
-            if len(lines) > 200:
-                log_widget.write(f"[dim]... ({len(lines) - 200} more lines)[/]")
         except Exception as e:
-            log_widget.write(f"[red]Cannot read file: {e}[/]")
+            content = f"(Cannot read file: {e})"
+        self.app.push_screen(FileViewerScreen(str(full_path), content))
 
     @work(thread=True)
     def _view_nac_file(self, directory: str, name: str) -> None:
-        log_widget = self.query_one("#fm-log", RichLog)
-        self.app.call_from_thread(log_widget.clear)
         full_path = directory.rstrip("/") + "/" + name
-        self.app.call_from_thread(log_widget.write, f"[bold]── {full_path} ──[/]")
 
         if not self.manager.runner:
-            self.app.call_from_thread(log_widget.write, "[red]Not connected[/]")
+            self.app.call_from_thread(
+                self.app.push_screen,
+                FileViewerScreen(full_path, "(Not connected to NAC)"),
+            )
             return
 
-        r = self.manager.runner.run(f"head -n 200 {shell_quote(full_path)}", timeout=10.0)
+        r = self.manager.runner.run(f"head -n 500 {shell_quote(full_path)}", timeout=15.0)
         if r.success:
-            for i, line in enumerate(r.stdout.split("\n")):
-                self.app.call_from_thread(log_widget.write, f"{i + 1:4d} │ {line}")
+            content = r.stdout
         else:
-            # Might be binary — show hex dump header
             r2 = self.manager.runner.run(
-                f"hexdump -C {shell_quote(full_path)} | head -n 20", timeout=10.0,
+                f"hexdump -C {shell_quote(full_path)} | head -n 40", timeout=10.0,
             )
             if r2.success:
-                self.app.call_from_thread(log_widget.write, "[dim](binary file, showing hex dump)[/]")
-                for line in r2.stdout.split("\n"):
-                    self.app.call_from_thread(log_widget.write, line)
+                content = "(binary file — hex dump)\n\n" + r2.stdout
             else:
-                self.app.call_from_thread(log_widget.write, f"[red]Cannot read: {r.stdout}[/]")
+                content = f"(Cannot read: {r.stdout})"
+
+        self.app.call_from_thread(
+            self.app.push_screen,
+            FileViewerScreen(full_path, content),
+        )
 
     def action_copy_file(self) -> None:
         """Copy file from active panel's side to the other side."""
