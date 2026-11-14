@@ -81,3 +81,30 @@ def test_receive_file_rejects_short_data(tmp_path):
     nac = FakeNac(DATA, payload=DATA[:1000])
     with pytest.raises(TransferError, match="Size mismatch"):
         NetcatTransfer(nac).receive_file("/x", tmp_path / "o", "127.0.0.1", _free_port())  # type: ignore[arg-type]
+
+
+def test_dropbear_copy_skipped_when_same_binary_on_nac(tmp_path):
+    import nac_manager.app  # noqa: F401  (registers actions)
+    from nac_manager.actions.registry import get_action
+    from nac_manager.models import ActionStatus, JournalEntry
+
+    binary = tmp_path / "dropbearmulti"
+    binary.write_bytes(b"dropbear!")
+    sha = hashlib.sha256(b"dropbear!").hexdigest()
+
+    class Nac:
+        log: list[str] = []
+
+        def run(self, cmd: str, timeout: float = 10.0) -> CommandResult:
+            self.log.append(cmd)
+            if "sha256sum" in cmd:
+                return CommandResult(cmd, 0, f"{sha}  /tmp/ssh/dropbearmulti")
+            return CommandResult(cmd, 0, "dropbear dropbearkey scp dbclient")
+
+    nac = Nac()
+    entry = get_action("transfer_dropbear", nac).apply(  # type: ignore[arg-type]
+        JournalEntry(), local_path=str(binary), nac_ip="127.0.0.1", source_ip="127.0.0.2")
+    assert entry.status == ActionStatus.VERIFIED, entry.error
+    assert "skipped" in entry.after_state["copy"]
+    assert not any("iptables" in c or " nc " in c for c in nac.log)  # no port opened, no transfer
+    assert any("ln -sf dropbearmulti dropbear" in c for c in nac.log)

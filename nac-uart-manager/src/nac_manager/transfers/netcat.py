@@ -281,15 +281,19 @@ class DropbearTransfer:
             port=port,
             progress_cb=progress_cb,
         )
+        self.link_applets(ssh_dir)
+        return progress
 
-        # Make executable
+    def already_deployed(self, local_path: Path, ssh_dir: str = "/tmp/ssh") -> bool:
+        """True if the NAC already has this exact dropbearmulti (same SHA-256)."""
+        remote = remote_sha256(self._runner, shell_quote(f"{ssh_dir}/dropbearmulti"))
+        return bool(remote) and remote == local_sha256(local_path)
+
+    def link_applets(self, ssh_dir: str = "/tmp/ssh") -> None:
+        """Make dropbearmulti executable and create the applet symlinks."""
         self._runner.run(f"chmod 755 {ssh_dir}/dropbearmulti", timeout=3.0)
-
-        # Detect applets and create symlinks
         r = self._runner.run(f"{ssh_dir}/dropbearmulti 2>&1 || true", timeout=5.0)
         applets_output = r.stdout.lower()
         for applet in ("dropbear", "dropbearkey", "scp", "dbclient"):
             if applet in applets_output or applet in ("dropbear", "dropbearkey"):
                 self._runner.run(f"cd {ssh_dir} && ln -sf dropbearmulti {applet}", timeout=3.0)
-
-        return progress

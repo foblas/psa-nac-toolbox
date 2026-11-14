@@ -67,17 +67,14 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
     #task-list-col { width: 34; height: 1fr; border-right: solid $primary-darken-2; }
     #task-list { height: 1fr; border: none; }
     #task-main { width: 1fr; height: 1fr; padding: 0 1; }
-    #task-detail { height: 1fr; }
+    #task-detail { height: 2fr; scrollbar-size-vertical: 1; }
     #task-title { text-style: bold; color: $accent; }
     #task-desc { margin-bottom: 1; }
-    .form-row { height: auto; }
-    .form-label { width: 40; padding: 1 1 0 0; }
-    .form-row Input { width: 1fr; }
-    .form-error { color: $error; padding: 1 0 0 1; width: auto; }
+    /* Form row styles live in the app CSS: app rules beat DEFAULT_CSS */
     #task-plan { margin-bottom: 1; }
     #task-buttons { height: auto; }
     #task-run-status { padding: 1 2; width: 1fr; }
-    #task-output { height: 1fr; min-height: 8; border: solid $primary-darken-2; }
+    #task-output { height: 1fr; min-height: 6; border: solid $primary-darken-2; }
     """
 
     def __init__(self, manager: NACManager) -> None:
@@ -141,8 +138,8 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             wid = f"tp-{self._form_gen}-{p.name}"
             if p.type == "bool":
                 value = saved.get(p.name, p.default)
-                field = Checkbox(p.description, value=bool(value), id=wid)
-                label = Label("", classes="form-label")
+                field = Checkbox("", value=bool(value), id=wid)
+                label = Label(p.description, classes="form-label")
             else:
                 value = saved.get(p.name) or ctx.get(p.name) or ("" if p.default is None else str(p.default))
                 field = Input(value=str(value), placeholder=p.description, id=wid)

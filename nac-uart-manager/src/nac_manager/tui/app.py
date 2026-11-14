@@ -107,6 +107,43 @@ class NACManagerApp(App):
     Horizontal > Select {
         width: 1fr;
     }
+    /* Tasks tab form: one line per field, so every option fits on screen.
+       More specific than the generic Horizontal rules above. */
+    #task-form {
+        height: auto;
+    }
+    .form-row {
+        height: 1;
+        margin-bottom: 1;
+    }
+    .form-row > Label {
+        width: 36;
+        height: 1;
+        padding: 0 1 0 0;
+        color: $text-muted;
+    }
+    .form-row > Input {
+        width: 1fr;
+        height: 1;
+        border: none;
+        padding: 0 1;
+        background: $boost;
+    }
+    .form-row > Input:focus {
+        background: $primary 30%;
+    }
+    .form-row > Checkbox {
+        width: 5;
+        height: 1;
+        border: none;
+        padding: 0;
+        background: transparent;
+    }
+    .form-row > .form-error {
+        width: auto;
+        color: $error;
+        padding: 0 0 0 1;
+    }
     #fm-panels {
         height: 1fr;
         min-height: 15;

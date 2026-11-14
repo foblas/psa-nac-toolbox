@@ -279,7 +279,8 @@ class TransferDropbear(Action):
                 f"cd {ssh_dir} && ln -sf dropbearmulti dbclient",
             ],
             host_commands=[f"TCP stream {local_path} → {port}"],
-            description=f"Deploy dropbearmulti ({local_file_size(local_path)} bytes) to {ssh_dir}",
+            description=(f"Deploy dropbearmulti ({local_file_size(local_path)} bytes) to {ssh_dir}; "
+                         "skipped if the same binary is already there"),
         )
 
     def apply(self, journal: JournalEntry, **kwargs: Any) -> JournalEntry:
@@ -294,6 +295,22 @@ class TransferDropbear(Action):
         start = time.time()
         fw = TemporaryPortRule(self._runner, iface, source_ip, port)
 
+        from nac_manager.transfers.netcat import NetcatTransfer, DropbearTransfer
+        db = DropbearTransfer(self._runner, NetcatTransfer(self._runner))
+
+        # Nothing to copy if the NAC already has this exact binary (/tmp
+        # survives until reboot, so this is the usual case on a re-run).
+        step = self._add_substep(journal, "check_existing_binary")
+        if db.already_deployed(local_path, ssh_dir):
+            self._complete_substep(step, "done", note="same binary already on the NAC")
+            db.link_applets(ssh_dir)
+            journal.after_state = {"ssh_dir": ssh_dir, "copy": "skipped, same binary already on the NAC"}
+            journal.resources = {"ssh_dir": ssh_dir}
+            journal.status = ActionStatus.VERIFIED
+            journal.duration = time.time() - start
+            return journal
+        self._complete_substep(step, "done")
+
         try:
             # Open the transfer port only for the duration of the copy
             step = self._add_substep(journal, "open_transfer_port")
@@ -302,9 +319,6 @@ class TransferDropbear(Action):
 
             # Transfer
             step = self._add_substep(journal, "transfer_binary")
-            from nac_manager.transfers.netcat import NetcatTransfer, DropbearTransfer
-            nc = NetcatTransfer(self._runner)
-            db = DropbearTransfer(self._runner, nc)
             progress = db.deploy_dropbearmulti(
                 local_path=local_path,
                 nac_ip=nac_ip,

@@ -185,9 +185,9 @@ TASKS: list[Task] = [
             _P_SOURCE_IP,
             _P_IFACE,
             ActionParam("ssh_port", "SSH port", type="int", required=False, default=2222),
-            ActionParam("transfer_port", "Temporary port for the file transfer", type="int",
+            ActionParam("transfer_port", "Transfer port (temporary)", type="int",
                         required=False, default=9001),
-            ActionParam("copy_binary", "Copy dropbearmulti (untick if already on the NAC)",
+            ActionParam("copy_binary", "Copy dropbearmulti to the NAC",
                         type="bool", required=False, default=True),
         ],
         steps=[
