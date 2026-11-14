@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Input, RichLog, Static
 from textual import work
 
+from nac_manager.tui.worker_errors import WorkerErrorMixin
 from nac_manager.app import NACManager
 
 
-class ConsoleScreen(Vertical):
+class ConsoleScreen(WorkerErrorMixin, Vertical):
     def __init__(self, manager: NACManager) -> None:
         super().__init__()
         self.manager = manager
@@ -23,7 +25,7 @@ class ConsoleScreen(Vertical):
             "Programmatic commands from other tabs are not mixed in.",
             classes="section-title",
         )
-        yield RichLog(id="console-output", wrap=True, max_lines=2000)
+        yield RichLog(id="console-output", wrap=True, markup=True, max_lines=2000)
         yield Input(placeholder="Type command and press Enter (Ctrl+C to interrupt)", id="console-input")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
@@ -46,7 +48,7 @@ class ConsoleScreen(Vertical):
 
         self._run_console_cmd(cmd)
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _run_console_cmd(self, cmd: str) -> None:
         log = self.query_one("#console-output", RichLog)
         runner = self.manager.runner
@@ -56,11 +58,11 @@ class ConsoleScreen(Vertical):
         r = runner.run(cmd, timeout=self.manager.config.timeouts.command_default)
         output = r.stdout if r.stdout else "(no output)"
         if r.timed_out:
-            self.app.call_from_thread(log.write, f"[yellow]{output}\n[Timed out][/]")
+            self.app.call_from_thread(log.write, f"[yellow]{escape(str(output))}\n[Timed out][/]")
         elif r.exit_code != 0:
-            self.app.call_from_thread(log.write, f"[red]{output}\n[Exit code: {r.exit_code}][/]")
+            self.app.call_from_thread(log.write, f"[red]{escape(str(output))}\n[Exit code: {r.exit_code}][/]")
         else:
-            self.app.call_from_thread(log.write, output)
+            self.app.call_from_thread(log.write, escape(output))
 
     def on_key(self, event) -> None:
         inp = self.query_one("#console-input", Input)

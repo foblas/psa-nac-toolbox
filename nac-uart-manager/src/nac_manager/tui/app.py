@@ -7,6 +7,8 @@ from pathlib import Path
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.widgets import Footer, Header, TabbedContent, TabPane
+from textual.worker import Worker
+from serial import SerialException
 
 from nac_manager.app import NACManager
 from nac_manager.config import AppConfig
@@ -197,6 +199,22 @@ class NACManagerApp(App):
             dashboard.add_log(msg, level)
         except Exception:
             pass
+
+    def report_worker_error(self, worker: Worker) -> None:
+        """Report a failed background worker instead of crashing the app."""
+        error = worker.error
+        if isinstance(error, (ConnectionError, SerialException, OSError)):
+            msg = f"{worker.name}: serial connection lost ({error}). Reconnect from the Dashboard."
+            if self.manager.connected:
+                self.manager.disconnect()
+            try:
+                self.query_one(DashboardScreen).set_disconnected()
+            except Exception:
+                pass
+        else:
+            msg = f"{worker.name} failed: {type(error).__name__}: {error}"
+        self._on_manager_log(msg, "error")
+        self.notify(msg, severity="error")
 
     def action_switch_tab(self, tab_id: str) -> None:
         tc = self.query_one(TabbedContent)

@@ -29,6 +29,7 @@ class SerialTransport(Transport):
     def __init__(self, config: SerialConfig) -> None:
         self._config = config
         self._serial: serial.Serial | None = None
+        self._pending = bytearray()
 
     def open(self) -> None:
         if self._serial and self._serial.is_open:
@@ -58,46 +59,61 @@ class SerialTransport(Transport):
         self._serial.write(data)
         self._serial.flush()
 
-    def read(self, size: int = 4096, timeout: float | None = None) -> bytes:
-        if not self._serial or not self._serial.is_open:
-            raise ConnectionError("Serial port not open")
-        if timeout is not None:
-            old_timeout = self._serial.timeout
-            self._serial.timeout = timeout
-        try:
-            data = self._serial.read(size)
-        finally:
-            if timeout is not None:
-                self._serial.timeout = old_timeout
-        return data
+    # Never change serial.timeout after open: on Windows every change calls
+    # SetCommState/SetCommTimeouts, which costs ~12 ms with USB adapters.
+    # Instead poll in_waiting and read what is buffered.
+    _POLL = 0.01
 
-    def read_until(self, marker: bytes, timeout: float = 10.0) -> bytes:
+    def _read_available(self) -> bytes:
         if not self._serial or not self._serial.is_open:
             raise ConnectionError("Serial port not open")
-        buf = bytearray()
+        n = self._serial.in_waiting
+        return self._serial.read(n) if n else b""
+
+    def read(self, size: int = 4096, timeout: float | None = None) -> bytes:
+        """Collect up to *size* bytes, waiting at most *timeout* seconds."""
+        if timeout is None:
+            timeout = self._config.timeout
+        buf = bytearray(self._pending[:size])
+        del self._pending[:size]
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            old_timeout = self._serial.timeout
-            self._serial.timeout = min(0.1, remaining)
-            try:
-                chunk = self._serial.read(1)
-            finally:
-                self._serial.timeout = old_timeout
+        while len(buf) < size:
+            chunk = self._read_available()
             if chunk:
                 buf.extend(chunk)
-                if marker in buf:
-                    return bytes(buf)
-            elif not chunk:
-                time.sleep(0.01)
+                continue
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(self._POLL)
+        if len(buf) > size:
+            self._pending[:0] = buf[size:]
+            del buf[size:]
         return bytes(buf)
+
+    def read_until(self, marker: bytes, timeout: float = 10.0) -> bytes:
+        """Read until *marker* is seen (inclusive) or *timeout* expires."""
+        buf = bytearray(self._pending)
+        self._pending.clear()
+        deadline = time.monotonic() + timeout
+        while True:
+            idx = buf.find(marker)
+            if idx >= 0:
+                end = idx + len(marker)
+                self._pending[:0] = buf[end:]
+                return bytes(buf[:end])
+            chunk = self._read_available()
+            if chunk:
+                buf.extend(chunk)
+                continue
+            if time.monotonic() >= deadline:
+                return bytes(buf)
+            time.sleep(self._POLL)
 
     def is_open(self) -> bool:
         return self._serial is not None and self._serial.is_open
 
     def flush_input(self) -> None:
+        self._pending.clear()
         if self._serial and self._serial.is_open:
             self._serial.reset_input_buffer()
 

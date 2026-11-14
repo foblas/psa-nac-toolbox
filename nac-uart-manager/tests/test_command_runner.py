@@ -9,6 +9,116 @@ import threading
 from nac_manager.shell.command_runner import CommandRunner, strip_ansi
 from nac_manager.transports.serial_uart import MockTransport
 
+# Nonces as they appear in the framed command line (markers are built from
+# printf format arguments so they never appear literally in the echo).
+START_RE = r"__NACSTART_%s__\\n' ([a-f0-9]+)"
+END_RE = r"__NACEND_%s___%d\\n' ([a-f0-9]+)"
+SYNC_RE = r"printf 'SYNC_%s\\n' ([a-f0-9]+)"
+
+
+class FakeConsole:
+    """Simulates a NAC serial console that echoes input, like a real tty.
+
+    state: "shell", "login", "password" or "dead" (echoes but never answers).
+    """
+
+    PROMPT = "root@imx6x-std:~# "
+
+    def __init__(self, transport: MockTransport, state: str = "shell") -> None:
+        self.transport = transport
+        self.state = state
+        self.lines: list[str] = []
+        self._buf = ""
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def __enter__(self) -> "FakeConsole":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._stop.set()
+        self._thread.join()
+
+    def _out(self, text: str) -> None:
+        self.transport.inject(text.replace("\n", "\r\n").encode())
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            time.sleep(0.01)
+            while self.transport.written:
+                self._buf += self.transport.written.pop(0).decode(errors="replace")
+            while "\n" in self._buf:
+                line, self._buf = self._buf.split("\n", 1)
+                self.lines.append(line)
+                if self.state != "password":
+                    self._out(line + "\n")  # tty echo
+                self._handle(line)
+
+    def _handle(self, line: str) -> None:
+        if self.state == "dead":
+            return
+        if self.state == "login":
+            if line == "root":
+                self.state = "shell"
+                self._out(self.PROMPT)
+            else:
+                self.state = "password"
+                self._out("Password: ")
+            return
+        if self.state == "password":
+            self.state = "login"
+            self._out("\nLogin incorrect\nimx6x-std login: ")
+            return
+        # shell
+        m = re.search(SYNC_RE, line)
+        if m:
+            self._out(f"SYNC_{m.group(1)}\n")
+        s, e = re.search(START_RE, line), re.search(END_RE, line)
+        if s and e:
+            self._out(f"__NACSTART_{s.group(1)}__\nLinux imx6x-std 3.10.53 armv7l\n\n__NACEND_{e.group(1)}___0\n")
+        self._out(self.PROMPT)
+
+
+class TestEchoingConsole:
+    def _setup(self):
+        transport = MockTransport()
+        transport.open()
+        return CommandRunner(transport), transport
+
+    def test_sync_at_shell(self):
+        runner, transport = self._setup()
+        with FakeConsole(transport, "shell") as console:
+            assert runner.sync_prompt(timeout=2.0) is True
+        assert "root" not in console.lines
+
+    def test_sync_at_login_prompt_logs_in(self):
+        runner, transport = self._setup()
+        with FakeConsole(transport, "login") as console:
+            assert runner.sync_prompt(timeout=2.0) is True
+            assert console.state == "shell"
+        assert "root" in console.lines
+        # The sync probe must not have been typed in as a username
+        assert not any("SYNC" in l for l in console.lines[: console.lines.index("root")])
+
+    def test_sync_at_password_prompt_recovers(self):
+        runner, transport = self._setup()
+        with FakeConsole(transport, "password") as console:
+            assert runner.sync_prompt(timeout=2.0) is True
+            assert console.state == "shell"
+
+    def test_echo_alone_is_not_a_sync(self):
+        runner, transport = self._setup()
+        with FakeConsole(transport, "dead"):
+            assert runner.sync_prompt(timeout=0.5) is False
+
+    def test_run_ignores_echoed_command_line(self):
+        runner, transport = self._setup()
+        with FakeConsole(transport, "shell"):
+            result = runner.run("uname -a", timeout=3.0)
+        assert result.exit_code == 0
+        assert result.stdout == "Linux imx6x-std 3.10.53 armv7l"
+
 
 def test_strip_ansi():
     raw = b"\x1b[32mHello\x1b[0m World"
@@ -26,25 +136,6 @@ class TestCommandRunner:
         runner = CommandRunner(transport)
         return runner, transport
 
-    def test_sync_prompt(self):
-        runner, transport = self._setup_runner()
-
-        def respond():
-            time.sleep(0.05)
-            # Find what was written and echo back the sync marker
-            if transport.written:
-                written = transport.written[-1].decode()
-                # Extract the nonce from printf 'SYNC_xxx\n'
-                m = re.search(r"SYNC_([a-f0-9]+)", written)
-                if m:
-                    transport.inject(f"SYNC_{m.group(1)}\nroot@host:~# ".encode())
-
-        t = threading.Thread(target=respond)
-        t.start()
-        result = runner.sync_prompt(timeout=2.0)
-        t.join()
-        assert result is True
-
     def test_run_command_success(self):
         runner, transport = self._setup_runner()
 
@@ -53,14 +144,14 @@ class TestCommandRunner:
             # Read what was written to find the markers
             if transport.written:
                 written = transport.written[-1].decode()
-                start_m = re.search(r"__NACSTART_([a-f0-9]+)__", written)
-                end_m = re.search(r"__NACEND_([a-f0-9]+)__", written)
+                start_m = re.search(START_RE, written)
+                end_m = re.search(END_RE, written)
                 if start_m and end_m:
                     nonce_s = start_m.group(1)
                     nonce_e = end_m.group(1)
                     response = (
-                        f"printf '__NACSTART_{nonce_s}__\\n'; uname -a; "
-                        f"__nac_rc=$?; printf '\\n__NACEND_{nonce_e}__%d\\n' \"$__nac_rc\"\n"
+                        f"printf '__NACSTART_%s__\\n' {nonce_s}; uname -a; "
+                        f"__nac_rc=$?; printf '\\n__NACEND_%s___%d\\n' {nonce_e} \"$__nac_rc\"\n"
                         f"__NACSTART_{nonce_s}__\n"
                         f"Linux imx6x-std 3.10.53 armv7l\n"
                         f"__NACEND_{nonce_e}___0\n"
@@ -85,8 +176,8 @@ class TestCommandRunner:
             time.sleep(0.05)
             if transport.written:
                 written = transport.written[-1].decode()
-                start_m = re.search(r"__NACSTART_([a-f0-9]+)__", written)
-                end_m = re.search(r"__NACEND_([a-f0-9]+)__", written)
+                start_m = re.search(START_RE, written)
+                end_m = re.search(END_RE, written)
                 if start_m and end_m:
                     nonce_s = start_m.group(1)
                     nonce_e = end_m.group(1)
@@ -119,8 +210,8 @@ class TestCommandRunner:
             time.sleep(0.05)
             if transport.written:
                 written = transport.written[-1].decode()
-                start_m = re.search(r"__NACSTART_([a-f0-9]+)__", written)
-                end_m = re.search(r"__NACEND_([a-f0-9]+)__", written)
+                start_m = re.search(START_RE, written)
+                end_m = re.search(END_RE, written)
                 if start_m and end_m:
                     nonce_s = start_m.group(1)
                     nonce_e = end_m.group(1)
@@ -148,8 +239,8 @@ class TestCommandRunner:
             time.sleep(0.05)
             if transport.written:
                 written = transport.written[-1].decode()
-                start_m = re.search(r"__NACSTART_([a-f0-9]+)__", written)
-                end_m = re.search(r"__NACEND_([a-f0-9]+)__", written)
+                start_m = re.search(START_RE, written)
+                end_m = re.search(END_RE, written)
                 if start_m and end_m:
                     nonce_s = start_m.group(1)
                     nonce_e = end_m.group(1)

@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, Input, Label, RichLog, Static
 from textual import work
 
+from nac_manager.tui.worker_errors import WorkerErrorMixin
 from nac_manager.app import NACManager
 
 
-class ServicesScreen(VerticalScroll):
+class ServicesScreen(WorkerErrorMixin, VerticalScroll):
     def __init__(self, manager: NACManager) -> None:
         super().__init__()
         self.manager = manager
@@ -44,7 +46,7 @@ class ServicesScreen(VerticalScroll):
         yield Static("", id="svc-status")
 
         yield Static("Service Log", classes="section-title")
-        yield RichLog(id="svc-log", wrap=True, max_lines=300)
+        yield RichLog(id="svc-log", wrap=True, markup=True, max_lines=300)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn-svc-nc":
@@ -56,7 +58,7 @@ class ServicesScreen(VerticalScroll):
         elif event.button.id == "btn-svc-stop":
             self._stop_service()
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _start_nc_shell(self) -> None:
         svc_log = self.query_one("#svc-log", RichLog)
         if not self.manager.connected:
@@ -76,9 +78,9 @@ class ServicesScreen(VerticalScroll):
                 "[yellow]WARNING: Raw TCP shell with NO authentication[/]"
             )
         else:
-            self.app.call_from_thread(svc_log.write, f"[red]Failed: {entry.error}[/]")
+            self.app.call_from_thread(svc_log.write, f"[red]Failed: {escape(str(entry.error))}[/]")
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _start_dropbear(self) -> None:
         svc_log = self.query_one("#svc-log", RichLog)
         if not self.manager.connected:
@@ -98,9 +100,9 @@ class ServicesScreen(VerticalScroll):
                 "[dim]Connect: ssh -p {port} -o StrictHostKeyChecking=no root@<NAC_IP>[/]"
             )
         else:
-            self.app.call_from_thread(svc_log.write, f"[red]Failed: {entry.error}[/]")
+            self.app.call_from_thread(svc_log.write, f"[red]Failed: {escape(str(entry.error))}[/]")
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _start_ftp(self) -> None:
         svc_log = self.query_one("#svc-log", RichLog)
         if not self.manager.connected:
@@ -118,9 +120,9 @@ class ServicesScreen(VerticalScroll):
                 f"[green]FTP started: PID={pid}, port={port}[/]"
             )
         else:
-            self.app.call_from_thread(svc_log.write, f"[red]Failed: {entry.error}[/]")
+            self.app.call_from_thread(svc_log.write, f"[red]Failed: {escape(str(entry.error))}[/]")
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _stop_service(self) -> None:
         svc_log = self.query_one("#svc-log", RichLog)
         if not self.manager.connected:
@@ -137,4 +139,4 @@ class ServicesScreen(VerticalScroll):
         if entry.status.value == "verified":
             self.app.call_from_thread(svc_log.write, f"[green]Process {pid} stopped[/]")
         else:
-            self.app.call_from_thread(svc_log.write, f"[red]Stop failed: {entry.error}[/]")
+            self.app.call_from_thread(svc_log.write, f"[red]Stop failed: {escape(str(entry.error))}[/]")

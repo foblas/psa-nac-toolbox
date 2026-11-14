@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+from rich.markup import escape
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -18,6 +19,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, Label, RichLog, Static
 from textual import work
 
+from nac_manager.tui.worker_errors import WorkerErrorMixin
 from nac_manager.app import NACManager
 from nac_manager.shell.quoting import shell_quote
 
@@ -116,7 +118,7 @@ def local_list_dir(path: str) -> list[FileEntry]:
     return entries
 
 
-class FileViewerScreen(ModalScreen):
+class FileViewerScreen(WorkerErrorMixin, ModalScreen):
     """Full-screen file viewer overlay. Press Esc to close."""
 
     BINDINGS = [
@@ -159,13 +161,13 @@ class FileViewerScreen(ModalScreen):
     def compose(self) -> ComposeResult:
         with Vertical(id="viewer-container"):
             yield Static(self._title, id="viewer-title")
-            yield RichLog(id="viewer-content", wrap=True)
+            yield RichLog(id="viewer-content", wrap=True, markup=True)
             yield Static("Esc: Close  |  Up/Down: Scroll", id="viewer-footer")
 
     def on_mount(self) -> None:
         log = self.query_one("#viewer-content", RichLog)
         for i, line in enumerate(self._content.split("\n")):
-            log.write(f"{i + 1:4d} │ {line}")
+            log.write(f"{i + 1:4d} │ {escape(str(line))}")
 
     def action_close_viewer(self) -> None:
         self.dismiss()
@@ -247,7 +249,7 @@ class FilePanel(Vertical):
             name_display = f"/{entry.name}" if entry.is_dir else f" {entry.name}"
             table.add_row(name_display, entry.display_size, entry.permissions[:10], entry.modified)
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _refresh_nac(self) -> None:
         table = self.query_one(f"#table-{self.panel_id}", DataTable)
         self.app.call_from_thread(table.clear)
@@ -331,7 +333,7 @@ class FilePanel(Vertical):
         table.focus()
 
 
-class FileManagerScreen(VerticalScroll):
+class FileManagerScreen(WorkerErrorMixin, VerticalScroll):
     """Dual-panel file manager screen — MC-style."""
 
     BINDINGS = [
@@ -372,7 +374,7 @@ class FileManagerScreen(VerticalScroll):
             yield Button("Refresh", id="btn-fm-refresh", variant="default")
 
         yield Static("", id="fm-status")
-        yield RichLog(id="fm-log", wrap=True, max_lines=200)
+        yield RichLog(id="fm-log", wrap=True, markup=True, max_lines=200)
 
     def on_mount(self) -> None:
         self.query_one("#panel-nac", FilePanel).focus_table()
@@ -426,7 +428,7 @@ class FileManagerScreen(VerticalScroll):
             content = f"(Cannot read file: {e})"
         self.app.push_screen(FileViewerScreen(str(full_path), content))
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _view_nac_file(self, directory: str, name: str) -> None:
         full_path = directory.rstrip("/") + "/" + name
 
@@ -447,7 +449,7 @@ class FileManagerScreen(VerticalScroll):
             if r2.success:
                 content = "(binary file — hex dump)\n\n" + r2.stdout
             else:
-                content = f"(Cannot read: {r.stdout})"
+                content = f"(Cannot read: {escape(str(r.stdout))})"
 
         self.app.call_from_thread(
             self.app.push_screen,
@@ -467,7 +469,7 @@ class FileManagerScreen(VerticalScroll):
         elif panel.side == "nac" and other.side == "local":
             self._copy_nac_to_local(panel.current_path, entry.name, other.current_path)
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _copy_local_to_nac(self, local_dir: str, name: str, remote_dir: str) -> None:
         """Transfer a local file to NAC via netcat."""
         log_widget = self.query_one("#fm-log", RichLog)
@@ -500,13 +502,13 @@ class FileManagerScreen(VerticalScroll):
                 nac_panel = self.query_one("#panel-nac", FilePanel)
                 self.app.call_from_thread(nac_panel.refresh_listing)
             else:
-                self.app.call_from_thread(log_widget.write, f"[red]Transfer failed: {entry.error}[/]")
-                self.app.call_from_thread(status.update, f"Copy failed: {entry.error}")
+                self.app.call_from_thread(log_widget.write, f"[red]Transfer failed: {escape(str(entry.error))}[/]")
+                self.app.call_from_thread(status.update, f"Copy failed: {escape(str(entry.error))}")
         except Exception as e:
             self.app.call_from_thread(log_widget.write, f"[red]Error: {e}[/]")
             self.app.call_from_thread(status.update, f"Error: {e}")
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _copy_nac_to_local(self, remote_dir: str, name: str, local_dir: str) -> None:
         """Download a file from NAC to local via UART (base64 for small, netcat for large)."""
         log_widget = self.query_one("#fm-log", RichLog)
@@ -605,7 +607,7 @@ class FileManagerScreen(VerticalScroll):
                     return ip
         return ""
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def action_make_dir(self) -> None:
         panel = self._get_active_panel()
         log_widget = self.query_one("#fm-log", RichLog)
@@ -633,9 +635,9 @@ class FileManagerScreen(VerticalScroll):
                 self.app.call_from_thread(panel.refresh_listing)
             else:
                 self.app.call_from_thread(log_widget.write,
-                    f"[red]Failed: {r.stdout}[/]")
+                    f"[red]Failed: {escape(str(r.stdout))}[/]")
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def action_delete_file(self) -> None:
         panel = self._get_active_panel()
         entry = panel.get_selected_entry()
@@ -677,4 +679,4 @@ class FileManagerScreen(VerticalScroll):
                 self.app.call_from_thread(panel.refresh_listing)
             else:
                 self.app.call_from_thread(log_widget.write,
-                    f"[red]Failed: {r.stdout}[/]")
+                    f"[red]Failed: {escape(str(r.stdout))}[/]")

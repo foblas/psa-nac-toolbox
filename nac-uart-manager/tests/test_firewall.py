@@ -25,8 +25,8 @@ def _make_responder(transport: MockTransport, responses: dict[str, tuple[str, in
             written = b"".join(transport.written).decode(errors="replace")
             transport.written.clear()
 
-            start_m = re.search(r"__NACSTART_([a-f0-9]+)__", written)
-            end_m = re.search(r"__NACEND_([a-f0-9]+)__", written)
+            start_m = re.search(r"__NACSTART_%s__\\n' ([a-f0-9]+)", written)
+            end_m = re.search(r"__NACEND_%s___%d\\n' ([a-f0-9]+)", written)
             if start_m and end_m:
                 nonce_s = start_m.group(1)
                 nonce_e = end_m.group(1)

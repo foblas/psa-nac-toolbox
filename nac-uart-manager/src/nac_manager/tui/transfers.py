@@ -5,16 +5,18 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, Input, Label, ProgressBar, RichLog, Static
 from textual import work
 
+from nac_manager.tui.worker_errors import WorkerErrorMixin
 from nac_manager.app import NACManager
 from nac_manager.models import TransferProgress
 
 
-class TransfersScreen(VerticalScroll):
+class TransfersScreen(WorkerErrorMixin, VerticalScroll):
     def __init__(self, manager: NACManager) -> None:
         super().__init__()
         self.manager = manager
@@ -52,7 +54,7 @@ class TransfersScreen(VerticalScroll):
         yield ProgressBar(id="tf-progress", show_eta=True, show_percentage=True)
 
         yield Static("Transfer Log", classes="section-title")
-        yield RichLog(id="tf-log", wrap=True, max_lines=300)
+        yield RichLog(id="tf-log", wrap=True, markup=True, max_lines=300)
 
     def on_mount(self) -> None:
         # Try to auto-detect dropbear path
@@ -79,7 +81,7 @@ class TransfersScreen(VerticalScroll):
             self._fill_ips()
             self._do_transfer_dropbear()
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _do_transfer(self) -> None:
         log = self.query_one("#tf-log", RichLog)
         if not self.manager.connected:
@@ -127,10 +129,10 @@ class TransfersScreen(VerticalScroll):
             )
             self.app.call_from_thread(status.update, "Transfer complete ✓")
         else:
-            self.app.call_from_thread(log.write, f"[red]Transfer failed: {entry.error}[/]")
-            self.app.call_from_thread(status.update, f"Failed: {entry.error}")
+            self.app.call_from_thread(log.write, f"[red]Transfer failed: {escape(str(entry.error))}[/]")
+            self.app.call_from_thread(status.update, f"Failed: {escape(str(entry.error))}")
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _do_transfer_dropbear(self) -> None:
         log = self.query_one("#tf-log", RichLog)
         if not self.manager.connected:
@@ -166,5 +168,5 @@ class TransfersScreen(VerticalScroll):
             self.app.call_from_thread(log.write, "[dim]Use Services tab to start Dropbear SSH[/]")
             self.app.call_from_thread(status.update, "Dropbear deployed ✓")
         else:
-            self.app.call_from_thread(log.write, f"[red]Deployment failed: {entry.error}[/]")
-            self.app.call_from_thread(status.update, f"Failed: {entry.error}")
+            self.app.call_from_thread(log.write, f"[red]Deployment failed: {escape(str(entry.error))}[/]")
+            self.app.call_from_thread(status.update, f"Failed: {escape(str(entry.error))}")

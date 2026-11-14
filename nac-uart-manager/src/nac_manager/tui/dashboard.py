@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import threading
+
+from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, Input, Label, RichLog, Select, Static
 from textual import work
 
+from nac_manager.tui.worker_errors import WorkerErrorMixin
 from nac_manager.app import NACManager
 from nac_manager.settings import get_last_port, set_last_port
 from nac_manager.transports.serial_uart import list_serial_ports
 
 
-class DashboardScreen(VerticalScroll):
+class DashboardScreen(WorkerErrorMixin, VerticalScroll):
     def __init__(self, manager: NACManager) -> None:
         super().__init__()
         self.manager = manager
@@ -39,10 +43,12 @@ class DashboardScreen(VerticalScroll):
         yield Static("Not connected", id="info-content")
 
         yield Static("Activity Log", classes="section-title")
-        yield RichLog(id="activity-log", wrap=True, max_lines=500)
+        yield RichLog(id="activity-log", wrap=True, markup=True, max_lines=500)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn-connect":
+            # Prevent a second connect while this one is still in progress
+            event.button.disabled = True
             self._do_connect()
         elif event.button.id == "btn-disconnect":
             self._do_disconnect()
@@ -56,8 +62,15 @@ class DashboardScreen(VerticalScroll):
             [(f"{p['device']} — {p['description']}", p["device"]) for p in ports] or [("No ports found", "")]
         )
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _do_connect(self) -> None:
+        try:
+            self._connect_and_discover()
+        finally:
+            if not self.manager.connected:
+                self.app.call_from_thread(self._update_buttons, False)
+
+    def _connect_and_discover(self) -> None:
         select = self.query_one("#port-select", Select)
         baud_input = self.query_one("#baud-input", Input)
         port = str(select.value) if select.value and select.value != Select.BLANK else ""
@@ -107,6 +120,10 @@ class DashboardScreen(VerticalScroll):
 
     def _do_disconnect(self) -> None:
         self.manager.disconnect()
+        self.set_disconnected()
+
+    def set_disconnected(self) -> None:
+        """Reset the connection UI to the disconnected state (main thread)."""
         status = self.query_one("#connection-status", Static)
         status.update("Disconnected")
         self._update_buttons(False)
@@ -146,7 +163,11 @@ class DashboardScreen(VerticalScroll):
             style = {"error": "red", "warning": "yellow", "info": "white"}.get(level, "white")
             import datetime
             ts = datetime.datetime.now().strftime("%H:%M:%S")
-            self.app.call_from_thread(log_widget.write, f"[{style}][{ts}] {msg}[/]")
+            line = f"[{style}][{ts}] {escape(msg)}[/]"
+            if threading.get_ident() == self.app._thread_id:
+                log_widget.write(line)
+            else:
+                self.app.call_from_thread(log_widget.write, line)
         except Exception:
             pass
 
@@ -154,7 +175,7 @@ class DashboardScreen(VerticalScroll):
         if self.manager.connected:
             self._do_discover()
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _do_discover(self) -> None:
         self.manager.discover_device()
         self.app.call_from_thread(self._update_device_info)

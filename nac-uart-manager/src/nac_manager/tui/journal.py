@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import json
 
+from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, DataTable, Input, RichLog, Static
 from textual import work
 
+from nac_manager.tui.worker_errors import WorkerErrorMixin
 from nac_manager.app import NACManager
 
 
-class JournalScreen(VerticalScroll):
+class JournalScreen(WorkerErrorMixin, VerticalScroll):
     def __init__(self, manager: NACManager) -> None:
         super().__init__()
         self.manager = manager
@@ -28,7 +30,7 @@ class JournalScreen(VerticalScroll):
         yield DataTable(id="journal-table")
 
         yield Static("Entry Details", classes="section-title")
-        yield RichLog(id="journal-detail", wrap=True, max_lines=500)
+        yield RichLog(id="journal-detail", wrap=True, markup=True, max_lines=500)
 
         with Horizontal():
             yield Button("Undo Selected", id="btn-journal-undo", variant="warning")
@@ -83,9 +85,9 @@ class JournalScreen(VerticalScroll):
         detail.write(f"[bold]Status:[/] {entry.status.value}")
         detail.write(f"[bold]Parameters:[/] {json.dumps(entry.parameters, indent=2)}")
         if entry.error:
-            detail.write(f"[red]Error:[/] {entry.error}")
+            detail.write(f"[red]Error:[/] {escape(str(entry.error))}")
         if entry.undo_plan:
-            detail.write(f"[bold]Undo plan:[/] {entry.undo_plan}")
+            detail.write(f"[bold]Undo plan:[/] {escape(str(entry.undo_plan))}")
         if entry.resources:
             detail.write(f"[bold]Resources:[/] {json.dumps(entry.resources, indent=2)}")
         if entry.before_state:
@@ -94,13 +96,13 @@ class JournalScreen(VerticalScroll):
             detail.write(f"[bold]After state:[/]")
             for k, v in entry.after_state.items():
                 text = str(v)[:300]
-                detail.write(f"  {k}: {text}")
+                detail.write(f"  {k}: {escape(str(text))}")
         if entry.substeps:
             detail.write(f"[bold]Substeps:[/]")
             for s in entry.substeps:
                 detail.write(f"  {s.get('name', '?')}: {s.get('status', '?')}")
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _undo_selected(self) -> None:
         detail = self.query_one("#journal-detail", RichLog)
         table = self.query_one("#journal-table", DataTable)
@@ -121,7 +123,7 @@ class JournalScreen(VerticalScroll):
             color = "green" if result.status.value == "undone" else "red"
             self.app.call_from_thread(detail.write, f"[{color}]Undo result: {result.status.value}[/]")
             if result.error:
-                self.app.call_from_thread(detail.write, f"[red]{result.error}[/]")
+                self.app.call_from_thread(detail.write, f"[red]{escape(str(result.error))}[/]")
         self.app.call_from_thread(self._refresh_table)
 
     def _show_commands(self) -> None:

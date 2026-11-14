@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, DataTable, Input, RichLog, Static
 from textual import work
 
+from nac_manager.tui.worker_errors import WorkerErrorMixin
 from nac_manager.actions.registry import get_action, list_actions
 from nac_manager.app import NACManager
 
 
-class ActionsScreen(VerticalScroll):
+class ActionsScreen(WorkerErrorMixin, VerticalScroll):
     def __init__(self, manager: NACManager) -> None:
         super().__init__()
         self.manager = manager
@@ -33,7 +35,7 @@ class ActionsScreen(VerticalScroll):
             yield Button("Preview Plan", id="btn-preview", variant="default")
             yield Button("Execute", id="btn-execute", variant="primary")
 
-        yield RichLog(id="action-output", wrap=True, max_lines=500)
+        yield RichLog(id="action-output", wrap=True, markup=True, max_lines=500)
 
     def on_mount(self) -> None:
         table = self.query_one("#action-table", DataTable)
@@ -124,7 +126,7 @@ class ActionsScreen(VerticalScroll):
                 for w in plan.warnings:
                     output.write(f"[yellow]⚠ {w}[/]")
 
-    @work(thread=True)
+    @work(thread=True, exit_on_error=False)
     def _execute_action(self) -> None:
         output = self.query_one("#action-output", RichLog)
         if not self._selected_action:
@@ -142,11 +144,11 @@ class ActionsScreen(VerticalScroll):
         color = "green" if entry.status.value in ("verified",) else "red"
         self.app.call_from_thread(output.write, f"[{color}]Status: {entry.status.value}[/]")
         if entry.error:
-            self.app.call_from_thread(output.write, f"[red]Error: {entry.error}[/]")
+            self.app.call_from_thread(output.write, f"[red]Error: {escape(str(entry.error))}[/]")
         if entry.after_state:
             for k, v in entry.after_state.items():
                 text = str(v)
                 if len(text) > 500:
                     text = text[:500] + "..."
-                self.app.call_from_thread(output.write, f"[dim]{k}:[/] {text}")
+                self.app.call_from_thread(output.write, f"[dim]{k}:[/] {escape(str(text))}")
         self.app.call_from_thread(output.write, f"[dim]Journal ID: {entry.id} | Duration: {entry.duration:.1f}s[/]")
