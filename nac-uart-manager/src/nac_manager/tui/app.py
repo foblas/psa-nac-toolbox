@@ -17,6 +17,7 @@ from nac_manager.tui.transfers import TransfersScreen
 from nac_manager.tui.firewall import FirewallScreen
 from nac_manager.tui.services import ServicesScreen
 from nac_manager.tui.journal import JournalScreen
+from nac_manager.tui.file_manager import FileManagerScreen
 
 
 class NACManagerApp(App):
@@ -79,7 +80,7 @@ class NACManagerApp(App):
         min-height: 100%;
     }
     DashboardScreen, ConsoleScreen, ActionsScreen, TransfersScreen,
-    FirewallScreen, ServicesScreen, JournalScreen {
+    FirewallScreen, ServicesScreen, JournalScreen, FileManagerScreen {
         height: 1fr;
     }
     ProgressBar {
@@ -104,6 +105,42 @@ class NACManagerApp(App):
     Horizontal > Select {
         width: 1fr;
     }
+    #fm-panels {
+        height: 1fr;
+        min-height: 15;
+    }
+    #fm-panels > FilePanel {
+        width: 1fr;
+        border: solid $primary;
+        height: 1fr;
+    }
+    .panel-title {
+        text-style: bold;
+        color: $accent;
+        text-align: center;
+        background: $surface-darken-1;
+        padding: 0 1;
+    }
+    .path-bar {
+        height: 3;
+    }
+    .path-bar > Input {
+        width: 1fr;
+    }
+    .path-bar > Button {
+        width: auto;
+    }
+    #fm-buttons {
+        height: auto;
+        dock: bottom;
+        background: $surface-darken-1;
+        padding: 0 1;
+    }
+    #fm-log {
+        height: auto;
+        min-height: 5;
+        max-height: 12;
+    }
     """
 
     BINDINGS = [
@@ -114,6 +151,7 @@ class NACManagerApp(App):
         Binding("f5", "switch_tab('firewall')", "Firewall"),
         Binding("f6", "switch_tab('services')", "Services"),
         Binding("f7", "switch_tab('journal')", "Journal"),
+        Binding("f8", "switch_tab('file_manager')", "Files"),
         Binding("ctrl+q", "quit", "Quit"),
         Binding("ctrl+r", "refresh", "Refresh"),
     ]
@@ -141,6 +179,8 @@ class NACManagerApp(App):
                 yield ServicesScreen(self.manager)
             with TabPane("Journal", id="journal"):
                 yield JournalScreen(self.manager)
+            with TabPane("Files", id="file_manager"):
+                yield FileManagerScreen(self.manager)
         yield Footer()
 
     def on_mount(self) -> None:
