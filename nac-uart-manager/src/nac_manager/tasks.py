@@ -1,0 +1,243 @@
+"""Curated user-facing tasks built from one or more registered actions.
+
+A task has its own typed parameters (rendered as a form in the Tasks tab)
+and a list of steps. Each step maps the task's parameters to the
+parameters of one action. Steps run in order and stop at the first failure.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+import socket
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from nac_manager.actions.base import ActionParam, ActionPlan
+from nac_manager.actions.registry import get_action, get_action_class
+from nac_manager.models import DangerLevel, DeviceInfo
+from nac_manager.shell.command_runner import CommandRunner
+
+Params = dict[str, Any]
+
+_DANGER_ORDER = list(DangerLevel)
+
+
+@dataclass
+class TaskStep:
+    action_id: str
+    label: str
+    params: Callable[[Params], Params] = lambda p: {}
+    when: Callable[[Params], bool] = lambda p: True
+
+
+@dataclass
+class Task:
+    id: str
+    name: str
+    category: str
+    description: str
+    steps: list[TaskStep]
+    params: list[ActionParam] = field(default_factory=list)
+    read_only: bool = False
+    # Extra cross-field validation: values -> {param name: message}
+    validate: Callable[[Params], dict[str, str]] = lambda v: {}
+    # Shown after a successful run, e.g. how to use what was set up
+    success_hint: Callable[[Params], str] = lambda v: ""
+
+    def active_steps(self, values: Params) -> list[TaskStep]:
+        return [s for s in self.steps if s.when(values)]
+
+    def danger(self) -> DangerLevel:
+        levels = [get_action_class(s.action_id).danger for s in self.steps]
+        return max(levels, key=_DANGER_ORDER.index, default=DangerLevel.SAFE)
+
+    def plans(self, values: Params, runner: CommandRunner) -> list[tuple[TaskStep, ActionPlan]]:
+        """Plans of the active steps. Plans are pure (no device I/O)."""
+        return [
+            (s, get_action(s.action_id, runner).plan(**s.params(values)))
+            for s in self.active_steps(values)
+        ]
+
+
+# --- Parameter handling -------------------------------------------------------
+
+def coerce_values(task: Task, raw: dict[str, Any]) -> tuple[Params, dict[str, str]]:
+    """Convert form values to typed parameters. Returns (values, errors)."""
+    values: Params = {}
+    errors: dict[str, str] = {}
+    for p in task.params:
+        v = raw.get(p.name, p.default)
+        if p.type == "bool":
+            values[p.name] = bool(v)
+            continue
+        text = "" if v is None else str(v).strip()
+        if not text:
+            if p.required:
+                errors[p.name] = "required"
+            else:
+                values[p.name] = p.default
+            continue
+        try:
+            if p.type == "int":
+                values[p.name] = int(text)
+            elif p.type == "float":
+                values[p.name] = float(text)
+            else:
+                values[p.name] = text
+        except ValueError:
+            errors[p.name] = f"must be {'a whole number' if p.type == 'int' else 'a number'}"
+            continue
+        if p.choices and text not in p.choices:
+            errors[p.name] = f"one of {', '.join(p.choices)}"
+        if p.type == "path" and not Path(text).is_file():
+            errors[p.name] = "file not found"
+        if p.type == "ip":
+            try:
+                ipaddress.IPv4Address(text)
+            except ValueError:
+                errors[p.name] = "not a valid IPv4 address"
+    if not errors:
+        errors.update(task.validate(values))
+    return values, errors
+
+
+def nac_address(info: DeviceInfo | None) -> tuple[str, str]:
+    """(interface, ip) of the NAC's first non-loopback address."""
+    if info:
+        for iface, ip in info.ip_addresses.items():
+            if iface != "lo":
+                return iface, ip
+    return "", ""
+
+
+def guess_host_ip(nac_ip: str) -> str:
+    """This PC's IP address on the route towards the NAC (no packets sent)."""
+    if not nac_ip:
+        return ""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect((nac_ip, 9))
+            return s.getsockname()[0]
+    except OSError:
+        return ""
+
+
+def default_dropbear_path() -> str:
+    candidate = Path(__file__).resolve().parents[3] / "manual_method" / "dropbearmulti"
+    return str(candidate) if candidate.exists() else ""
+
+
+def context_defaults(info: DeviceInfo | None) -> Params:
+    """Values pre-filled into task forms from the connected device."""
+    iface, nac_ip = nac_address(info)
+    return {
+        "nac_ip": nac_ip,
+        "interface": iface or "unifi0",
+        "source_ip": guess_host_ip(nac_ip),
+        "host": guess_host_ip(nac_ip),
+        "local_path": default_dropbear_path(),
+    }
+
+
+# --- Task catalogue -----------------------------------------------------------
+
+_P_NAC_IP = ActionParam("nac_ip", "NAC IP address", type="ip")
+_P_SOURCE_IP = ActionParam("source_ip", "This PC's IP address", type="ip")
+_P_IFACE = ActionParam("interface", "NAC network interface", required=False, default="unifi0")
+
+TASKS: list[Task] = [
+    Task(
+        id="diagnostics",
+        name="Collect diagnostics",
+        category="Diagnostics",
+        description="Gather system, network, firewall and process information from the NAC. Read-only.",
+        steps=[TaskStep("diagnostics", "Run diagnostic commands")],
+        read_only=True,
+    ),
+    Task(
+        id="ping",
+        name="Check network reachability",
+        category="Diagnostics",
+        description="Ping a host from the NAC, e.g. this PC, to check the network path. Read-only.",
+        params=[
+            ActionParam("host", "IP address to ping", type="ip"),
+            ActionParam("count", "Number of pings", type="int", required=False, default=3),
+        ],
+        steps=[TaskStep("check_reachability", "Ping host",
+                        params=lambda v: {"host": v["host"], "count": v["count"]})],
+        read_only=True,
+    ),
+    Task(
+        id="enable_ssh",
+        name="Enable SSH access",
+        category="Access",
+        description=(
+            "Copy dropbearmulti to the NAC, open the SSH port in the firewall for this PC only, "
+            "and start the Dropbear SSH server (root, blank password). Everything lives in /tmp "
+            "and is gone after a reboot."
+        ),
+        params=[
+            ActionParam("local_path", "dropbearmulti binary on this PC", type="path"),
+            _P_NAC_IP,
+            _P_SOURCE_IP,
+            _P_IFACE,
+            ActionParam("ssh_port", "SSH port", type="int", required=False, default=2222),
+            ActionParam("transfer_port", "Temporary port for the file transfer", type="int",
+                        required=False, default=9001),
+            ActionParam("copy_binary", "Copy dropbearmulti (untick if already on the NAC)",
+                        type="bool", required=False, default=True),
+        ],
+        steps=[
+            TaskStep(
+                "transfer_dropbear", "Copy dropbearmulti to /tmp/ssh",
+                params=lambda v: {
+                    "local_path": v["local_path"], "nac_ip": v["nac_ip"], "port": v["transfer_port"],
+                    "source_ip": v["source_ip"], "interface": v["interface"],
+                },
+                when=lambda v: v.get("copy_binary", True),
+            ),
+            TaskStep(
+                "fw_add_port", "Allow SSH from this PC",
+                params=lambda v: {"port": v["ssh_port"], "source_ip": v["source_ip"],
+                                  "interface": v["interface"]},
+            ),
+            TaskStep("svc_dropbear", "Start Dropbear SSH", params=lambda v: {"port": v["ssh_port"]}),
+        ],
+        success_hint=lambda v: f"Connect with:  ssh -p {v['ssh_port']} root@{v['nac_ip']}",
+    ),
+    Task(
+        id="read_file",
+        name="Read a text file",
+        category="Files",
+        description="Show the first lines of a text file on the NAC. Read-only.",
+        params=[
+            ActionParam("path", "File path on the NAC"),
+            ActionParam("max_lines", "Maximum lines", type="int", required=False, default=100),
+        ],
+        steps=[TaskStep("file_cat", "Read file",
+                        params=lambda v: {"path": v["path"], "max_lines": v["max_lines"]})],
+        read_only=True,
+    ),
+    Task(
+        id="chmod",
+        name="Change file permissions",
+        category="Files",
+        description="chmod a file on the NAC. The original mode is recorded so it can be undone from the Journal.",
+        params=[
+            ActionParam("path", "File path on the NAC"),
+            ActionParam("mode", "New mode, e.g. 755 or 644"),
+        ],
+        validate=lambda v: {} if re.fullmatch(r"[0-7]{3,4}", v["mode"]) else {"mode": "octal mode like 755"},
+        steps=[TaskStep("file_chmod", "chmod",
+                        params=lambda v: {"path": v["path"], "mode": v["mode"]})],
+    ),
+]
+
+
+def get_task(task_id: str) -> Task:
+    for t in TASKS:
+        if t.id == task_id:
+            return t
+    raise KeyError(task_id)

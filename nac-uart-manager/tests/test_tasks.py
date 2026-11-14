@@ -1,0 +1,81 @@
+"""Tests for the curated task catalogue."""
+
+from __future__ import annotations
+
+import nac_manager.app  # noqa: F401  (registers actions)
+from nac_manager.actions.registry import get_action_class
+from nac_manager.models import DangerLevel, DeviceInfo
+from nac_manager.shell.command_runner import CommandRunner
+from nac_manager.tasks import TASKS, coerce_values, context_defaults, get_task
+from nac_manager.transports.serial_uart import MockTransport
+
+
+def _runner() -> CommandRunner:
+    t = MockTransport()
+    t.open()
+    return CommandRunner(t)
+
+
+def test_every_step_references_a_registered_action():
+    for task in TASKS:
+        for step in task.steps:
+            get_action_class(step.action_id)
+
+
+def test_read_only_tasks_only_use_read_only_actions():
+    for task in TASKS:
+        if task.read_only:
+            assert task.danger() == DangerLevel.SAFE, task.id
+
+
+def test_coerce_types_defaults_and_errors():
+    task = get_task("ping")
+    values, errors = coerce_values(task, {"host": "192.168.100.3", "count": ""})
+    assert errors == {}
+    assert values == {"host": "192.168.100.3", "count": 3}
+
+    _, errors = coerce_values(task, {"host": "", "count": "x"})
+    assert errors == {"host": "required", "count": "must be a whole number"}
+
+
+def test_chmod_mode_validation():
+    task = get_task("chmod")
+    assert coerce_values(task, {"path": "/tmp/x", "mode": "755"})[1] == {}
+    assert "mode" in coerce_values(task, {"path": "/tmp/x", "mode": "rwx"})[1]
+
+
+def test_enable_ssh_plan_and_copy_toggle(tmp_path):
+    binary = tmp_path / "dropbearmulti"
+    binary.write_bytes(b"\0" * 10)
+    task = get_task("enable_ssh")
+    raw = {
+        "local_path": str(binary), "nac_ip": "192.168.100.29", "source_ip": "192.168.100.3",
+        "interface": "unifi0", "ssh_port": "2222", "transfer_port": "9001", "copy_binary": True,
+    }
+    values, errors = coerce_values(task, raw)
+    assert errors == {}
+    plans = task.plans(values, _runner())
+    assert [s.action_id for s, _ in plans] == ["transfer_dropbear", "fw_add_port", "svc_dropbear"]
+    fw_cmds = " ".join(plans[1][1].nac_commands)
+    assert "--dport 2222" in fw_cmds and "192.168.100.3" in fw_cmds
+    assert "-p 2222" in " ".join(plans[2][1].nac_commands)
+    assert task.danger() == DangerLevel.MEDIUM
+    assert "ssh -p 2222 root@192.168.100.29" in task.success_hint(values)
+
+    values["copy_binary"] = False
+    assert [s.action_id for s in task.active_steps(values)] == ["fw_add_port", "svc_dropbear"]
+
+
+def test_enable_ssh_missing_binary_is_a_form_error(tmp_path):
+    task = get_task("enable_ssh")
+    _, errors = coerce_values(task, {"local_path": str(tmp_path / "nope"), "nac_ip": "1.2.3.4",
+                                     "source_ip": "1.2.3.5"})
+    assert errors == {"local_path": "file not found"}
+
+
+def test_context_defaults_from_device_info():
+    info = DeviceInfo(ip_addresses={"lo": "127.0.0.1", "unifi0": "192.168.100.29"})
+    ctx = context_defaults(info)
+    assert ctx["nac_ip"] == "192.168.100.29"
+    assert ctx["interface"] == "unifi0"
+    assert context_defaults(None)["nac_ip"] == ""

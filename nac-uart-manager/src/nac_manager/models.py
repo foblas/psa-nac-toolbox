@@ -33,6 +33,7 @@ class Reversibility(enum.Enum):
     FULLY = "fully_reversible"
     PARTIAL = "partially_reversible"
     IRREVERSIBLE = "irreversible"
+    READ_ONLY = "read_only"  # changes nothing, so nothing to undo
     UNKNOWN = "unknown"
 
 

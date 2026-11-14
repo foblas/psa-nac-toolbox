@@ -14,7 +14,7 @@ from nac_manager.app import NACManager
 from nac_manager.config import AppConfig
 from nac_manager.tui.dashboard import DashboardScreen
 from nac_manager.tui.console import ConsoleScreen
-from nac_manager.tui.actions import ActionsScreen
+from nac_manager.tui.tasks import TasksScreen
 from nac_manager.tui.transfers import TransfersScreen
 from nac_manager.tui.firewall import FirewallScreen
 from nac_manager.tui.services import ServicesScreen
@@ -81,7 +81,7 @@ class NACManagerApp(App):
         height: auto;
         min-height: 100%;
     }
-    DashboardScreen, ConsoleScreen, ActionsScreen, TransfersScreen,
+    DashboardScreen, ConsoleScreen, TasksScreen, TransfersScreen,
     FirewallScreen, ServicesScreen, JournalScreen, FileManagerScreen {
         height: 1fr;
     }
@@ -148,7 +148,7 @@ class NACManagerApp(App):
     BINDINGS = [
         Binding("f1", "switch_tab('dashboard')", "Dashboard"),
         Binding("f2", "switch_tab('console')", "Console"),
-        Binding("f3", "switch_tab('actions')", "Actions"),
+        Binding("f3", "switch_tab('tasks')", "Tasks"),
         Binding("f4", "switch_tab('transfers')", "Transfers"),
         Binding("f5", "switch_tab('firewall')", "Firewall"),
         Binding("f6", "switch_tab('services')", "Services"),
@@ -171,8 +171,8 @@ class NACManagerApp(App):
                 yield DashboardScreen(self.manager)
             with TabPane("Console", id="console"):
                 yield ConsoleScreen(self.manager)
-            with TabPane("Actions", id="actions"):
-                yield ActionsScreen(self.manager)
+            with TabPane("Tasks", id="tasks"):
+                yield TasksScreen(self.manager)
             with TabPane("Transfers", id="transfers"):
                 yield TransfersScreen(self.manager)
             with TabPane("Firewall", id="firewall"):

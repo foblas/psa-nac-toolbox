@@ -23,7 +23,7 @@ class ListFiles(Action):
     description = "List files in a directory on the NAC"
     category = "files"
     danger = DangerLevel.SAFE
-    reversibility = Reversibility.IRREVERSIBLE
+    reversibility = Reversibility.READ_ONLY
     params = [
         ActionParam("path", "Directory path to list", required=False, default="/tmp"),
     ]
@@ -205,7 +205,7 @@ class CatFile(Action):
     description = "Display the content of a text file (bounded)"
     category = "files"
     danger = DangerLevel.SAFE
-    reversibility = Reversibility.IRREVERSIBLE
+    reversibility = Reversibility.READ_ONLY
     params = [
         ActionParam("path", "File path to read"),
         ActionParam("max_lines", "Maximum lines to display", type="int", required=False, default=100),

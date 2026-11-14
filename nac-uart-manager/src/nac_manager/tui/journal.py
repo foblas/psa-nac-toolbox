@@ -27,7 +27,7 @@ class JournalScreen(WorkerErrorMixin, VerticalScroll):
             yield Button("Export JSON", id="btn-journal-export")
             yield Input(placeholder="Filter by action name", id="journal-filter")
 
-        yield DataTable(id="journal-table")
+        yield DataTable(id="journal-table", cursor_type="row")
 
         yield Static("Entry Details", classes="section-title")
         yield RichLog(id="journal-detail", wrap=True, markup=True, max_lines=500)

@@ -23,7 +23,7 @@ class ListFirewallRules(Action):
     description = "Show current iptables INPUT/OUTPUT chains and policies"
     category = "firewall"
     danger = DangerLevel.SAFE
-    reversibility = Reversibility.IRREVERSIBLE
+    reversibility = Reversibility.READ_ONLY
     params = []
 
     def check(self, **kwargs: Any) -> list[str]:
@@ -281,7 +281,7 @@ class SaveFirewallSnapshot(Action):
     description = "Capture full iptables ruleset to host journal for later restoration"
     category = "firewall"
     danger = DangerLevel.SAFE
-    reversibility = Reversibility.IRREVERSIBLE
+    reversibility = Reversibility.READ_ONLY
     params = []
 
     def check(self, **kwargs: Any) -> list[str]:

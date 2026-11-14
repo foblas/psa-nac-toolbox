@@ -21,6 +21,10 @@ def get_action(action_id: str, runner: CommandRunner) -> Action:
     return _REGISTRY[action_id](runner)
 
 
+def get_action_class(action_id: str) -> Type[Action]:
+    return _REGISTRY[action_id]
+
+
 def list_actions() -> list[dict[str, str]]:
     result = []
     for aid, cls in sorted(_REGISTRY.items()):

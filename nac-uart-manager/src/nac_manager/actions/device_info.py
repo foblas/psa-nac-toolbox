@@ -23,7 +23,7 @@ class RunDiagnostics(Action):
     description = "Collect comprehensive device information (read-only)"
     category = "diagnostics"
     danger = DangerLevel.SAFE
-    reversibility = Reversibility.IRREVERSIBLE  # nothing to undo
+    reversibility = Reversibility.READ_ONLY
     params = []
 
     _COMMANDS = [
@@ -122,7 +122,7 @@ class CheckReachability(Action):
     description = "Ping a host from the NAC to verify network connectivity"
     category = "diagnostics"
     danger = DangerLevel.SAFE
-    reversibility = Reversibility.IRREVERSIBLE
+    reversibility = Reversibility.READ_ONLY
     params = [
         ActionParam("host", "IP address to ping"),
         ActionParam("count", "Number of pings", type="int", required=False, default=3),

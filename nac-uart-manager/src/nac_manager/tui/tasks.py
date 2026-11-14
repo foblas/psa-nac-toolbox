@@ -1,0 +1,287 @@
+"""Tasks tab: curated jobs with a generated form, live plan and results."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from rich.markup import escape
+from rich.text import Text
+from textual import work
+from textual.app import ComposeResult
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual.widgets import Button, Checkbox, Input, Label, OptionList, RichLog, Static
+from textual.widgets.option_list import Option
+
+from nac_manager.app import NACManager
+from nac_manager.models import ActionStatus, DangerLevel
+from nac_manager.tasks import TASKS, Task, coerce_values, context_defaults, get_task
+from nac_manager.tui.worker_errors import WorkerErrorMixin
+
+_DANGER_STYLE = {
+    DangerLevel.SAFE: "green",
+    DangerLevel.LOW: "cyan",
+    DangerLevel.MEDIUM: "yellow",
+    DangerLevel.HIGH: "red",
+    DangerLevel.CRITICAL: "bold red",
+}
+_NEEDS_CONFIRM = (DangerLevel.MEDIUM, DangerLevel.HIGH, DangerLevel.CRITICAL)
+_OK_STATUSES = (ActionStatus.VERIFIED, ActionStatus.PARTIALLY_APPLIED)
+
+
+class ConfirmScreen(ModalScreen[bool]):
+    DEFAULT_CSS = """
+    ConfirmScreen { align: center middle; }
+    #confirm-box {
+        width: 80; height: auto; padding: 1 2;
+        border: thick $warning; background: $surface;
+    }
+    #confirm-buttons { height: auto; margin-top: 1; }
+    #confirm-buttons Button { margin-right: 2; }
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__()
+        self._message = message
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="confirm-box"):
+            yield Static(self._message)
+            with Horizontal(id="confirm-buttons"):
+                yield Button("Run", id="confirm-yes", variant="warning")
+                yield Button("Cancel", id="confirm-no")
+
+    def on_mount(self) -> None:
+        self.query_one("#confirm-no", Button).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "confirm-yes")
+
+    def key_escape(self) -> None:
+        self.dismiss(False)
+
+
+class TasksScreen(WorkerErrorMixin, Horizontal):
+    DEFAULT_CSS = """
+    TasksScreen { height: 1fr; }
+    #task-list-col { width: 34; height: 1fr; border-right: solid $primary-darken-2; }
+    #task-list { height: 1fr; border: none; }
+    #task-main { width: 1fr; height: 1fr; padding: 0 1; }
+    #task-detail { height: 1fr; }
+    #task-title { text-style: bold; color: $accent; }
+    #task-desc { margin-bottom: 1; }
+    .form-row { height: auto; }
+    .form-label { width: 40; padding: 1 1 0 0; }
+    .form-row Input { width: 1fr; }
+    .form-error { color: $error; padding: 1 0 0 1; width: auto; }
+    #task-plan { margin-bottom: 1; }
+    #task-buttons { height: auto; }
+    #task-run-status { padding: 1 2; width: 1fr; }
+    #task-output { height: 1fr; min-height: 8; border: solid $primary-darken-2; }
+    """
+
+    def __init__(self, manager: NACManager) -> None:
+        super().__init__()
+        self.manager = manager
+        self._current: Task | None = None
+        self._raw: dict[str, dict[str, Any]] = {}  # task id -> form values
+        self._busy = False
+        self._form_gen = 0
+
+    # --- Layout ----------------------------------------------------------------
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="task-list-col"):
+            yield Static("Tasks", classes="section-title")
+            options: list[Option] = []
+            category = None
+            for t in TASKS:
+                if t.category != category:
+                    category = t.category
+                    options.append(Option(Text(category, style="bold"), disabled=True))
+                options.append(Option(f"  {t.name}", id=t.id))
+            yield OptionList(*options, id="task-list")
+        with Vertical(id="task-main"):
+            with VerticalScroll(id="task-detail"):
+                yield Static("Select a task", id="task-title")
+                yield Static("", id="task-desc")
+                yield Vertical(id="task-form")
+                yield Static("Plan", classes="section-title")
+                yield Static("", id="task-plan")
+            with Horizontal(id="task-buttons"):
+                yield Button("Run", id="btn-task-run", variant="primary", disabled=True)
+                yield Static("", id="task-run-status")
+            yield RichLog(id="task-output", wrap=True, markup=True, max_lines=2000)
+
+    def on_mount(self) -> None:
+        option_list = self.query_one("#task-list", OptionList)
+        first = next(i for i, o in enumerate(option_list.options) if not o.disabled)
+        option_list.highlighted = first
+
+    # --- Selecting a task and building its form ------------------------------
+
+    async def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        if event.option.id:
+            await self._show_task(get_task(event.option.id))
+
+    async def _show_task(self, task: Task) -> None:
+        self._current = task
+        self._form_gen += 1
+        danger = task.danger()
+        badge = "read-only" if task.read_only else f"risk: {danger.value}"
+        self.query_one("#task-title", Static).update(
+            f"{escape(task.name)}  [{_DANGER_STYLE[danger]}]({badge})[/]"
+        )
+        self.query_one("#task-desc", Static).update(escape(task.description))
+
+        saved = self._raw.setdefault(task.id, {})
+        ctx = context_defaults(self.manager.device_info)
+        rows = []
+        for p in task.params:
+            wid = f"tp-{self._form_gen}-{p.name}"
+            if p.type == "bool":
+                value = saved.get(p.name, p.default)
+                field = Checkbox(p.description, value=bool(value), id=wid)
+                label = Label("", classes="form-label")
+            else:
+                value = saved.get(p.name) or ctx.get(p.name) or ("" if p.default is None else str(p.default))
+                field = Input(value=str(value), placeholder=p.description, id=wid)
+                label = Label(f"{p.description}{' *' if p.required else ''}", classes="form-label")
+            field.param_name = p.name  # type: ignore[attr-defined]
+            saved[p.name] = value
+            rows.append(Horizontal(label, field, Static("", classes="form-error", id=f"te-{wid}"),
+                                   classes="form-row"))
+        form = self.query_one("#task-form", Vertical)
+        await form.remove_children()
+        if rows:
+            await form.mount_all(rows)
+        else:
+            await form.mount(Static("[dim]No parameters.[/]"))
+        self._update_plan()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        self._field_changed(event.input, event.value)
+
+    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        self._field_changed(event.checkbox, event.value)
+
+    def _field_changed(self, widget: Any, value: Any) -> None:
+        name = getattr(widget, "param_name", None)
+        if self._current and name:
+            self._raw[self._current.id][name] = value
+            self._update_plan()
+
+    # --- Live plan ---------------------------------------------------------------
+
+    def _update_plan(self) -> None:
+        task = self._current
+        if not task:
+            return
+        values, errors = coerce_values(task, self._raw[task.id])
+        for p in task.params:
+            for err in self.query(f"#te-tp-{self._form_gen}-{p.name}"):
+                err.update(escape(errors.get(p.name, "")))
+
+        plan_widget = self.query_one("#task-plan", Static)
+        run_btn = self.query_one("#btn-task-run", Button)
+        if errors:
+            plan_widget.update("[yellow]Fill in the highlighted fields to see the plan.[/]")
+            run_btn.disabled = True
+            return
+        try:
+            plans = task.plans(values, self.manager.runner)  # type: ignore[arg-type]
+        except Exception as e:  # a plan must never take the UI down
+            plan_widget.update(f"[red]Cannot build plan: {escape(str(e))}[/]")
+            run_btn.disabled = True
+            return
+
+        lines: list[str] = []
+        for i, (step, plan) in enumerate(plans, 1):
+            lines.append(f"[bold]{i}. {escape(step.label)}[/]  [dim]{escape(plan.description)}[/]")
+            lines += [f"   [dim]NAC $[/] {escape(c)}" for c in plan.nac_commands]
+            lines += [f"   [dim]PC  >[/] {escape(c)}" for c in plan.host_commands]
+            lines += [f"   [dim]undo:[/] {escape(c)}" for c in plan.undo_commands]
+            lines += [f"   [yellow]! {escape(w)}[/]" for w in plan.warnings]
+        plan_widget.update("\n".join(lines) or "[dim]Nothing to do.[/]")
+        run_btn.disabled = self._busy
+
+    # --- Running -------------------------------------------------------------------
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id != "btn-task-run" or not self._current or self._busy:
+            return
+        task = self._current
+        status = self.query_one("#task-run-status", Static)
+        if not self.manager.connected:
+            status.update("[red]Not connected. Connect on the Dashboard first.[/]")
+            return
+        values, errors = coerce_values(task, self._raw[task.id])
+        if errors:
+            return
+        danger = task.danger()
+        if danger in _NEEDS_CONFIRM:
+            steps = "\n".join(f"  {i}. {s.label}" for i, s in enumerate(task.active_steps(values), 1))
+            message = (
+                f"[bold]{escape(task.name)}[/]  [{_DANGER_STYLE[danger]}](risk: {danger.value})[/]\n\n"
+                f"{escape(steps)}\n\nRun these steps on the NAC?"
+            )
+            self.app.push_screen(
+                ConfirmScreen(message),
+                lambda ok: self._start(task, values) if ok else None,
+            )
+        else:
+            self._start(task, values)
+
+    def _start(self, task: Task, values: dict[str, Any]) -> None:
+        self._busy = True
+        self.query_one("#btn-task-run", Button).disabled = True
+        self.query_one("#task-run-status", Static).update(f"Running {escape(task.name)}…")
+        self._run_task(task, values)
+
+    def _done(self, message: str) -> None:
+        self._busy = False
+        self.query_one("#task-run-status", Static).update(message)
+        self._update_plan()  # re-enables Run if the form is valid
+
+    def _write(self, text: str) -> None:
+        self.app.call_from_thread(self.query_one("#task-output", RichLog).write, text)
+
+    @work(thread=True, exit_on_error=False, group="task-run")
+    def _run_task(self, task: Task, values: dict[str, Any]) -> None:
+        result = "[red]Failed[/]"
+        try:
+            self._write(f"[bold reverse] {escape(task.name)} [/]")
+            steps = task.active_steps(values)
+            for i, step in enumerate(steps, 1):
+                self._write(f"[bold]{i}/{len(steps)} {escape(step.label)}…[/]")
+                entry = self.manager.run_action(step.action_id, **step.params(values))
+                ok = entry.status in _OK_STATUSES
+                color = "green" if entry.status == ActionStatus.VERIFIED else ("yellow" if ok else "red")
+                for sub in entry.substeps:
+                    self._write(f"   [dim]{escape(str(sub.get('name')))}: {escape(str(sub.get('status')))}[/]")
+                self._write_state(entry.after_state)
+                self._write(f"   [{color}]{entry.status.value}[/] [dim]({entry.duration:.1f}s, journal {entry.id})[/]")
+                if entry.error:
+                    self._write(f"   [red]{escape(str(entry.error))}[/]")
+                if not ok:
+                    if i < len(steps):
+                        self._write("[red]Stopped: later steps were not run.[/]")
+                    return
+            hint = task.success_hint(values)
+            if hint:
+                self._write(f"[green]{escape(hint)}[/]")
+            result = "[green]Done[/]"
+        finally:
+            self._write("")
+            self.app.call_from_thread(self._done, result)
+
+    def _write_state(self, state: dict[str, Any] | None) -> None:
+        for key, value in (state or {}).items():
+            if isinstance(value, dict) and "output" in value:  # diagnostics
+                self._write(f"[bold cyan]── {escape(key)}[/] [dim]$ {escape(str(value.get('command', '')))}[/]")
+                self._write(escape(str(value["output"])) or "[dim](no output)[/]")
+            elif isinstance(value, str) and "\n" in value:
+                self._write(f"[bold cyan]── {escape(key)}[/]")
+                self._write(escape(value))
+            else:
+                self._write(f"   {escape(key)}: {escape(str(value))}")
