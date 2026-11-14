@@ -13,6 +13,7 @@ from typing import Literal
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.events import Key
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, Label, RichLog, Static
 from textual import work
@@ -95,7 +96,7 @@ def local_list_dir(path: str) -> list[FileEntry]:
         for item in sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
             try:
                 st = item.stat()
-                mod_time = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")
+                mod_time = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d")
                 entries.append(FileEntry(
                     name=item.name,
                     is_dir=item.is_dir(),
@@ -170,14 +171,25 @@ class FileViewerScreen(ModalScreen):
         self.dismiss()
 
 
+class PanelTable(DataTable):
+    """DataTable that sends Home/End to the parent panel for vertical navigation."""
+
+    def on_key(self, event: Key) -> None:
+        if event.key in ("home", "end"):
+            event.prevent_default()
+            event.stop()
+            if event.key == "home":
+                self.move_cursor(row=0)
+            else:
+                self.move_cursor(row=self.row_count - 1)
+
+
 class FilePanel(Vertical):
     """One side of the file manager — either NAC or Local."""
 
     BINDINGS = [
         Binding("enter", "open_selected", "Open", show=False),
         Binding("backspace", "go_up", "Go up", show=False),
-        Binding("home", "cursor_top", "Top", show=False),
-        Binding("end", "cursor_bottom", "Bottom", show=False),
     ]
 
     def __init__(
@@ -202,12 +214,14 @@ class FilePanel(Vertical):
         with Horizontal(classes="path-bar"):
             yield Input(value=self.current_path, id=f"path-{self.panel_id}")
             yield Button("Go", id=f"btn-go-{self.panel_id}", variant="primary")
-        yield DataTable(id=f"table-{self.panel_id}", cursor_type="row")
+        yield PanelTable(id=f"table-{self.panel_id}", cursor_type="row")
 
     def on_mount(self) -> None:
-        table = self.query_one(f"#table-{self.panel_id}", DataTable)
-        table.add_columns("Name", "Size", "Perms", "Modified")
-        table.fixed_columns = 1
+        table = self.query_one(f"#table-{self.panel_id}", PanelTable)
+        table.add_column("Name", width=22)
+        table.add_column("Size", width=6)
+        table.add_column("Perms", width=10)
+        table.add_column("Modified", width=10)
         self.refresh_listing()
 
     def refresh_listing(self) -> None:
@@ -312,16 +326,8 @@ class FilePanel(Vertical):
         if event.input.id == f"path-{self.panel_id}":
             self.navigate_to(event.value.strip())
 
-    def action_cursor_top(self) -> None:
-        table = self.query_one(f"#table-{self.panel_id}", DataTable)
-        table.move_cursor(row=0)
-
-    def action_cursor_bottom(self) -> None:
-        table = self.query_one(f"#table-{self.panel_id}", DataTable)
-        table.move_cursor(row=table.row_count - 1)
-
     def focus_table(self) -> None:
-        table = self.query_one(f"#table-{self.panel_id}", DataTable)
+        table = self.query_one(f"#table-{self.panel_id}", PanelTable)
         table.focus()
 
 
