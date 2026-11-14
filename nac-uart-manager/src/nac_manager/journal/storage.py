@@ -41,7 +41,9 @@ class JournalStorage:
 
     def open(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(self._path), isolation_level="DEFERRED")
+        self._conn = sqlite3.connect(
+            str(self._path), isolation_level="DEFERRED", check_same_thread=False,
+        )
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(_SCHEMA)
 
