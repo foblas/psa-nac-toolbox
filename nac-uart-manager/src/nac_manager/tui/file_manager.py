@@ -426,8 +426,10 @@ class FileManagerScreen(WorkerErrorMixin, VerticalScroll):
         yield Static("", id="fm-status")
         yield RichLog(id="fm-log", wrap=True, markup=True, max_lines=200)
 
-    def on_mount(self) -> None:
-        self.query_one("#panel-nac", FilePanel).focus_table()
+    def focus_active_panel(self) -> None:
+        """Focus the active panel's table. Call only when the Files tab is
+        shown: focusing a widget makes TabbedContent switch to its tab."""
+        self._get_active_panel().focus_table()
 
     def _get_active_panel(self) -> FilePanel:
         return self.query_one(f"#panel-{self._active_panel}", FilePanel)

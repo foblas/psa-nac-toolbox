@@ -352,3 +352,23 @@ class TestParseLsLine:
         assert parse_ls_line("-sh: cd: can't cd to /nope") is None
         assert parse_ls_line("ls: /x: No such file or directory") is None
         assert parse_ls_line("total 12") is None
+
+
+def test_parse_os_release_nac_multiline():
+    from nac_manager.shell.discovery import parse_os_release
+    text = (
+        'NAME="NAC\nWAVE_W4_NAC Linux"\n'
+        'VERSION="NAC\nWAVE_W4_NAC NAC_SOC_SYS_42.01.72.32_NAC"\n'
+        'ID="Linux"\n'
+        'VERSION_ID="NAC_SOC_SYS_42.01.72.32_NAC"\n'
+        'BUILD_ID="NAC_SOC_SYS_42.01.72.32_NAC#1-200318"\n'
+        "PRETTY_NAME='Some OS'\n"
+        "ID_LIKE=debian\n"
+    )
+    r = parse_os_release(text)
+    assert r["NAME"] == "NAC WAVE_W4_NAC Linux"
+    assert r["VERSION"] == "NAC WAVE_W4_NAC NAC_SOC_SYS_42.01.72.32_NAC"
+    assert r["VERSION_ID"] == "NAC_SOC_SYS_42.01.72.32_NAC"
+    assert r["BUILD_ID"] == "NAC_SOC_SYS_42.01.72.32_NAC#1-200318"
+    assert r["PRETTY_NAME"] == "Some OS"
+    assert r["ID_LIKE"] == "debian"

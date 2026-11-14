@@ -142,7 +142,11 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
         ip_str = ", ".join(f"{k}={v}" for k, v in info.ip_addresses.items() if k != "lo")
         free_mb = info.tmp_free_bytes / (1024 * 1024)
         total_mb = info.tmp_total_bytes / (1024 * 1024)
+        osr = info.os_release
         text = (
+            f"System:      {osr.get('NAME') or '?'}\n"
+            f"Firmware:    {osr.get('VERSION_ID') or '?'}\n"
+            f"Build:       {osr.get('BUILD_ID') or '?'}\n"
             f"Hostname:    {info.hostname}\n"
             f"Kernel:      {info.kernel}\n"
             f"Arch:        {info.arch}\n"
@@ -155,7 +159,7 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
             f"FW policies: INPUT={info.fw_input_policy}, OUTPUT={info.fw_output_policy}\n"
         )
         content = self.query_one("#info-content", Static)
-        content.update(text)
+        content.update(escape(text))
 
     def add_log(self, msg: str, level: str = "info") -> None:
         try:

@@ -51,6 +51,8 @@ class CommandResult:
 
 @dataclass
 class DeviceInfo:
+    # /etc/os-release, e.g. NAME, VERSION_ID, BUILD_ID (multi-line values joined)
+    os_release: dict[str, str] = field(default_factory=dict)
     kernel: str = ""
     hostname: str = ""
     arch: str = ""

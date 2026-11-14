@@ -166,7 +166,7 @@ class NACManagerApp(App):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        with TabbedContent():
+        with TabbedContent(initial="dashboard"):
             with TabPane("Dashboard", id="dashboard"):
                 yield DashboardScreen(self.manager)
             with TabPane("Console", id="console"):
@@ -187,6 +187,10 @@ class NACManagerApp(App):
 
     def on_mount(self) -> None:
         self.sub_title = "Disconnected"
+
+    def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
+        if event.pane.id == "file_manager":
+            self.query_one(FileManagerScreen).focus_active_panel()
 
     def on_unmount(self) -> None:
         self.manager.disconnect()

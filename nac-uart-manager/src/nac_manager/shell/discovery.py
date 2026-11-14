@@ -11,6 +11,20 @@ from nac_manager.shell.command_runner import CommandRunner
 log = logging.getLogger(__name__)
 
 
+_OS_RELEASE_RE = re.compile(r'^(\w+)=(?:"((?:[^"\\]|\\.)*)"|\'([^\']*)\'|(\S*))', re.MULTILINE)
+
+
+def parse_os_release(text: str) -> dict[str, str]:
+    """Parse /etc/os-release. Quoted values may span lines on the NAC
+    (NAME="NAC\\nWAVE_W4_NAC Linux"); whitespace is collapsed to one space."""
+    result: dict[str, str] = {}
+    for m in _OS_RELEASE_RE.finditer(text):
+        value = next((g for g in m.groups()[1:] if g is not None), "")
+        value = re.sub(r"\\(.)", r"\1", value)
+        result[m.group(1)] = " ".join(value.split())
+    return result
+
+
 class DeviceDiscovery:
     def __init__(self, runner: CommandRunner) -> None:
         self._runner = runner
@@ -18,6 +32,11 @@ class DeviceDiscovery:
     def discover(self, timeout: float = 15.0) -> DeviceInfo:
         info = DeviceInfo()
         cmd_timeout = min(timeout / 3, 5.0)
+
+        # OS / firmware release
+        r = self._runner.run("cat /etc/os-release", timeout=cmd_timeout)
+        if r.success:
+            info.os_release = parse_os_release(r.stdout)
 
         # Kernel
         r = self._runner.run("uname -a", timeout=cmd_timeout)
