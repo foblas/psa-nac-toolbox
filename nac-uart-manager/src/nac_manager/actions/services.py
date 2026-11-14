@@ -14,7 +14,7 @@ from nac_manager.models import (
     JournalEntry,
     Reversibility,
 )
-from nac_manager.shell.quoting import validate_port
+from nac_manager.shell.quoting import shell_quote, validate_port
 
 
 @register
@@ -108,6 +108,20 @@ class StartNetcatShell(Action):
 
 
 DROPBEAR_LOG = "/tmp/ssh/dropbear.log"
+DROPBEAR_PID = "/tmp/ssh/dropbear.pid"
+
+# Dropbear resets PATH for sessions to the compiled-in /usr/sbin:/usr/bin:
+# /sbin:/bin, and the root filesystem is read-only, so `scp` in /tmp/ssh is
+# never found and scp (legacy protocol, `scp -O`) fails. Every session runs
+# through this wrapper (dropbear -c), which adds /tmp/ssh to PATH and then
+# runs what the client asked for: a command, or a login shell.
+SESSION_SCRIPT = "/tmp/ssh/session.sh"
+_SESSION_SCRIPT_LINES = [
+    "#!/bin/sh",
+    "PATH=/tmp/ssh:$PATH; export PATH",
+    '[ -n "$SSH_ORIGINAL_COMMAND" ] && exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"',
+    "exec /bin/sh -l",
+]
 
 
 @register
@@ -137,6 +151,8 @@ class StartDropbear(Action):
         cmds = self._prepare_commands(kwargs.get("use_multi", True)) if kwargs.get("prepare", True) else []
         cmds.extend([
             "test -f /tmp/ssh/hostkey || /tmp/ssh/dropbearkey -t ed25519 -f /tmp/ssh/hostkey",
+            self._session_script_command(),
+            self._STOP_PREVIOUS,
             self._start_command(port),
         ])
         return ActionPlan(
@@ -150,11 +166,25 @@ class StartDropbear(Action):
 
     @staticmethod
     def _start_command(port: int) -> str:
-        # -B: allow blank password, -P: pid file. No -E: this build has no
+        # -B: allow blank password, -P: pid file, -c: run every session
+        # through SESSION_SCRIPT (PATH fix for scp). No -E: this build has no
         # syslog and always logs to stderr, which in the background would
         # be the serial console, so send it to a log file instead.
-        return (f"/tmp/ssh/dropbear -B -p {port} -r /tmp/ssh/hostkey -P /tmp/ssh/dropbear.pid"
-                f" >{DROPBEAR_LOG} 2>&1")
+        return (f"/tmp/ssh/dropbear -B -p {port} -r /tmp/ssh/hostkey -P {DROPBEAR_PID}"
+                f" -c {SESSION_SCRIPT} >{DROPBEAR_LOG} 2>&1")
+
+    @staticmethod
+    def _session_script_command() -> str:
+        lines = " ".join(shell_quote(line) for line in _SESSION_SCRIPT_LINES)
+        return f"printf '%s\\n' {lines} > {SESSION_SCRIPT} && chmod 755 {SESSION_SCRIPT}"
+
+    # Stop a server we started earlier (only if the pid really is dropbear),
+    # so running the task again restarts it instead of failing on a busy port.
+    _STOP_PREVIOUS = (
+        f"p=$(cat {DROPBEAR_PID} 2>/dev/null); "
+        'if [ -n "$p" ] && grep -q dropbear /proc/$p/cmdline 2>/dev/null; '
+        'then kill $p; sleep 1; fi'
+    )
 
     @staticmethod
     def _prepare_commands(use_multi: bool) -> list[str]:
@@ -191,6 +221,20 @@ class StartDropbear(Action):
                 journal.error = f"Key generation failed: {r.stdout}"
                 journal.duration = time.time() - start
                 return journal
+        self._complete_substep(step, "done")
+
+        # Session wrapper (PATH for scp) and stop a previous instance of ours
+        step = self._add_substep(journal, "session_script")
+        r = self._runner.run(self._session_script_command(), timeout=5.0)
+        journal.commands.append({"command": r.command, "exit_code": r.exit_code})
+        self._complete_substep(step, "done" if r.success else "error")
+        if not r.success:
+            journal.status = ActionStatus.FAILED
+            journal.error = f"Could not write {SESSION_SCRIPT}: {r.stdout}"
+            journal.duration = time.time() - start
+            return journal
+        step = self._add_substep(journal, "stop_previous")
+        self._runner.run(self._STOP_PREVIOUS, timeout=5.0)
         self._complete_substep(step, "done")
 
         # Start dropbear

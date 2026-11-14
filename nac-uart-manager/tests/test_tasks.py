@@ -125,3 +125,22 @@ def test_dropbear_start_uses_only_options_the_bundled_binary_supports():
     cmd = StartDropbear._start_command(2222).split(">")[0]
     used = set(re.findall(r"(?:^|\s)-([A-Za-z])\b", cmd))
     assert used and used <= supported, f"unsupported: {used - supported}"
+
+
+def test_session_script_command_writes_expected_wrapper(tmp_path):
+    """Run the generated printf with a real POSIX shell and check the file."""
+    import shutil
+    import subprocess
+
+    import pytest
+
+    from nac_manager.actions import services
+
+    sh = shutil.which("sh")
+    if not sh:
+        pytest.skip("no POSIX shell")
+    target = tmp_path / "session.sh"
+    cmd = services.StartDropbear._session_script_command().replace(services.SESSION_SCRIPT, target.as_posix())
+    subprocess.run([sh, "-c", cmd], check=True)
+    assert target.read_text().splitlines() == services._SESSION_SCRIPT_LINES
+    assert "-c " + services.SESSION_SCRIPT in services.StartDropbear._start_command(2222)
