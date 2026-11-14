@@ -118,6 +118,8 @@ class StartDropbear(Action):
     params = [
         ActionParam("port", "SSH port", type="int", required=False, default=2222),
         ActionParam("use_multi", "Use dropbearmulti with symlinks", type="bool", required=False, default=True),
+        ActionParam("prepare", "Set permissions and symlinks first (skip if just deployed)",
+                    type="bool", required=False, default=True),
     ]
 
     def check(self, **kwargs: Any) -> list[str]:
@@ -129,18 +131,9 @@ class StartDropbear(Action):
 
     def plan(self, **kwargs: Any) -> ActionPlan:
         port = int(kwargs.get("port", 2222))
-        use_multi = kwargs.get("use_multi", True)
-        cmds = ["mkdir -p /tmp/ssh"]
-        if use_multi:
-            cmds.extend([
-                "cd /tmp/ssh && ln -sf dropbearmulti dropbear",
-                "cd /tmp/ssh && ln -sf dropbearmulti dropbearkey",
-                "cd /tmp/ssh && ln -sf dropbearmulti scp",
-                "cd /tmp/ssh && ln -sf dropbearmulti dbclient",
-            ])
+        cmds = self._prepare_commands(kwargs.get("use_multi", True)) if kwargs.get("prepare", True) else []
         cmds.extend([
-            "chmod 755 /tmp/ssh/dropbear /tmp/ssh/dropbearkey",
-            "/tmp/ssh/dropbearkey -t ed25519 -f /tmp/ssh/hostkey",
+            "test -f /tmp/ssh/hostkey || /tmp/ssh/dropbearkey -t ed25519 -f /tmp/ssh/hostkey",
             f"/tmp/ssh/dropbear -E -B -p {port} -r /tmp/ssh/hostkey -P /tmp/ssh/dropbear.pid",
         ])
         return ActionPlan(
@@ -152,34 +145,28 @@ class StartDropbear(Action):
             warnings=["SSH with blank root password — use only on isolated test network"],
         )
 
+    @staticmethod
+    def _prepare_commands(use_multi: bool) -> list[str]:
+        """Permissions and symlinks; the binary is already in /tmp/ssh (see check)."""
+        if not use_multi:
+            return ["chmod 755 /tmp/ssh/dropbear /tmp/ssh/dropbearkey"]
+        return [
+            "chmod 755 /tmp/ssh/dropbearmulti",
+            "cd /tmp/ssh && for a in dropbear dropbearkey scp dbclient; do ln -sf dropbearmulti $a; done",
+            "ln -sf /tmp/ssh/scp /tmp/scp",
+        ]
+
     def apply(self, journal: JournalEntry, **kwargs: Any) -> JournalEntry:
         port = validate_port(int(kwargs.get("port", 2222)))
-        use_multi = kwargs.get("use_multi", True)
         journal.status = ActionStatus.RUNNING
         start = time.time()
 
-        # Ensure directory
-        step = self._add_substep(journal, "mkdir")
-        self._runner.run("mkdir -p /tmp/ssh", timeout=3.0)
-        self._complete_substep(step, "done")
-
-        # Create symlinks if using multi
-        if use_multi:
-            step = self._add_substep(journal, "create_symlinks")
-            # Detect available applets
-            r = self._runner.run("/tmp/ssh/dropbearmulti 2>&1 || true", timeout=3.0)
-            applets_output = r.stdout.lower()
-            for applet in ("dropbear", "dropbearkey", "scp", "dbclient"):
-                if applet in applets_output or applet in ("dropbear", "dropbearkey"):
-                    self._runner.run(f"cd /tmp/ssh && ln -sf dropbearmulti {applet}", timeout=3.0)
+        if kwargs.get("prepare", True):
+            step = self._add_substep(journal, "prepare")
+            for cmd in self._prepare_commands(kwargs.get("use_multi", True)):
+                r = self._runner.run(f"{cmd} 2>/dev/null", timeout=5.0)
+                journal.commands.append({"command": cmd, "exit_code": r.exit_code})
             self._complete_substep(step, "done")
-
-        # Set permissions
-        step = self._add_substep(journal, "chmod")
-        self._runner.run("chmod 755 /tmp/ssh/dropbear /tmp/ssh/dropbearkey 2>/dev/null", timeout=3.0)
-        if use_multi:
-            self._runner.run("chmod 755 /tmp/ssh/dropbearmulti", timeout=3.0)
-        self._complete_substep(step, "done")
 
         # Generate host key if needed
         step = self._add_substep(journal, "generate_hostkey")
@@ -194,9 +181,6 @@ class StartDropbear(Action):
                 journal.duration = time.time() - start
                 return journal
         self._complete_substep(step, "done")
-
-        # Symlink scp to /tmp for convenient access
-        self._runner.run("ln -sf /tmp/ssh/scp /tmp/scp 2>/dev/null", timeout=3.0)
 
         # Start dropbear
         step = self._add_substep(journal, "start_dropbear")

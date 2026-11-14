@@ -81,3 +81,24 @@ def test_context_defaults_from_device_info():
     assert ctx["nac_ip"] == "192.168.100.29"
     assert ctx["interface"] == "unifi0"
     assert context_defaults(None)["nac_ip"] == ""
+
+
+def test_enable_ssh_plan_sets_up_ssh_dir_once(tmp_path):
+    binary = tmp_path / "dropbearmulti"
+    binary.write_bytes(b"\0")
+    task = get_task("enable_ssh")
+    base = {"local_path": str(binary), "nac_ip": "192.168.100.29", "source_ip": "192.168.100.3"}
+
+    def all_commands(copy: bool) -> list[str]:
+        values, errors = coerce_values(task, {**base, "copy_binary": copy})
+        assert errors == {}
+        return [c for _, plan in task.plans(values, _runner()) for c in plan.nac_commands]
+
+    with_copy = all_commands(True)
+    assert sum("mkdir -p /tmp/ssh" in c for c in with_copy) == 1
+    assert sum("chmod 755 /tmp/ssh/dropbearmulti" in c for c in with_copy) == 1
+    assert sum(c.endswith("ln -sf dropbearmulti dropbear") for c in with_copy) == 1
+
+    without_copy = all_commands(False)  # binary already there: start step prepares it
+    assert not any("mkdir" in c for c in without_copy)
+    assert sum("chmod 755 /tmp/ssh/dropbearmulti" in c for c in without_copy) == 1

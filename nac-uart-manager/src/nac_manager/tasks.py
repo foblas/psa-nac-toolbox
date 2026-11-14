@@ -201,7 +201,12 @@ TASKS: list[Task] = [
             ),
             # Start the server before opening the port, so a failed start
             # never leaves a firewall hole behind.
-            TaskStep("svc_dropbear", "Start Dropbear SSH", params=lambda v: {"port": v["ssh_port"]}),
+            TaskStep(
+                "svc_dropbear", "Start Dropbear SSH",
+                # The copy step already set permissions and symlinks; only
+                # redo that when the binary was left on the NAC from before.
+                params=lambda v: {"port": v["ssh_port"], "prepare": not v.get("copy_binary", True)},
+            ),
             TaskStep(
                 "fw_add_port", "Allow SSH from this PC (stays open)",
                 params=lambda v: {"port": v["ssh_port"], "source_ip": v["source_ip"],
