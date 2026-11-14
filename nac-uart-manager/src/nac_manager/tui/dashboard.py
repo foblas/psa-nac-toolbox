@@ -8,6 +8,7 @@ from textual.widgets import Button, Input, Label, RichLog, Select, Static
 from textual import work
 
 from nac_manager.app import NACManager
+from nac_manager.settings import get_last_port, set_last_port
 from nac_manager.transports.serial_uart import list_serial_ports
 
 
@@ -18,12 +19,15 @@ class DashboardScreen(VerticalScroll):
 
     def compose(self) -> ComposeResult:
         yield Static("Connection", classes="section-title")
+        ports = list_serial_ports()
+        options = [(f"{p['device']} — {p['description']}", p["device"]) for p in ports] or [("No ports found", "")]
+        last_port = get_last_port()
+        available_devices = [p["device"] for p in ports]
+        select_kwargs: dict = {"id": "port-select", "prompt": "Select COM port"}
+        if last_port in available_devices:
+            select_kwargs["value"] = last_port
         with Horizontal():
-            yield Select(
-                [(f"{p['device']} — {p['description']}", p["device"]) for p in list_serial_ports()] or [("No ports found", "")],
-                id="port-select",
-                prompt="Select COM port",
-            )
+            yield Select(options, **select_kwargs)
             yield Input(placeholder="Baud rate", value=str(self.manager.config.serial.baud), id="baud-input")
             yield Button("Connect", id="btn-connect", variant="primary")
             yield Button("Disconnect", id="btn-disconnect", variant="error", disabled=True)
@@ -85,6 +89,7 @@ class DashboardScreen(VerticalScroll):
         self.app.call_from_thread(status.update, f"Connected: {port}")
         self.app.call_from_thread(self._update_buttons, True)
         self.app.sub_title = f"Connected: {port}"
+        set_last_port(port)
 
         try:
             info = self.manager.discover_device()

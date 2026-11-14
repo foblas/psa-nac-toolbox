@@ -37,22 +37,53 @@ class CommandRunner:
         return self._transport
 
     def sync_prompt(self, timeout: float = 5.0) -> bool:
-        """Send a harmless probe and wait for shell readiness."""
+        """Send a harmless probe and wait for shell readiness.
+
+        Handles three scenarios:
+        1. Already at a shell prompt (root@...#) — syncs immediately
+        2. Login prompt — sends "root" (no password) then syncs
+        3. Black screen — sends Enter to wake, then handles 1 or 2
+        """
         with self._lock:
             return self._sync_prompt_unlocked(timeout)
 
-    def _sync_prompt_unlocked(self, timeout: float = 5.0) -> bool:
+    def _try_sync(self, timeout: float = 3.0) -> bool:
         nonce = secrets.token_hex(6)
         probe = f"printf 'SYNC_{nonce}\\n'\n"
         self._transport.flush_input()
         self._transport.write(probe.encode())
         expected = f"SYNC_{nonce}".encode()
         response = self._transport.read_until(expected, timeout=timeout)
-        # Drain any remaining prompt chars
         time.sleep(0.1)
         self._transport.read(4096, timeout=0.2)
         self._prompt_ready = expected in response
         return self._prompt_ready
+
+    def _sync_prompt_unlocked(self, timeout: float = 5.0) -> bool:
+        # First try: maybe we're already at a shell prompt
+        if self._try_sync(timeout=min(timeout, 3.0)):
+            return True
+
+        # Send Enter to wake up the console
+        self._transport.write(b"\n")
+        time.sleep(0.5)
+        response = self._transport.read(4096, timeout=1.0)
+        text = response.decode("utf-8", errors="replace").lower()
+
+        # Check for login prompt
+        if "login:" in text:
+            log.info("Login prompt detected, sending root")
+            self._transport.write(b"root\n")
+            time.sleep(1.0)
+            pw_response = self._transport.read(4096, timeout=2.0)
+            pw_text = pw_response.decode("utf-8", errors="replace").lower()
+            if "password:" in pw_text:
+                self._transport.write(b"\n")
+                time.sleep(0.5)
+                self._transport.read(4096, timeout=1.0)
+
+        # Try syncing again now that we should be at a shell
+        return self._try_sync(timeout=timeout)
 
     def run(self, command: str, timeout: float = 10.0) -> CommandResult:
         """Execute a command and capture output + exit code."""
