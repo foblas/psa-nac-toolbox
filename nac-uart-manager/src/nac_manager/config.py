@@ -1,0 +1,78 @@
+"""Configuration loading and defaults."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+
+@dataclass
+class SerialConfig:
+    port: str = ""
+    baud: int = 115200
+    bytesize: int = 8
+    parity: str = "N"
+    stopbits: int = 1
+    timeout: float = 1.0
+    flow_control: str = "none"
+
+
+@dataclass
+class NetworkConfig:
+    nac_interface: str = "unifi0"
+    nac_ip: str = ""
+    host_ip: str = ""
+    transfer_port: int = 9001
+    ssh_port: int = 2222
+    ftp_port: int = 2121
+    http_port: int = 8080
+    shell_port: int = 23
+
+
+@dataclass
+class PathsConfig:
+    nac_tmp: str = "/tmp"
+    nac_ssh_dir: str = "/tmp/ssh"
+    dropbear_binary: str = ""
+    host_key_path: str = "/tmp/ssh/hostkey"
+
+
+@dataclass
+class TimeoutsConfig:
+    command_default: float = 10
+    command_long: float = 30
+    transfer_connect: float = 10
+    transfer_idle: float = 30
+    discovery: float = 15
+
+
+@dataclass
+class JournalConfig:
+    path: str = "nac_journal.db"
+
+
+@dataclass
+class AppConfig:
+    serial: SerialConfig = field(default_factory=SerialConfig)
+    network: NetworkConfig = field(default_factory=NetworkConfig)
+    paths: PathsConfig = field(default_factory=PathsConfig)
+    timeouts: TimeoutsConfig = field(default_factory=TimeoutsConfig)
+    journal: JournalConfig = field(default_factory=JournalConfig)
+
+
+def _merge_section(dc: Any, raw: dict[str, Any]) -> None:
+    for k, v in raw.items():
+        if hasattr(dc, k):
+            setattr(dc, k, v)
+
+
+def load_config(path: Path | None = None) -> AppConfig:
+    cfg = AppConfig()
+    if path and path.exists():
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        for section_name in ("serial", "network", "paths", "timeouts", "journal"):
+            if section_name in raw:
+                _merge_section(getattr(cfg, section_name), raw[section_name])
+    return cfg

@@ -1,0 +1,170 @@
+"""Main Textual TUI application."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.widgets import Footer, Header, TabbedContent, TabPane
+
+from nac_manager.app import NACManager
+from nac_manager.config import AppConfig
+from nac_manager.tui.dashboard import DashboardScreen
+from nac_manager.tui.console import ConsoleScreen
+from nac_manager.tui.actions import ActionsScreen
+from nac_manager.tui.transfers import TransfersScreen
+from nac_manager.tui.firewall import FirewallScreen
+from nac_manager.tui.services import ServicesScreen
+from nac_manager.tui.journal import JournalScreen
+
+
+class NACManagerApp(App):
+    """NAC UART Manager TUI."""
+
+    TITLE = "NAC UART Manager"
+    CSS = """
+    Screen {
+        background: $surface;
+    }
+    TabbedContent {
+        height: 1fr;
+    }
+    #status-bar {
+        height: 1;
+        background: $accent;
+        color: $text;
+        padding: 0 1;
+    }
+    .section-title {
+        text-style: bold;
+        color: $accent;
+        margin: 1 0 0 0;
+    }
+    .info-label {
+        color: $text-muted;
+        width: 20;
+    }
+    .info-value {
+        color: $text;
+    }
+    .warning-text {
+        color: $warning;
+    }
+    .error-text {
+        color: $error;
+    }
+    .success-text {
+        color: $success;
+    }
+    .log-entry {
+        margin: 0;
+        padding: 0 1;
+    }
+    DataTable {
+        height: 1fr;
+        min-height: 5;
+    }
+    RichLog {
+        height: 1fr;
+        min-height: 5;
+    }
+    TabPane {
+        height: 1fr;
+        overflow-y: auto;
+    }
+    TabPane > VerticalScroll,
+    TabPane > Vertical {
+        height: auto;
+        min-height: 100%;
+    }
+    DashboardScreen, ConsoleScreen, ActionsScreen, TransfersScreen,
+    FirewallScreen, ServicesScreen, JournalScreen {
+        height: 1fr;
+    }
+    ProgressBar {
+        height: 1;
+    }
+    Horizontal {
+        height: auto;
+        align: left middle;
+    }
+    Horizontal > Label {
+        width: auto;
+        padding: 0 1;
+        height: 3;
+        content-align: left middle;
+    }
+    Horizontal > Input {
+        width: 1fr;
+    }
+    Horizontal > Button {
+        width: auto;
+    }
+    Horizontal > Select {
+        width: 1fr;
+    }
+    """
+
+    BINDINGS = [
+        Binding("f1", "switch_tab('dashboard')", "Dashboard"),
+        Binding("f2", "switch_tab('console')", "Console"),
+        Binding("f3", "switch_tab('actions')", "Actions"),
+        Binding("f4", "switch_tab('transfers')", "Transfers"),
+        Binding("f5", "switch_tab('firewall')", "Firewall"),
+        Binding("f6", "switch_tab('services')", "Services"),
+        Binding("f7", "switch_tab('journal')", "Journal"),
+        Binding("ctrl+q", "quit", "Quit"),
+        Binding("ctrl+r", "refresh", "Refresh"),
+    ]
+
+    def __init__(self, config: AppConfig) -> None:
+        super().__init__()
+        self.manager = NACManager(config)
+        self.manager.open_journal()
+        self.manager.set_log_callback(self._on_manager_log)
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        with TabbedContent():
+            with TabPane("Dashboard", id="dashboard"):
+                yield DashboardScreen(self.manager)
+            with TabPane("Console", id="console"):
+                yield ConsoleScreen(self.manager)
+            with TabPane("Actions", id="actions"):
+                yield ActionsScreen(self.manager)
+            with TabPane("Transfers", id="transfers"):
+                yield TransfersScreen(self.manager)
+            with TabPane("Firewall", id="firewall"):
+                yield FirewallScreen(self.manager)
+            with TabPane("Services", id="services"):
+                yield ServicesScreen(self.manager)
+            with TabPane("Journal", id="journal"):
+                yield JournalScreen(self.manager)
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.sub_title = "Disconnected"
+
+    def on_unmount(self) -> None:
+        self.manager.disconnect()
+        self.manager.close_journal()
+
+    def _on_manager_log(self, msg: str, level: str) -> None:
+        # Forward to dashboard log
+        try:
+            dashboard = self.query_one(DashboardScreen)
+            dashboard.add_log(msg, level)
+        except Exception:
+            pass
+
+    def action_switch_tab(self, tab_id: str) -> None:
+        tc = self.query_one(TabbedContent)
+        tc.active = tab_id
+
+    def action_refresh(self) -> None:
+        try:
+            dashboard = self.query_one(DashboardScreen)
+            dashboard.refresh_info()
+        except Exception:
+            pass

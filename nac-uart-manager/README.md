@@ -1,0 +1,144 @@
+# NAC UART Manager
+
+A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC head unit through its debug UART serial console.
+
+## Features
+
+- **TUI Dashboard** — Serial connection status, device info, kernel/BusyBox version, IP, free space, firewall summary
+- **Interactive Console** — Direct UART shell with command history
+- **Action Framework** — Extensible registry of device management actions with preview, execute, verify, and undo
+- **File Transfer** — Windows-to-NAC binary transfer via UART-managed netcat receiver with SHA-256 verification
+- **Dropbear SSH Deployment** — One-click transfer and setup of dropbearmulti with automatic symlink creation
+- **Firewall Management** — Add/remove scoped iptables rules with exact undo; snapshot/restore
+- **Service Lifecycle** — Start/stop managed processes (netcat shell, Dropbear SSH, FTP) with PID tracking
+- **Journal** — SQLite-backed operation log with timestamps, commands, undo metadata, and export
+- **CLI Mode** — `--no-tui` for scripted use: `nac-manager action list`, `nac-manager action run`, etc.
+
+## Quick Start
+
+```bash
+# Install in development mode
+cd nac-uart-manager
+pip install -e ".[dev]"
+
+# Launch TUI
+python -m nac_manager
+
+# Or use CLI mode
+nac-manager --no-tui ports
+nac-manager --no-tui action list
+nac-manager --no-tui status
+```
+
+## Configuration
+
+Copy `config.example.toml` to `config.toml` and adjust:
+
+```toml
+[serial]
+port = "COM3"
+baud = 115200
+
+[network]
+transfer_port = 9001
+ssh_port = 2222
+```
+
+## Typical Workflow
+
+1. **Connect** — Select COM port and connect to the NAC UART console
+2. **Discover** — Auto-detects hostname, kernel, IPs, BusyBox version, free space
+3. **Transfer Dropbear** — Use the Transfers tab to send `dropbearmulti` to `/tmp/ssh`
+4. **Start SSH** — Use the Services tab to start Dropbear on port 2222
+5. **Connect via SSH** — `ssh -p 2222 -o StrictHostKeyChecking=no root@<NAC_IP>`
+
+## File Transfer Pipeline
+
+The transfer system automates what was previously a manual multi-step process:
+
+1. Creates destination directory on NAC
+2. Adds temporary scoped firewall rules (INPUT + OUTPUT)
+3. Starts `busybox nc -l -p PORT > file.part` via UART
+4. Streams file bytes over TCP from Windows Python
+5. Verifies byte count and SHA-256 hash on both sides
+6. Renames `.part` to final filename
+7. Cleans up firewall rules in a finally block
+8. Records every step in the journal
+
+## Architecture
+
+```
+src/nac_manager/
+├── __main__.py          # Entry point (TUI + CLI)
+├── app.py               # Core controller (business logic)
+├── config.py            # TOML configuration
+├── models.py            # Data models
+├── events.py            # Textual message bus events
+├── transports/          # Serial UART + mock transport
+├── shell/               # Command runner, discovery, quoting
+├── actions/             # Extensible action framework
+│   ├── base.py          # Action base class
+│   ├── registry.py      # Auto-discovery registry
+│   ├── device_info.py   # Diagnostics
+│   ├── firewall.py      # iptables management
+│   ├── services.py      # Process lifecycle
+│   ├── transfers.py     # File transfer orchestration
+│   └── files.py         # Remote file operations
+├── transfers/           # TCP send, checksums
+├── journal/             # SQLite storage
+└── tui/                 # Textual UI screens
+```
+
+### Adding a New Action
+
+```python
+from nac_manager.actions.base import Action, ActionParam, ActionPlan
+from nac_manager.actions.registry import register
+from nac_manager.models import DangerLevel, Reversibility
+
+@register
+class MyAction(Action):
+    id = "my_action"
+    name = "My Action"
+    description = "Does something useful"
+    category = "custom"
+    danger = DangerLevel.LOW
+    reversibility = Reversibility.FULLY
+    params = [ActionParam("target", "Target path")]
+
+    def check(self, **kwargs): return []
+    def plan(self, **kwargs): return ActionPlan(nac_commands=["echo hello"])
+    def apply(self, journal, **kwargs):
+        r = self._runner.run("echo hello")
+        journal.status = ActionStatus.VERIFIED
+        return journal
+    def undo(self, journal):
+        journal.status = ActionStatus.UNDONE
+        return journal
+```
+
+## Running Tests
+
+```bash
+pip install -e ".[dev]"
+pytest tests/ -v
+```
+
+Tests use mocked transports — no real hardware needed. For hardware integration testing, set the `NAC_TEST_PORT` environment variable.
+
+## Known Limitations
+
+- **FTP via netcat wrapper**: PASV advertises `0.0.0.0`, breaking directory listings in most clients. Marked experimental.
+- **NAC-to-Windows download**: Not yet implemented (marked as future plugin).
+- **Base64 UART fallback**: Not yet implemented for UART-only file transfer.
+- **Read-only rootfs**: All writes go to `/tmp` (tmpfs, cleared on reboot).
+- **No TLS/auth**: This is a local developer tool for an isolated test device with existing root UART access.
+
+## Target Device
+
+Peugeot/Citroën NAC head unit:
+- Linux 3.10.53, ARMv7 (Freescale i.MX6)
+- BusyBox 1.21.1
+- Read-only UBIFS root, writable `/tmp` (~400 MB)
+- UART root console (no password)
+- iptables with default DROP policies

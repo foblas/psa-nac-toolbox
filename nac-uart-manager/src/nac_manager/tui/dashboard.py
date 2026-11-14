@@ -1,0 +1,141 @@
+"""Dashboard tab: connection status, device info, log."""
+
+from __future__ import annotations
+
+from textual.app import ComposeResult
+from textual.containers import Horizontal, VerticalScroll
+from textual.widgets import Button, Input, Label, RichLog, Select, Static
+from textual import work
+
+from nac_manager.app import NACManager
+from nac_manager.transports.serial_uart import list_serial_ports
+
+
+class DashboardScreen(VerticalScroll):
+    def __init__(self, manager: NACManager) -> None:
+        super().__init__()
+        self.manager = manager
+
+    def compose(self) -> ComposeResult:
+        yield Static("Connection", classes="section-title")
+        with Horizontal():
+            yield Select(
+                [(f"{p['device']} — {p['description']}", p["device"]) for p in list_serial_ports()] or [("No ports found", "")],
+                id="port-select",
+                prompt="Select COM port",
+            )
+            yield Input(placeholder="Baud rate", value=str(self.manager.config.serial.baud), id="baud-input")
+            yield Button("Connect", id="btn-connect", variant="primary")
+            yield Button("Disconnect", id="btn-disconnect", variant="error", disabled=True)
+            yield Button("Refresh Ports", id="btn-refresh-ports")
+
+        yield Static("", id="connection-status")
+
+        yield Static("Device Information", classes="section-title")
+        yield Static("Not connected", id="info-content")
+
+        yield Static("Activity Log", classes="section-title")
+        yield RichLog(id="activity-log", wrap=True, max_lines=500)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "btn-connect":
+            self._do_connect()
+        elif event.button.id == "btn-disconnect":
+            self._do_disconnect()
+        elif event.button.id == "btn-refresh-ports":
+            self._refresh_ports()
+
+    def _refresh_ports(self) -> None:
+        ports = list_serial_ports()
+        select = self.query_one("#port-select", Select)
+        select.set_options(
+            [(f"{p['device']} — {p['description']}", p["device"]) for p in ports] or [("No ports found", "")]
+        )
+
+    @work(thread=True)
+    def _do_connect(self) -> None:
+        select = self.query_one("#port-select", Select)
+        baud_input = self.query_one("#baud-input", Input)
+        port = str(select.value) if select.value and select.value != Select.BLANK else ""
+        if not port:
+            self.add_log("Select a COM port first", "warning")
+            return
+
+        try:
+            self.manager.config.serial.baud = int(baud_input.value)
+        except ValueError:
+            self.add_log("Invalid baud rate", "error")
+            return
+
+        status = self.query_one("#connection-status", Static)
+        self.app.call_from_thread(status.update, f"Connecting to {port}...")
+
+        ok = self.manager.connect(port)
+        if ok:
+            self.app.call_from_thread(status.update, f"Connected: {port}")
+            self.app.call_from_thread(self._update_buttons, True)
+            self.app.sub_title = f"Connected: {port}"
+            # Auto-discover
+            info = self.manager.discover_device()
+            if info:
+                self.app.call_from_thread(self._update_device_info)
+            # Check unfinished entries
+            unfinished = self.manager.get_unfinished_entries()
+            if unfinished:
+                self.add_log(f"{len(unfinished)} unfinished journal entries from previous session", "warning")
+        else:
+            self.app.call_from_thread(status.update, "Connection failed")
+
+    def _do_disconnect(self) -> None:
+        self.manager.disconnect()
+        status = self.query_one("#connection-status", Static)
+        status.update("Disconnected")
+        self._update_buttons(False)
+        self.app.sub_title = "Disconnected"
+        info = self.query_one("#info-content", Static)
+        info.update("Not connected")
+
+    def _update_buttons(self, connected: bool) -> None:
+        self.query_one("#btn-connect", Button).disabled = connected
+        self.query_one("#btn-disconnect", Button).disabled = not connected
+
+    def _update_device_info(self) -> None:
+        info = self.manager.device_info
+        if not info:
+            return
+        ip_str = ", ".join(f"{k}={v}" for k, v in info.ip_addresses.items() if k != "lo")
+        free_mb = info.tmp_free_bytes / (1024 * 1024)
+        total_mb = info.tmp_total_bytes / (1024 * 1024)
+        text = (
+            f"Hostname:    {info.hostname}\n"
+            f"Kernel:      {info.kernel}\n"
+            f"Arch:        {info.arch}\n"
+            f"Root:        {'Yes' if info.root_user else 'No'}\n"
+            f"BusyBox:     {info.busybox_version} ({len(info.busybox_applets)} applets)\n"
+            f"IPs:         {ip_str or 'none'}\n"
+            f"/tmp free:   {free_mb:.0f} / {total_mb:.0f} MB\n"
+            f"PTY:         {'Yes' if info.pty_support else 'No'}\n"
+            f"Hash cmds:   {', '.join(info.hash_commands) or 'none'}\n"
+            f"FW policies: INPUT={info.fw_input_policy}, OUTPUT={info.fw_output_policy}\n"
+        )
+        content = self.query_one("#info-content", Static)
+        content.update(text)
+
+    def add_log(self, msg: str, level: str = "info") -> None:
+        try:
+            log_widget = self.query_one("#activity-log", RichLog)
+            style = {"error": "red", "warning": "yellow", "info": "white"}.get(level, "white")
+            import datetime
+            ts = datetime.datetime.now().strftime("%H:%M:%S")
+            self.app.call_from_thread(log_widget.write, f"[{style}][{ts}] {msg}[/]")
+        except Exception:
+            pass
+
+    def refresh_info(self) -> None:
+        if self.manager.connected:
+            self._do_discover()
+
+    @work(thread=True)
+    def _do_discover(self) -> None:
+        self.manager.discover_device()
+        self.app.call_from_thread(self._update_device_info)
