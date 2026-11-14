@@ -14,7 +14,7 @@ from nac_manager.models import (
     JournalEntry,
     Reversibility,
 )
-from nac_manager.shell.quoting import validate_port
+from nac_manager.shell.quoting import shell_quote, validate_port
 
 
 @register
@@ -110,11 +110,26 @@ class StartNetcatShell(Action):
 DROPBEAR_LOG = "/tmp/ssh/dropbear.log"
 DROPBEAR_PID = "/tmp/ssh/dropbear.pid"
 
-# scp: the remote side of `scp -O` needs `scp` on the session PATH. Dropbear
-# sets that PATH from its compiled-in DEFAULT_ROOT_PATH and the root
-# filesystem is read-only, so the bundled dropbearmulti is built with
-# /tmp/ssh first in DEFAULT_PATH/DEFAULT_ROOT_PATH and with SFTPSERVER_PATH
-# /tmp/ssh/sftp-server (checked in tests/test_tasks.py).
+# scp needs `scp` (and SFTP needs sftp-server) on the session PATH, but the
+# root filesystem is read-only, so they live in /tmp/ssh:
+# - Command requests (`scp -O`, `ssh host cmd`) get Dropbear's compiled-in
+#   PATH; the bundled dropbearmulti is built with /tmp/ssh first in
+#   DEFAULT_PATH/DEFAULT_ROOT_PATH and SFTPSERVER_PATH /tmp/ssh/sftp-server
+#   (checked in tests/test_tasks.py).
+# - Shell sessions are login shells, and the NAC's read-only /etc/profile
+#   resets PATH to /bin:/usr/bin:/sbin:/usr/sbin. GUI SCP clients
+#   (WinSCP, Far Manager's NetBox) run scp inside such a shell, so every
+#   session goes through SESSION_SCRIPT (dropbear -c): commands run as is,
+#   shells get /etc/profile once plus /tmp/ssh on PATH, then a shell that
+#   does not reread the profile.
+SESSION_SCRIPT = "/tmp/ssh/session.sh"
+SESSION_SCRIPT_LINES = [
+    "#!/bin/sh",
+    '[ -n "$SSH_ORIGINAL_COMMAND" ] && exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"',
+    ". /etc/profile",
+    "PATH=/tmp/ssh:$PATH; export PATH",
+    "exec /bin/sh",
+]
 
 
 @register
@@ -144,6 +159,7 @@ class StartDropbear(Action):
         cmds = self._prepare_commands(kwargs.get("use_multi", True)) if kwargs.get("prepare", True) else []
         cmds.extend([
             "test -f /tmp/ssh/hostkey || /tmp/ssh/dropbearkey -t ed25519 -f /tmp/ssh/hostkey",
+            self._session_script_command(),
             self._STOP_PREVIOUS,
             self._start_command(port),
         ])
@@ -158,11 +174,17 @@ class StartDropbear(Action):
 
     @staticmethod
     def _start_command(port: int) -> str:
-        # -B: allow blank password, -P: pid file. No -E: this build has no
-        # syslog and always logs to stderr, which in the background would
-        # be the serial console, so send it to a log file instead.
+        # -B: allow blank password, -P: pid file, -c: every session through
+        # SESSION_SCRIPT. No -E: this build has no syslog and always logs to
+        # stderr, which in the background would be the serial console, so
+        # send it to a log file instead.
         return (f"/tmp/ssh/dropbear -B -p {port} -r /tmp/ssh/hostkey -P {DROPBEAR_PID}"
-                f" >{DROPBEAR_LOG} 2>&1")
+                f" -c {SESSION_SCRIPT} >{DROPBEAR_LOG} 2>&1")
+
+    @staticmethod
+    def _session_script_command() -> str:
+        lines = " ".join(shell_quote(line) for line in SESSION_SCRIPT_LINES)
+        return f"printf '%s\\n' {lines} > {SESSION_SCRIPT} && chmod 755 {SESSION_SCRIPT}"
 
     # Stop a server we started earlier (only if the pid really is dropbear),
     # so running the task again restarts it instead of failing on a busy port.
@@ -207,6 +229,18 @@ class StartDropbear(Action):
                 journal.error = f"Key generation failed: {r.stdout}"
                 journal.duration = time.time() - start
                 return journal
+        self._complete_substep(step, "done")
+
+        # Session wrapper (PATH for scp in shell sessions)
+        step = self._add_substep(journal, "session_script")
+        r = self._runner.run(self._session_script_command(), timeout=5.0)
+        journal.commands.append({"command": r.command, "exit_code": r.exit_code})
+        if not r.success:
+            self._complete_substep(step, "error")
+            journal.status = ActionStatus.FAILED
+            journal.error = f"Could not write {SESSION_SCRIPT}: {r.stdout}"
+            journal.duration = time.time() - start
+            return journal
         self._complete_substep(step, "done")
 
         # Stop a previous instance of ours so a re-run restarts the server

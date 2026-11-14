@@ -143,3 +143,38 @@ def test_bundled_dropbear_has_tmp_ssh_paths_compiled_in():
     assert b"/tmp/ssh:/usr/sbin:/usr/bin:/sbin:/bin\0" in data  # DEFAULT_ROOT_PATH
     assert b"/tmp/ssh:/usr/bin:/bin\0" in data  # DEFAULT_PATH
     assert b"/tmp/ssh/sftp-server\0" in data  # SFTPSERVER_PATH
+
+
+def test_session_script_keeps_tmp_ssh_on_path_for_shell_sessions(tmp_path):
+    """Write the wrapper with a real shell, then run it like Dropbear does:
+    once for a command request and once for a shell session, with an
+    /etc/profile that resets PATH like the NAC's does."""
+    import os
+    import shutil
+    import subprocess
+
+    import pytest
+
+    from nac_manager.actions import services
+
+    sh = shutil.which("sh")
+    if not sh:
+        pytest.skip("no POSIX shell")
+    script = tmp_path / "session.sh"
+    profile = tmp_path / "profile"
+    profile.write_text('PATH="/bin:/usr/bin"\nexport PATH\n')
+    cmd = services.StartDropbear._session_script_command().replace(services.SESSION_SCRIPT, script.as_posix())
+    subprocess.run([sh, "-c", cmd], check=True)
+    assert script.read_text().splitlines() == services.SESSION_SCRIPT_LINES
+    assert "-c " + services.SESSION_SCRIPT in services.StartDropbear._start_command(2222)
+
+    body = script.read_text().replace("/etc/profile", profile.as_posix())
+    env = {**os.environ, "PATH": "/compiled/in:/usr/bin:/bin"}
+    # Command request: runs as is, with Dropbear's (compiled-in) PATH
+    out = subprocess.run([sh, "-c", body, "session"], input="", capture_output=True, text=True,
+                         env={**env, "SSH_ORIGINAL_COMMAND": 'echo "cmd:$PATH"'}).stdout
+    assert out.strip() == "cmd:/compiled/in:/usr/bin:/bin"
+    # Shell session (stdin carries the commands, as GUI SCP clients send them)
+    out = subprocess.run([sh, "-c", body, "session"], input='echo "shell:$PATH"\n',
+                         capture_output=True, text=True, env=env).stdout
+    assert out.strip() == "shell:/tmp/ssh:/bin:/usr/bin"
