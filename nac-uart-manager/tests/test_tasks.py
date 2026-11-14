@@ -127,20 +127,19 @@ def test_dropbear_start_uses_only_options_the_bundled_binary_supports():
     assert used and used <= supported, f"unsupported: {used - supported}"
 
 
-def test_session_script_command_writes_expected_wrapper(tmp_path):
-    """Run the generated printf with a real POSIX shell and check the file."""
-    import shutil
-    import subprocess
+def test_bundled_dropbear_has_tmp_ssh_paths_compiled_in():
+    """The root filesystem is read-only, so scp and sftp-server live in
+    /tmp/ssh. The bundled build must look there (localoptions.h:
+    DEFAULT_PATH / DEFAULT_ROOT_PATH / SFTPSERVER_PATH); a stock build makes
+    `scp -O` fail with "scp: not found"."""
+    from pathlib import Path
 
     import pytest
 
-    from nac_manager.actions import services
-
-    sh = shutil.which("sh")
-    if not sh:
-        pytest.skip("no POSIX shell")
-    target = tmp_path / "session.sh"
-    cmd = services.StartDropbear._session_script_command().replace(services.SESSION_SCRIPT, target.as_posix())
-    subprocess.run([sh, "-c", cmd], check=True)
-    assert target.read_text().splitlines() == services._SESSION_SCRIPT_LINES
-    assert "-c " + services.SESSION_SCRIPT in services.StartDropbear._start_command(2222)
+    binary = Path(__file__).resolve().parents[2] / "manual_method" / "dropbearmulti"
+    if not binary.exists():
+        pytest.skip("bundled dropbearmulti not present")
+    data = binary.read_bytes()
+    assert b"/tmp/ssh:/usr/sbin:/usr/bin:/sbin:/bin\0" in data  # DEFAULT_ROOT_PATH
+    assert b"/tmp/ssh:/usr/bin:/bin\0" in data  # DEFAULT_PATH
+    assert b"/tmp/ssh/sftp-server\0" in data  # SFTPSERVER_PATH
