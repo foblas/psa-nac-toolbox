@@ -10,3 +10,4 @@ build/
 *.db-wal
 *.egg
 .eggs/
+screenshots/

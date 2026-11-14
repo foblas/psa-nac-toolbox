@@ -22,6 +22,7 @@ dev = [
 
 [project.scripts]
 nac-manager = "nac_manager.__main__:main"
+nac-screenshot = "nac_manager.screenshot:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nac_manager"]
