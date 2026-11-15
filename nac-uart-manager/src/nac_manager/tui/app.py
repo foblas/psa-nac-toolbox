@@ -16,6 +16,7 @@ from nac_manager.config import AppConfig
 from nac_manager.tui.dashboard import DashboardScreen
 from nac_manager.tui.console import ConsoleScreen
 from nac_manager.tui.tasks import TasksScreen
+from nac_manager.tui.monitor import MonitorScreen
 from nac_manager.tui.transfers import TransfersScreen
 from nac_manager.tui.firewall import FirewallScreen
 from nac_manager.tui.services import ServicesScreen
@@ -184,14 +185,15 @@ class NACManagerApp(App):
     """
 
     BINDINGS = [
-        Binding("f1", "switch_tab('dashboard')", "Dashboard"),
-        Binding("f2", "switch_tab('console')", "Console"),
-        Binding("f3", "switch_tab('tasks')", "Tasks"),
-        Binding("f4", "switch_tab('transfers')", "Transfers"),
-        Binding("f5", "switch_tab('firewall')", "Firewall"),
-        Binding("f6", "switch_tab('services')", "Services"),
-        Binding("f7", "switch_tab('journal')", "Journal"),
-        Binding("f8", "switch_tab('file_manager')", "Files"),
+        Binding("f1", "switch_tab('dashboard')", "Dashboard", priority=True),
+        Binding("f2", "switch_tab('console')", "Console", priority=True),
+        Binding("f3", "switch_tab('tasks')", "Tasks", priority=True),
+        Binding("f4", "switch_tab('transfers')", "Transfers", priority=True),
+        Binding("f5", "switch_tab('firewall')", "Firewall", priority=True),
+        Binding("f6", "switch_tab('services')", "Services", priority=True),
+        Binding("f7", "switch_tab('journal')", "Journal", priority=True),
+        Binding("f8", "switch_tab('file_manager')", "Files", priority=True),
+        Binding("f9", "switch_tab('monitor')", "Monitor", priority=True),
         Binding("ctrl+q", "quit", "Quit"),
         Binding("ctrl+r", "refresh", "Refresh"),
     ]
@@ -213,6 +215,8 @@ class NACManagerApp(App):
                 yield ConsoleScreen(self.manager)
             with TabPane("Tasks", id="tasks"):
                 yield TasksScreen(self.manager)
+            with TabPane("Monitor", id="monitor"):
+                yield MonitorScreen(self.manager)
             with TabPane("Transfers", id="transfers"):
                 yield TransfersScreen(self.manager)
             with TabPane("Firewall", id="firewall"):
@@ -285,6 +289,9 @@ class NACManagerApp(App):
         self.notify(msg, severity="error")
 
     def action_switch_tab(self, tab_id: str) -> None:
+        # Drop focus first: if a field in the current tab keeps it, Textual
+        # moves focus to a neighbour in that tab, which switches back to it.
+        self.set_focus(None)
         tc = self.query_one(TabbedContent)
         tc.active = tab_id
 

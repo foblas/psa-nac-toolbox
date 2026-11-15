@@ -15,6 +15,7 @@ A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC he
 - **Service Lifecycle** — Start/stop managed processes (netcat shell, Dropbear SSH, FTP) with PID tracking
 - **Journal** — SQLite-backed operation log with timestamps, commands, undo metadata, and export
 - **CLI Mode** — `--no-tui` for scripted use: `nac-manager action list`, `nac-manager action run`, etc.
+- **Monitor** (F9) — live CPU per core, memory, swap, CPU temperature, network rates, filesystems and a sortable, filterable process list (CPU %, memory, threads, state); samples every 2 s over SSH, every 5 s or more over the UART
 - **Screenshot** (over SSH) — save what a NAC display shows as PNG (Tasks → Take a screenshot, or `nac-screenshot`)
 - **Firmware backup** (over SSH) — raw NAND, UBI volumes and eMMC partitions, each SHA-256 verified end to end, resumable (Tasks → Back up firmware, or `nac-backup`)
 

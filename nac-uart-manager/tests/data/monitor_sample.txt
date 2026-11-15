@@ -1,0 +1,330 @@
+@@stat
+cpu  34867 1169 35410 426058 246 5 187 0 0 0
+cpu0 9077 257 13024 99240 23 0 140 0 0 0
+cpu1 8662 304 8028 109976 72 1 19 0 0 0
+cpu2 8591 283 7302 106994 78 0 14 0 0 0
+cpu3 8536 324 7055 109847 71 2 13 0 0 0
+@@mem
+MemTotal:        2073236 kB
+MemFree:          597120 kB
+MemAvailable:     948716 kB
+Buffers:           61624 kB
+Cached:           342708 kB
+SwapCached:            0 kB
+Active:           537796 kB
+Inactive:         362644 kB
+Active(anon):     505596 kB
+Inactive(anon):    46800 kB
+Active(file):      32200 kB
+Inactive(file):   315844 kB
+Unevictable:           0 kB
+Mlocked:               0 kB
+HighTotal:        270336 kB
+HighFree:            448 kB
+LowTotal:        1802900 kB
+LowFree:          596672 kB
+SwapTotal:       1048572 kB
+SwapFree:        1048572 kB
+Dirty:                12 kB
+Writeback:             0 kB
+AnonPages:        496072 kB
+Mapped:           214148 kB
+Shmem:             56300 kB
+Slab:              46044 kB
+SReclaimable:      22212 kB
+SUnreclaim:        23832 kB
+KernelStack:        9528 kB
+PageTables:        23244 kB
+NFS_Unstable:          0 kB
+Bounce:                0 kB
+WritebackTmp:          0 kB
+CommitLimit:     2085188 kB
+Committed_AS:    8644760 kB
+VmallocTotal:     245760 kB
+VmallocUsed:       39248 kB
+VmallocChunk:     169844 kB
+@@misc
+1307.16 4506.02
+3.67 3.78 3.19 3/1191 9373
+49480
+@@net
+unifi0:  408535    1774    0    0    0     0          0         0   347644     991    0    0    0     0       0          0
+unifi1:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+conti_pan:      86       1    0    0    0     0          0         0      590       1    0    0    0     0       0          0
+    lo: 1502396   12037    0    0    0     0          0         0  1502396   12037    0    0    0     0       0          0
+@@df
+Filesystem           1K-blocks      Used Available Use% Mounted on
+ubi0_51                 429312    353648     75664  82% /
+tmpfs                   409600     44932    364668  11% /tmp
+/dev/ubi0_17            115664     10740    104924   9% /Data/mnt-wt
+/dev/ubi0_60            140616      4484    136132   3% /mnt/oip_rw_data
+/dev/mmcblk1p2         3742348   2783732    748800  79% /mnt/mmc_ovip
+/dev/mmcblk1p3         1148468    200480    871600  19% /mnt/mmc_ovip_rw
+@@procs
+1 S 975 1 1088 systemd
+10 S 0 1 0 rcu_sched
+1089 S 32 2 806 wayland-viv-com
+1097 S 639 9 2345 AudioManager
+11 S 828 1 0 rcuc/0
+1137 S 10 5 291 ExportProtocol
+1138 S 5 4 488 NodeResourceMan
+1139 S 10 3 349 phm_detect_db_c
+1140 S 32 8 605 diagMgrProcess
+1146 S 0 1 129 sh
+1155 S 2124 3 903 pulseaudio
+1156 S 1 3 203 dlt-adaptor-std
+1183 S 344 8 708 dlt-system
+1191 S 694 17 13104 RadioApp
+12 S 0 1 0 watchdog/0
+13 S 0 1 0 watchdog/1
+1356 S 3 1 0 kworker/0:1H
+1368 S 0 1 0 jbd2/mmcblk1p2-
+1370 S 0 1 0 ext4-dio-unwrit
+14 S 463 1 0 rcuc/1
+15 S 3 1 0 migration/1
+1588 S 438 1 0 rtp_parser
+1589 S 0 1 0 rtp_admin
+1590 S 51 1 0 rtp_write_threa
+16 S 2 1 0 ksoftirqd/1
+1630 S 0 1 0 vpu_wq
+1687 S 0 1 0 spi0
+1688 S 919 1 0 rtp_isr_data_th
+1689 S 289 1 0 spi_send_thread
+1690 S 826 1 0 rtp_parser_thre
+17 S 14 1 0 kworker/1:0
+1782 S 43 8 753 ssw_pers_pccl_s
+1787 S 35 8 684 ssw_pers_pccl_h
+1788 S 33 8 706 ssw_pers_pccl_e
+18 S 0 1 0 kworker/1:0H
+1810 S 0 1 0 kworker/0:2
+1818 S 0 1 0 kworker/1:1H
+1831 S 26 1 0 Lvds_Gate
+1850 S 41 9 703 ssw_pers_pccl_v
+19 S 0 1 0 watchdog/2
+1903 S 0 1 0 kworker/2:1H
+1947 S 0 1 0 kworker/3:1H
+1968 S 1 1 0 jbd2/mmcblk1p3-
+1969 S 0 1 0 ext4-dio-unwrit
+2 S 0 1 0 kthreadd
+20 S 463 1 0 rcuc/2
+2001 S 267 8 8822 HMISystemApplic
+2003 S 862 17 14950 HMIInternalAppl
+2004 S 177 8 4195 UIFwkMasterProc
+2029 S 0 1 0 ecryptfs-kthrea
+2056 S 37 4 637 AvSoundGen
+2057 S 23 4 581 AvSoundGen
+2061 S 129 4 581 AvSoundGen
+2075 S 33 6 792 restore-system-
+2095 S 2467 1 2699 dlt-daemon
+21 S 2 1 0 migration/2
+22 S 2 1 0 ksoftirqd/2
+2257 S 26 7 979 ExportControlle
+2266 S 5 1 0 file_server_thr
+2267 S 0 1 0 coredump_wq
+2302 D 119 1 0 hydra-sdio-io
+2303 S 1 1 0 hydra/complete
+2304 S 0 1 0 service_mgr_thr
+2326 S 0 1 23 ldattach
+2353 S 0 1 125 sh
+2355 S 11 4 1960 SurfaceManager
+2356 S 36 10 1004 DispMgrDaemon
+2357 S 353 11 9252 AudioApp
+2358 S 170 5 965 CarInfoThread
+2359 S 361 11 9397 ClimateApplicat
+2360 S 16 7 2462 AlarmBusinessAp
+2361 S 2147 11 12753 DriveApplicatio
+2362 S 295 6 857 node-health-mon
+2384 S 4145 1 427 top
+2388 S 15 3 191 dlt-adaptor-std
+24 S 0 1 0 kworker/2:0H
+2498 D 26 1 0 line_fault_firs
+25 S 0 1 0 watchdog/3
+2548 S 0 1 0 unifi_workq
+2566 S 7 4 345 btsvc_main_9300
+2569 S 1972 40 4991 btsvc_main_9300
+257 S 0 1 0 writeback
+26 S 476 1 0 rcuc/3
+260 S 0 1 0 bioset
+261 S 0 1 0 crypto
+2613 S 60 1 0 hydra/complete
+2627 S 15 5 1007 mms-device-moni
+263 S 0 1 0 kblockd
+2630 S 68 7 1096 mms
+2643 S 23 1 0 reader
+2644 S 24 1 0 writer
+2662 S 63 8 1136 hfc
+2675 S 571 15 12280 PhoneApplicatio
+27 S 3 1 0 migration/3
+2726 S 196 10 5416 ConnectivityApp
+2746 S 49 4 623 PhonePluginBtWr
+2752 S 39 5 918 TelephonyServic
+2793 S 2416 36 13421 NavKitApp
+2794 S 1107 11 4290 GenKit
+2795 S 1184 14 14919 NavigationApp
+2797 S 576 22 12408 MediaApp
+28 S 1 1 0 ksoftirqd/3
+2838 S 43 5 611 usbmgr_main
+2870 S 4 5 603 DynamicFirewall
+2880 S 1399 22 25978 OVIPSpeechServi
+2902 S 52 9 3291 ApplicationInst
+2950 S 0 1 0 jbd2/mmcblk1p4-
+2951 S 0 1 0 ext4-dio-unwrit
+298 S 0 1 0 khubd
+2981 S 139 8 1498 swl-manager
+2987 S 18 1 217 sh
+2988 S 2970 8 1442 sem_dm_server
+3 S 2 1 0 ksoftirqd/0
+30 S 0 1 0 kworker/3:0H
+3003 S 8 4 524 MotherboardLoad
+3042 S 12 5 2709 VRArbitrator
+31 S 0 1 0 khelper
+3100 S 514 12 9776 InternetApplica
+3119 S 39 1 542 wpa_supplicant
+3122 S 100 9 955 wifimgr
+3146 S 115 2 849 connmand
+3152 S 45 5 561 node-startup-co
+3177 S 339 10 9081 SettingsApp
+3179 S 47 8 456 unifi_helper
+3189 S 16 8 1284 PkiManager
+32 S 0 1 0 kdevtmpfs
+3200 S 0 1 0 UNIFI_BH
+3202 S 730 14 12960 AddressBookAppl
+326 S 0 1 0 ipu1_task
+327 S 0 1 0 ipu1_task
+328 S 0 1 0 ipu2_task
+329 S 0 1 0 ipu2_task
+33 S 0 1 0 netns
+366 S 0 1 0 kswapd0
+41 S 81 1 0 kworker/0:1
+4121 S 45 16 2646 conn_DigitalIPo
+4122 S 7 1 298 mdnsd
+4136 S 1233 19 9471 CarPlayApplicat
+4139 S 2019 19 1660 PositioningApp
+4167 S 1800 17 6458 AndroidAutoApp
+4182 S 513 4 631 tmcserver
+425 S 5 1 0 fsnotify_mark
+4259 S 20 3 197 lvdstraceapp
+4261 S 42 6 982 ipod-bluetooth-
+4263 S 0 1 125 sh
+4266 S 172 10 1245 SecureDateAndTi
+4268 S 57 5 821 cbManager
+4269 S 77 11 4870 PpsApplication
+4270 S 7 5 634 DiagCalibration
+4272 S 43 5 2040 CounterAgent
+4273 S 5 4 1439 MQTTController
+4274 S 130 1 419 mosquitto
+4275 S 341 10 5337 ConnectionManag
+4276 S 8 1 56 sh
+4277 S 8 3 191 dlt-adaptor-std
+4278 S 124 10 4636 USBManagerAppli
+4280 S 1163 12 2305 gposlog
+4285 S 2 1 131 sh
+4286 S 17 5 712 msgManager
+4287 S 1822 27 4061 CeaService
+4288 S 0 1 125 sh
+4293 S 75 1 143 conn-mqtt-healt
+4296 S 14 3 191 dlt-adaptor-std
+4297 S 343 14 4483 conn_mirrorLink
+4298 S 14 6 566 DisplayConfigur
+4299 S 56 15 3549 conn_AndroidAut
+43 S 0 1 0 kworker/2:1
+4300 S 5 5 601 DiagSvcNavRdbi
+4301 S 7 5 895 DiagSvcPrdTelec
+4302 S 76 8 291 rtprouter
+4304 S 10 5 766 DiagSvcPrdRdbi
+4308 S 132 12 3919 TsmMiddleware
+4309 S 20 4 337 sem_hmi_mon
+4310 S 86 20 2906 CeaClients
+4311 S 0 1 125 sh
+4312 S 10 5 2083 ConnmanAuthAgen
+4313 S 4 6 791 AudioTuningInfr
+4314 S 183 1 119 rngd
+4319 S 442 1 278 top
+4320 S 9 3 191 dlt-adaptor-std
+438 S 0 1 0 shm_workqueue
+4394 S 6 4 692 DiagSvcPlfCodin
+44 S 0 1 0 kworker/3:1
+4405 S 8 4 1455 WebBrowserFacto
+4468 S 495 18 9223 MessagingApplic
+447 D 0 1 0 IPUIdle
+448 D 0 1 0 IPUScheduler
+4486 S 0 1 125 sh
+4488 S 1075 1 321 parecord
+4489 S 760 3 257 avAudioLevelMon
+454 S 11 1 0 kworker/3:2
+4650 S 212 10 2331 TelematicBoxMan
+4651 S 72 8 4463 TelematicServic
+4711 S 109 9 5146 PortalBrowserAp
+4714 S 52 8 4270 SEMApplication
+4715 S 0 1 139 ovip-sys-zram-s
+4716 S 10 6 1464 AudioSystemAdap
+4717 S 168 7 611 phm-fsuc
+4721 S 9 1 82 ovip-sys-zram-s
+4727 S 0 3 191 dlt-adaptor-std
+4735 S 634 7 815 oip_ssw_nandPat
+4845 S 4 1 81 dropbear
+4972 S 5 1 0 kworker/u8:3
+4986 S 812 14 13857 WebBrowser
+5 S 0 1 0 kworker/0:0H
+500 S 0 1 0 usbdiag_queue
+509 S 0 1 0 ci_otg
+523 S 0 1 0 power_vlow_comm
+542 S 0 1 0 deferwq
+5478 S 13 1 137 dropbear
+5479 S 0 1 128 sh
+5480 S 2 1 156 sh
+557 S 0 1 0 spi1
+562 S 565 1 0 irq/65-2010000.
+564 S 51 1 0 spi2
+574 S 0 1 0 spi4
+582 S 16 5 603 avDiranaBoot.ex
+594 S 0 1 0 galcore_workque
+6 S 11 1 0 kworker/u8:0
+608 S 1 1 0 galcore_daemon_
+609 S 1 1 0 galcore_daemon_
+629 S 0 1 0 gpmi_statistics
+645 S 17 1 0 ubi_bgt0d
+681 S 0 1 0 lvds_trace_q
+682 S 0 1 0 lvds_glflt
+686 S 2857 1 0 Lvds_Msg_Sch
+687 S 0 1 0 lvds_gq
+7 S 3 1 0 migration/0
+7118 S 5 1 0 kworker/2:0
+722 S 223 1 0 irq/54-mmc0
+730 S 0 1 0 ubifs_bgt0_60
+731 S 2 1 0 ubifs_bgt0_17
+732 S 0 1 0 irq/56-mmc1
+735 S 1579 1 845 dbus-daemon
+778 S 172 1 0 mmcqd/1
+779 S 0 1 0 mmcqd/1boot0
+780 S 0 1 0 mmcqd/1boot1
+781 S 0 1 0 mmcqd/1rpmb
+8 S 485 1 0 rcu_preempt
+800 S 99 8 1852 AudioSystemAdap
+802 S 3747 18 2813 SensorFramework
+805 S 71 3 277 AudioSourceShmU
+807 S 2 3 266 ssw_pers_cache_
+809 S 28 6 1862 parkaid
+811 S 9604 20 2138 brsCore
+812 S 165 11 918 NodeStateManage
+813 S 406 12 2676 ApplicationFwkC
+815 S 51 8 1795 SoundGenerator
+819 S 10 3 325 ssw_pers_nba_sv
+831 S 1076 1 1265 systemd-journal
+8541 S 0 1 0 kworker/u8:1
+861 S 110 6 586 pers_admin_svc
+865 S 0 1 0 kworker/1:2
+9 S 0 1 0 rcu_bh
+930 S 58 1 343 systemd-udevd
+9320 S 0 1 94 sleep
+9321 S 0 3 191 dlt-adaptor-std
+9348 S 0 1 94 sleep
+9354 S 0 1 94 sleep
+9366 S 0 1 94 sleep
+9367 S 8 1 133 dropbear
+9369 S 0 1 128 sh
+9370 S 1 1 163 sh
+9377 R 2 1 102 cat
+9378 R 1 1 173 awk
+951 S 0 1 0 cryptodev_queue
+@@end
