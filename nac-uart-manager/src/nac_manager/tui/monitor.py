@@ -51,7 +51,7 @@ class MonitorScreen(WorkerErrorMixin, Vertical):
     #mon-status { width: 1fr; padding: 0 1; content-align: left middle; height: 3; }
     #mon-top { height: auto; }
     #mon-summary { width: 1fr; height: auto; padding: 0 1; }
-    #mon-disks { width: 60; height: auto; padding: 0 1; }
+    #mon-disks { width: 72; height: auto; padding: 0 1; }
     #mon-procs { height: 1fr; }
     """
 
@@ -198,7 +198,7 @@ class MonitorScreen(WorkerErrorMixin, Vertical):
         disk_lines = ["[bold]Filesystems[/]"]
         for d in s.disks:
             disk_lines.append(f"{d.mount[:18]:18} {bar(d.percent, 12)} {d.percent:3.0f}%  "
-                              f"{human_kb(d.free_kb)} free")
+                              f"{human_kb(d.free_kb)} free of {human_kb(d.total_kb)}")
         self.query_one("#mon-disks", Static).update("\n".join(disk_lines))
         via = "SSH" if self.manager.channel == "ssh" else "UART"
         self._set_status(f"[dim]sampled over {via} in {took:.1f}s[/]")
