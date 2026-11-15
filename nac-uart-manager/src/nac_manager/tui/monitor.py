@@ -35,6 +35,23 @@ SORTS = [("CPU", "cpu"), ("Memory", "mem"), ("PID", "pid"), ("Name", "name")]
 STATES = {"R": "running", "S": "sleeping", "D": "waiting (I/O)", "Z": "zombie", "T": "stopped"}
 
 
+DISK_LABELS = {
+    "/": "root fs",
+    "/tmp": "RAM",
+    "/Data/mnt-wt": "app data",
+    "/mnt/oip_rw_data": "/var,/opt",
+    "/mnt/mmc_ovip": "eMMC p2",
+    "/mnt/mmc_ovip_rw": "eMMC p3",
+    "/media/nav": "maps",
+}
+
+
+def disk_label(mount: str) -> str:
+    if mount in DISK_LABELS:
+        return DISK_LABELS[mount]
+    return "USB" if mount.startswith("/media/") else ""
+
+
 def bar(percent: float, width: int = 20) -> str:
     filled = max(0, min(width, round(percent / 100 * width)))
     color = "green" if percent < 60 else ("yellow" if percent < 85 else "red")
@@ -51,7 +68,7 @@ class MonitorScreen(WorkerErrorMixin, Vertical):
     #mon-status { width: 1fr; padding: 0 1; content-align: left middle; height: 3; }
     #mon-top { height: auto; }
     #mon-summary { width: 1fr; height: auto; padding: 0 1; }
-    #mon-disks { width: 72; height: auto; padding: 0 1; }
+    #mon-disks { width: 82; height: auto; padding: 0 1; }
     #mon-procs { height: 1fr; }
     """
 
@@ -197,8 +214,10 @@ class MonitorScreen(WorkerErrorMixin, Vertical):
 
         disk_lines = ["[bold]Filesystems[/]"]
         for d in s.disks:
-            disk_lines.append(f"{d.mount[:18]:18} {bar(d.percent, 12)} {d.percent:3.0f}%  "
-                              f"{human_kb(d.free_kb)} free of {human_kb(d.total_kb)}")
+            disk_lines.append(f"{escape(d.mount[:18]):18} {disk_label(d.mount):9} {bar(d.percent, 12)} "
+                              f"{d.percent:3.0f}%  {human_kb(d.free_kb)} free of {human_kb(d.total_kb)}")
+        if not any(d.mount == "/media/nav" for d in s.disks):
+            disk_lines.append("[dim]/media/nav         maps      not mounted now (mounts when used)[/]")
         self.query_one("#mon-disks", Static).update("\n".join(disk_lines))
         via = "SSH" if self.manager.channel == "ssh" else "UART"
         self._set_status(f"[dim]sampled over {via} in {took:.1f}s[/]")

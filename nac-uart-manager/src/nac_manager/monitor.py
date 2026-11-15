@@ -32,7 +32,11 @@ SAMPLE_COMMAND = "; ".join([
     "echo @@misc", "cat /proc/uptime /proc/loadavg",
     "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo -",
     "echo @@net", "tail -n +3 /proc/net/dev",
-    "echo @@df", "df -k / /tmp /Data/mnt-wt /opt /mnt/mmc_ovip /mnt/mmc_ovip_rw 2>/dev/null",
+    # Every filesystem mounted right now from a real device (flash, eMMC, USB),
+    # each device once, plus /tmp. Only mounted paths are looked at, so the
+    # automounts (/media/nav: the maps on eMMC p4) aren't mounted by this.
+    "echo @@df",
+    "df -k / /tmp $(awk '$1 ~ /^(\\/dev\\/|ubi)/ && !seen[$1]++ { print $2 }' /proc/mounts) 2>/dev/null",
     "echo @@procs", _PROCS,
     "echo @@end",
 ])
