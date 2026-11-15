@@ -52,6 +52,16 @@ NAC's writable flash) instead of `/tmp/ssh`, and starts it at every boot:
 - Tasks → Remove permanent SSH stops Dropbear, closes the port and deletes the files; the boot
   hook stays unless that option is ticked.
 
+The scripts are in the repo at the paths they get on the NAC, under
+[`src/nac_manager/nac_files/`](src/nac_manager/nac_files) (`Data/mnt-wt/custom/start.sh`,
+`Data/mnt-wt/custom/start.d/50-ssh.sh`, `etc/systemd/system/nac-custom.service`,
+`tmp/ssh/session.sh`; LF line endings, enforced by `.gitattributes`). The install copies them
+unchanged: over SSH when the manager has a working SSH connection, else through the shell in
+chunks. It checks each file's SHA-256 on the NAC before moving it into place, and keeps a
+different file it replaces as `<name>.bak`. The port and interface go into
+`/Data/mnt-wt/ssh/ssh.conf`, which `50-ssh.sh` reads. You can also copy the files by hand
+(e.g. with scp) or edit them on the NAC.
+
 Commands sent over the serial console are limited to 1000 bytes (BusyBox's line editor cuts off
 longer lines and leaves the shell waiting); the runner refuses longer ones.
 

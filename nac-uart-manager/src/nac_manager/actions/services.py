@@ -14,6 +14,7 @@ from nac_manager.models import (
     JournalEntry,
     Reversibility,
 )
+from nac_manager import remote_files
 from nac_manager.shell.quoting import shell_quote, validate_port
 
 
@@ -122,14 +123,9 @@ DROPBEAR_PID = "/tmp/ssh/dropbear.pid"
 #   session goes through SESSION_SCRIPT (dropbear -c): commands run as is,
 #   shells get /etc/profile once plus /tmp/ssh on PATH, then a shell that
 #   does not reread the profile.
+# The script itself is nac_files/tmp/ssh/session.sh in this package.
 SESSION_SCRIPT = "/tmp/ssh/session.sh"
-SESSION_SCRIPT_LINES = [
-    "#!/bin/sh",
-    '[ -n "$SSH_ORIGINAL_COMMAND" ] && exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"',
-    ". /etc/profile",
-    "PATH=/tmp/ssh:$PATH; export PATH",
-    "exec /bin/sh",
-]
+SESSION_SCRIPT_LINES = remote_files.lines_of(remote_files.read(SESSION_SCRIPT))
 
 
 @register

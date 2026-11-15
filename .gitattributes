@@ -1,0 +1,3 @@
+# Files copied onto the NAC must keep LF line endings (sh and systemd
+# break on CRLF), whatever core.autocrlf says.
+nac-uart-manager/src/nac_manager/nac_files/** text eol=lf

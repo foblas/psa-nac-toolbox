@@ -204,6 +204,7 @@ class NACManager:
             raise RuntimeError("Not connected")
 
         action = get_action(action_id, self._runner_for(get_action_class(action_id)))
+        action.uploader = self._runner
         entry = JournalEntry(
             action_name=action_id,
             # callbacks (e.g. progress_cb) and events are passed to the action, not journaled

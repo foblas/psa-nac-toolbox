@@ -32,6 +32,14 @@ class LocalSsh:
             return [SH, "-c", "echo 'ssh: connect to host local port 2222: Connection refused' >&2; exit 255"]
         return [SH, "-c", command]
 
+    def run(self, command: str, input: bytes | None = None) -> bytes:
+        import subprocess
+        from nac_manager.nac_ssh import SshError
+        p = subprocess.run(self.argv(command), input=input or b"", capture_output=True)
+        if p.returncode:
+            raise SshError(p.stderr.decode())
+        return p.stdout
+
 
 class FakeUart:
     def __init__(self) -> None:
@@ -182,3 +190,15 @@ def test_manager_runs_firewall_and_dropbear_actions_on_the_console():
         assert m.setup_ssh() is False and m.runner.ssh_target == ""
     finally:
         m.disconnect()
+
+
+def test_upload_goes_over_ssh_only_while_it_works(setup, tmp_path):
+    runner, ssh, uart, _ = setup
+    target = (tmp_path / "f.txt").as_posix()
+    assert runner.upload(target, b"x\n") is False  # SSH not set up
+    runner.configure_ssh("nac", 2222)
+    runner.probe()
+    assert runner.upload(target, b"hello\n") and (tmp_path / "f.txt").read_bytes() == b"hello\n"
+    ssh.up = False
+    runner._ssh_runner.transport.close()
+    assert runner.upload(target, b"x\n") is False

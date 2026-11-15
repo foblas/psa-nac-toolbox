@@ -1,9 +1,9 @@
 """Permanent Dropbear SSH: files on the NAC's writable flash, started at boot.
 
-Layout on the NAC:
+Layout on the NAC (the scripts are in nac_files/, at these paths):
 
     /Data/mnt-wt/ssh/                 dropbearmulti, applet links, hostkey,
-                                      session.sh (writable ubifs, survives reboots)
+                                      session.sh, ssh.conf (PORT, IFACE)
     /tmp/ssh -> /Data/mnt-wt/ssh      the bundled dropbearmulti and the session
                                       wrapper use /tmp/ssh paths (compiled-in
                                       PATH, SFTP server, see actions/services.py),
@@ -13,9 +13,10 @@ Layout on the NAC:
     /Data/mnt-wt/custom/start.d/50-ssh.sh   links, host key, firewall, dropbear
 
 The only change on the read-only root filesystem is the boot hook,
-nac-custom.service plus its link in lazy.target.wants, which runs the
-runner after the NAC's own firewall is loaded (iptables.service). Other
-custom services can add their own start.d scripts.
+/etc/systemd/system/nac-custom.service plus its link in lazy.target.wants,
+which runs the runner after the NAC's own firewall is loaded
+(iptables.service). Other custom services can add their own start.d
+scripts.
 """
 
 from __future__ import annotations
@@ -25,7 +26,6 @@ from dataclasses import dataclass
 from nac_manager.shell.quoting import shell_quote
 
 RUNNER_MARK = "# nac-custom runner"
-DROPIN_MARK = "# Permanent SSH, installed by nac-uart-manager"
 
 
 @dataclass(frozen=True)
@@ -53,28 +53,23 @@ class Layout:
     def disabled(self) -> str:
         return f"{self.custom}/disabled"
 
+    @property
+    def conf(self) -> str:
+        return f"{self.persist}/ssh.conf"
+
+    @property
+    def staged_unit(self) -> str:
+        """The unit is copied here first (writable), then into the root fs."""
+        return f"{self.custom}/.nac-custom.service.new"
+
 
 NAC = Layout()
 
 
-# BusyBox's line editor on the serial console takes at most 1024 bytes per
-# line; a longer command is cut off and the shell waits for the rest of it.
-# Keep every command (plus the runner's framing) well below that.
-CHUNK = 500
-
-
-def write_file_commands(path: str, lines: list[str], mode: str = "644") -> list[str]:
-    """Commands writing *lines* to *path*: appended to path.tmp in chunks of
-    at most ~CHUNK bytes, then chmod and mv into place (atomic)."""
-    tmp = shell_quote(path + ".tmp")
-    chunks: list[list[str]] = [[]]
-    for line in (shell_quote(line) for line in lines):
-        if chunks[-1] and sum(len(q) + 1 for q in chunks[-1]) + len(line) > CHUNK:
-            chunks.append([])
-        chunks[-1].append(line)
-    cmds = [f"printf '%s\\n' {' '.join(c)} {'>' if i == 0 else '>>'} {tmp}" for i, c in enumerate(chunks)]
-    cmds.append(f"chmod {mode} {tmp} && mv {tmp} {shell_quote(path)}")
-    return cmds
+def ssh_conf(port: int, iface: str = "") -> bytes:
+    """/Data/mnt-wt/ssh/ssh.conf, read by 50-ssh.sh."""
+    return (f"# SSH settings, read by start.d/50-ssh.sh at boot (nac-uart-manager)\n"
+            f"PORT={int(port)}\nIFACE={shell_quote(iface)}\n").encode()
 
 
 ROOT_RC = "ROOTFS_RC="
@@ -104,82 +99,24 @@ def root_rc(output: str) -> int | None:
 
 # --- the boot hook ---------------------------------------------------------------
 
-def unit_lines(lay: Layout = NAC) -> list[str]:
-    return [
-        "[Unit]",
-        f"Description=Custom start-up scripts {lay.start_d} (nac-uart-manager)",
-        f"ConditionPathExists={lay.runner}",
-        f"ConditionPathExists=!{lay.disabled}",
-        "After=unfocussed.target iptables.service",
-        "",
-        "[Service]",
-        "Type=oneshot",
-        "RemainAfterExit=yes",
-        "TimeoutStartSec=30",
-        f"ExecStart=/bin/sh {lay.runner}",
-        "",
-        "[Install]",
-        "WantedBy=lazy.target",
-    ]
-
-
-def runner_lines(lay: Layout = NAC) -> list[str]:
-    return [
-        "#!/bin/sh",
-        f"{RUNNER_MARK}: runs {lay.start_d}/*.sh once at boot (nac-custom.service),",
-        f"# in name order, in the background, each logged to {lay.logs}/<name>.log.",
-        f"# Delete a script to stop it; create {lay.disabled} to skip them all.",
-        f"mkdir -p {lay.logs}",
-        f"for f in {lay.start_d}/*.sh; do",
-        '  [ -f "$f" ] || continue',
-        '  n=$(basename "$f" .sh)',
-        f'  echo "$(date) $n" >> {lay.logs}/boot.log',
-        f'  sh "$f" > "{lay.logs}/$n.log" 2>&1 < /dev/null &',
-        "done",
-    ]
-
-
-def unit_sha256(lay: Layout = NAC) -> str:
-    import hashlib
-    return hashlib.sha256(("\n".join(unit_lines(lay)) + "\n").encode()).hexdigest()
-
-
-def hook_commands(lay: Layout = NAC) -> list[str]:
-    """Install the runner and the systemd unit, touching the root filesystem
-    only when the unit isn't already this one. Separate commands, each well
-    under the console's line limit.
-
-    An earlier start.sh that isn't the runner is kept as start.d/10-start.sh.
-    The last command prints HOOK_UNIT=same, or ROOTFS_RC=.. and HOOK_UNIT=changed.
-    """
+def keep_old_runner_command(lay: Layout = NAC) -> str:
+    """Before the runner is copied: an earlier start.sh that isn't the runner
+    is kept as start.d/10-start.sh, so whatever it started still starts."""
     runner = shell_quote(lay.runner)
-    unit, wants = shell_quote(lay.unit), shell_quote(lay.wants)
-    # The unit is written on the writable volume first; the root filesystem
-    # is only open for one short cp/mv/ln, and only if the unit differs.
-    staged = lay.custom + "/.nac-custom.service.new"
-    script = lay.custom + "/.install-hook.sh"
-    q_staged = shell_quote(staged)
-    unit_tmp = shell_quote(lay.unit + ".tmp")
-    want = unit_sha256(lay)
-    install_lines = [
-        f"S={q_staged}",
-        f'[ "$(sha256sum "$S" | cut -c1-64)" = {want} ] || {{ echo HOOK_STAGED_BAD; exit 1; }}',
-        f'if [ "$(sha256sum {unit} 2>/dev/null | cut -c1-64)" = {want} ] && [ -L {wants} ]; then',
-        "  echo HOOK_UNIT=same; exit 0",
-        "fi",
-        on_root_rw(f'cp "$S" {unit_tmp} && chmod 644 {unit_tmp} && mv {unit_tmp} {unit} && ln -sf {unit} {wants}'),
-        "systemctl daemon-reload",
-        "echo HOOK_UNIT=changed",
-    ]
-    return [
-        f"mkdir -p {shell_quote(lay.start_d)} && "
-        f"{{ [ ! -f {runner} ] || grep -q {shell_quote(RUNNER_MARK)} {runner} || "
-        f"mv {runner} {shell_quote(lay.start_d + '/10-start.sh')}; }}",
-        *write_file_commands(lay.runner, runner_lines(lay), "755"),
-        *write_file_commands(staged, unit_lines(lay)),
-        *write_file_commands(script, install_lines, "755"),
-        f"sh {shell_quote(script)}; rm -f {shell_quote(script)} {q_staged}",
-    ]
+    return (f"mkdir -p {shell_quote(lay.start_d)} && "
+            f"{{ [ ! -f {runner} ] || grep -q {shell_quote(RUNNER_MARK)} {runner} || "
+            f"mv {runner} {shell_quote(lay.start_d + '/10-start.sh')}; }}")
+
+
+def install_unit_command(lay: Layout = NAC) -> str:
+    """Move the staged unit into the root fs, unless it's already there.
+    Prints HOOK_UNIT=same, or ROOTFS_RC=.. and HOOK_UNIT=changed."""
+    s, u, w = shell_quote(lay.staged_unit), shell_quote(lay.unit), shell_quote(lay.wants)
+    t = shell_quote(lay.unit + ".tmp")
+    return (f'if [ "$(sha256sum < {s})" = "$(sha256sum 2>/dev/null < {u})" ] && [ -L {w} ]; '
+            f"then echo HOOK_UNIT=same; else "
+            f"{on_root_rw(f'cp {s} {t} && chmod 644 {t} && mv {t} {u} && ln -sf {u} {w}')}; "
+            f"systemctl daemon-reload; echo HOOK_UNIT=changed; fi; rm -f {s}")
 
 
 def remove_hook_command(lay: Layout = NAC) -> str:
@@ -196,7 +133,7 @@ def remove_hook_command(lay: Layout = NAC) -> str:
 
 def firewall_commands(add: bool = True) -> list[str]:
     """Allow $PORT from any address ($IFACE, if set: only on that interface).
-    INPUT and OUTPUT both default to DROP on the NAC. Idempotent, both ways."""
+    Same rules as 50-ssh.sh. Idempotent, both ways."""
     iface = '${IFACE:+-%s $IFACE}'
     rules = {
         "INPUT": f"{iface % 'i'} -p tcp --dport $PORT -j ACCEPT",
@@ -205,36 +142,6 @@ def firewall_commands(add: bool = True) -> list[str]:
     if add:
         return [f"iptables -C {c} {r} 2>/dev/null || iptables -I {c} 1 {r}" for c, r in rules.items()]
     return [f"while iptables -C {c} {r} 2>/dev/null; do iptables -D {c} {r}; done" for c, r in rules.items()]
-
-
-def dropin_lines(port: int, iface: str = "", lay: Layout = NAC) -> list[str]:
-    from nac_manager.actions.services import (
-        DROPBEAR_PID,
-        SESSION_SCRIPT,
-        StartDropbear,
-    )
-    link = lay.link
-    return [
-        "#!/bin/sh",
-        f"{DROPIN_MARK} (Tasks > Enable SSH access,",
-        "# 'Keep after reboot'). Remove it with Tasks > Remove permanent SSH.",
-        "# Root with a blank password, from any address (IFACE empty) or only on IFACE.",
-        f"PORT={int(port)}",
-        f"IFACE={shell_quote(iface)}",
-        f"P={lay.persist}",
-        '[ -x "$P/dropbearmulti" ] || { echo "$P/dropbearmulti missing"; exit 1; }',
-        f"# dropbearmulti and the session wrapper use {link} paths",
-        f'[ -L {link} ] || {{ rm -rf {link}; ln -s "$P" {link}; }}',
-        f"ln -sf {link}/scp /tmp/scp",
-        'for a in dropbear dropbearkey scp dbclient; do [ -e "$P/$a" ] || ln -s dropbearmulti "$P/$a"; done',
-        '[ -f "$P/hostkey" ] || "$P/dropbearkey" -t ed25519 -f "$P/hostkey"',
-        f"[ -f {SESSION_SCRIPT} ] || {{ {StartDropbear._session_script_command()}; }}",
-        *firewall_commands(add=True),
-        f"p=$(cat {DROPBEAR_PID} 2>/dev/null)",
-        'if [ -n "$p" ] && grep -q dropbear /proc/$p/cmdline 2>/dev/null; then echo "already running ($p)"; exit 0; fi',
-        StartDropbear._start_command(port).replace(f"-p {port} ", "-p $PORT "),
-        'echo "dropbear started (rc=$?)"',
-    ]
 
 
 def storage_command(permanent: bool, lay: Layout = NAC) -> str:
@@ -256,14 +163,16 @@ def storage_command(permanent: bool, lay: Layout = NAC) -> str:
 
 
 def remove_ssh_commands(lay: Layout = NAC) -> list[str]:
-    """Stop the server, close the port the drop-in opened, delete the files.
-    Each command stands alone. Prints STOPPED=<pid>, CLOSED=<port>, REMOVED."""
+    """Stop the server, close the port 50-ssh.sh opened, delete the files.
+    Each command stands alone. Prints CLOSED=<port>, STOPPED=<pid>, REMOVED."""
     from nac_manager.actions.services import DROPBEAR_PID
-    d, link, p = shell_quote(lay.dropin), shell_quote(lay.link), shell_quote(lay.persist)
+    d, c = shell_quote(lay.dropin), shell_quote(lay.conf)
+    link, p = shell_quote(lay.link), shell_quote(lay.persist)
     return [
         "; ".join([
             "PORT=; IFACE=",
-            f"[ -f {d} ] && eval \"$(grep -E '^(PORT|IFACE)=' {d})\"",
+            # ssh.conf; installs before it existed had PORT=/IFACE= in the script
+            f"if [ -f {c} ]; then . {c}; elif [ -f {d} ]; then eval \"$(grep -E '^(PORT|IFACE)=' {d})\"; fi",
             f'if [ -n "$PORT" ]; then {"; ".join(firewall_commands(add=False))}; echo CLOSED=$PORT; fi',
         ]),
         "; ".join([
@@ -271,7 +180,7 @@ def remove_ssh_commands(lay: Layout = NAC) -> list[str]:
             'if [ -n "$pid" ] && grep -q dropbear /proc/$pid/cmdline 2>/dev/null; then kill $pid; echo STOPPED=$pid; fi',
         ]),
         "; ".join([
-            f"rm -f {d}",
+            f"rm -f {d} {d}.bak",
             f"if [ -L {link} ]; then rm -f {link}; fi",
             "if [ -L /tmp/scp ]; then rm -f /tmp/scp; fi",
             f"rm -rf {p}",

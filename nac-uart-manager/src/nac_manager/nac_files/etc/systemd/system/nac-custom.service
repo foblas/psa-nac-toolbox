@@ -1,0 +1,14 @@
+[Unit]
+Description=Custom start-up scripts /Data/mnt-wt/custom/start.d (nac-uart-manager)
+ConditionPathExists=/Data/mnt-wt/custom/start.sh
+ConditionPathExists=!/Data/mnt-wt/custom/disabled
+After=unfocussed.target iptables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=30
+ExecStart=/bin/sh /Data/mnt-wt/custom/start.sh
+
+[Install]
+WantedBy=lazy.target

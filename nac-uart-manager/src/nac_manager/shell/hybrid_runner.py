@@ -23,6 +23,7 @@ from typing import Callable
 from nac_manager.models import CommandResult
 from nac_manager.nac_ssh import NacSsh, SshError
 from nac_manager.shell.command_runner import CommandRunner
+from nac_manager.shell.quoting import shell_quote
 from nac_manager.transports.base import Transport
 from nac_manager.transports.ssh_shell import SshShellTransport
 
@@ -95,6 +96,20 @@ class HybridRunner:
         with self._lock:
             self._next_probe = 0.0
             return self._active() is not None
+
+    def upload(self, path: str, data: bytes) -> bool:
+        """Write *data* to *path* on the NAC over a separate SSH connection
+        (`cat > path`), if SSH works now. False: not sent, use another way."""
+        with self._lock:
+            ssh = self._ssh if self._active() is not None else None
+        if ssh is None:
+            return False
+        try:
+            ssh.run(f"cat > {shell_quote(path)}", input=data)
+            return True
+        except (SshError, OSError) as e:
+            log.info("SSH upload of %s failed: %s", path, e)
+            return False
 
     def close(self) -> None:
         with self._lock:

@@ -8,16 +8,17 @@ from typing import Any
 from nac_manager.actions.base import Action, ActionParam, ActionPlan
 from nac_manager.actions.registry import register
 from nac_manager.models import ActionStatus, CommandResult, DangerLevel, JournalEntry, Reversibility
+from nac_manager import remote_files
 from nac_manager.permanent_ssh import (
     NAC,
     ROOT_STILL_RW,
-    hook_commands,
+    install_unit_command,
+    keep_old_runner_command,
     remove_hook_command,
     remove_ssh_commands,
     root_rc,
+    ssh_conf,
     storage_command,
-    write_file_commands,
-    dropin_lines,
 )
 from nac_manager.shell.quoting import shell_quote, validate_port
 
@@ -147,32 +148,42 @@ class InstallPermanentSsh(Action):
                                          "'Keep after reboot')")
         self._complete_substep(step, "done")
 
+        # Files from nac_files/, copied unchanged (and SHA-256 checked)
+        copies: list[remote_files.CopyResult] = []
+
+        def put(path: str, data: bytes, mode: str) -> None:
+            res = remote_files.copy(self._runner, path, data, mode, uploader=self.uploader)
+            journal.commands.append({"command": f"copy {path} ({res.route})", "exit_code": 0})
+            copies.append(res)
+
         step = self._add_substep(journal, "boot_hook")
-        out = []
-        for cmd in hook_commands():
-            r = self._runner.run(cmd, timeout=60.0)
-            journal.commands.append({"command": cmd[:200], "exit_code": r.exit_code})
-            out.append(r.stdout)
+        try:
+            r = self._runner.run(keep_old_runner_command(), timeout=10.0)
             if not r.success:
-                self._complete_substep(step, "error")
-                return _fail(journal, start, f"Boot hook: {r.stdout or 'command failed'}")
-        changed = "HOOK_UNIT=changed" in out[-1]
-        if changed and root_rc(out[-1]) != 0:
+                raise remote_files.CopyError(r.stdout or "mkdir failed")
+            put(NAC.runner, remote_files.read(NAC.runner), "755")
+            put(NAC.staged_unit, remote_files.read(NAC.unit), "644")
+        except remote_files.CopyError as e:
             self._complete_substep(step, "error")
-            return _fail(journal, start, f"Could not write the boot hook to the root filesystem: {out[-1]}")
+            return _fail(journal, start, f"Boot hook: {e}")
+        r = self._runner.run(install_unit_command(), timeout=60.0)
+        journal.commands.append({"command": "install nac-custom.service", "exit_code": r.exit_code})
+        changed = "HOOK_UNIT=changed" in r.stdout
+        if "HOOK_UNIT=" not in r.stdout or (changed and root_rc(r.stdout) != 0):
+            self._complete_substep(step, "error")
+            return _fail(journal, start, f"Could not write the boot hook to the root filesystem: {r.stdout}")
+        still_rw = ROOT_STILL_RW in r.stdout
         self._complete_substep(step, "done", unit="installed" if changed else "already installed",
-                               root_still_rw=ROOT_STILL_RW in out[-1])
+                               root_still_rw=still_rw)
 
         step = self._add_substep(journal, "startup_script")
-        for cmd in write_file_commands(NAC.dropin, dropin_lines(port, iface), "755"):
-            r = self._runner.run(cmd, timeout=20.0)
-            if not r.success:
-                break
-        journal.commands.append({"command": f"write {NAC.dropin}", "exit_code": r.exit_code})
-        if not r.success:
+        try:
+            put(NAC.dropin, remote_files.read(NAC.dropin), "755")
+            put(NAC.conf, ssh_conf(port, iface), "644")
+        except remote_files.CopyError as e:
             self._complete_substep(step, "error")
-            return _fail(journal, start, f"Could not write {NAC.dropin}: {r.stdout}")
-        self._complete_substep(step, "done")
+            return _fail(journal, start, str(e))
+        self._complete_substep(step, "done", routes=sorted({c.route for c in copies}))
 
         # Run it now: the same script as at boot (dropbear is already running
         # from the previous step, so this opens the port and checks the rest)
@@ -192,7 +203,10 @@ class InstallPermanentSsh(Action):
             "open to": f"any address{f' on {iface}' if iface else ''}, port {port}",
             "boot hook": "installed" if changed else "already installed",
         }
-        if ROOT_STILL_RW in out[-1]:
+        backups = [c.backup for c in copies if c.backup and not c.path.endswith((".new", "ssh.conf"))]
+        if backups:
+            journal.after_state["replaced (old copies kept)"] = ", ".join(backups)
+        if still_rw:
             journal.after_state["note"] = "/ is still read-write until the next reboot"
         journal.undo_plan = "Remove permanent SSH (boot hook kept)"
         journal.status = ActionStatus.VERIFIED

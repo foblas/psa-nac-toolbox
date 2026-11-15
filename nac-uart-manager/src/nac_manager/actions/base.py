@@ -56,6 +56,9 @@ class Action(abc.ABC):
     # SSH server itself): they run on the UART console even while other
     # commands go over SSH, so they can't cut off their own connection.
     prefer_uart: bool = False
+    # Set by the manager: has upload(path, data) -> bool when files can go
+    # over SSH (HybridRunner); None otherwise.
+    uploader: Any = None
 
     def __init__(self, runner: CommandRunner) -> None:
         self._runner = runner
