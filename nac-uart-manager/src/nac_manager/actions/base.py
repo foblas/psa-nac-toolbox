@@ -52,6 +52,10 @@ class Action(abc.ABC):
     # True for long-running actions: the Tasks tab then passes log(str),
     # status(str) and cancel (threading.Event) keyword arguments.
     interactive: bool = False
+    # True for actions that change how SSH reaches the NAC (firewall, the
+    # SSH server itself): they run on the UART console even while other
+    # commands go over SSH, so they can't cut off their own connection.
+    prefer_uart: bool = False
 
     def __init__(self, runner: CommandRunner) -> None:
         self._runner = runner

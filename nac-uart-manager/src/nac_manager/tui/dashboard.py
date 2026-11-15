@@ -38,6 +38,7 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
             yield Button("Refresh Ports", id="btn-refresh-ports")
 
         yield Static("", id="connection-status")
+        yield Static("", id="channel-status")
 
         yield Static("Device Information", classes="section-title")
         yield Static("Not connected", id="info-content")
@@ -102,6 +103,7 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
         self.app.call_from_thread(status.update, f"Connected: {port}")
         self.app.call_from_thread(self._update_buttons, True)
         self.app.sub_title = f"Connected: {port}"
+        self.app.call_from_thread(self.set_channel, self.manager.channel_description())
         set_last_port(port)
 
         try:
@@ -118,6 +120,13 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
         except Exception as e:
             self.add_log(f"Journal check failed: {e}", "error")
 
+    def set_channel(self, description: str) -> None:
+        """Show where commands go: SSH or the UART (main thread)."""
+        self.query_one("#channel-status", Static).update(escape(f"Commands via {description}"))
+        if self.manager.connected:
+            via = "SSH" if self.manager.channel == "ssh" else "UART"
+            self.app.sub_title = f"Connected: {self.manager.config.serial.port} · commands via {via}"
+
     def _do_disconnect(self) -> None:
         self.manager.disconnect()
         self.set_disconnected()
@@ -126,6 +135,7 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
         """Reset the connection UI to the disconnected state (main thread)."""
         status = self.query_one("#connection-status", Static)
         status.update("Disconnected")
+        self.query_one("#channel-status", Static).update("")
         self._update_buttons(False)
         self.app.sub_title = "Disconnected"
         info = self.query_one("#info-content", Static)

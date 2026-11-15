@@ -135,6 +135,7 @@ SESSION_SCRIPT_LINES = [
 @register
 class StartDropbear(Action):
     id = "svc_dropbear"
+    prefer_uart = True
     name = "Start Dropbear SSH"
     description = "Set up and start Dropbear SSH server from /tmp/ssh"
     category = "services"

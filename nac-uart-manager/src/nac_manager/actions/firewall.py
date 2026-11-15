@@ -147,6 +147,7 @@ class ListFirewallRules(Action):
 @register
 class AddPortRule(Action):
     id = "fw_add_port"
+    prefer_uart = True
     name = "Add firewall port rule"
     description = "Add INPUT+OUTPUT rules for a specific TCP port (inserted at position 1)"
     category = "firewall"
@@ -274,6 +275,7 @@ class AddPortRule(Action):
 @register
 class RemovePortRule(Action):
     id = "fw_remove_port"
+    prefer_uart = True
     name = "Remove firewall port rule"
     description = "Remove specific INPUT+OUTPUT rules for a TCP port"
     category = "firewall"

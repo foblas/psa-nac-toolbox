@@ -201,7 +201,7 @@ class CommandRunner:
 
             if aborted or (timed_out and started):
                 # Stop the command and discard whatever it still prints.
-                self._transport.write(b"\x03")
+                self._interrupt()
                 self._drain(quiet=0.3, limit=3.0)
 
             return CommandResult(
@@ -211,6 +211,13 @@ class CommandRunner:
                 duration=time.monotonic() - start_time,
                 timed_out=timed_out or aborted,
             )
+
+    def _interrupt(self) -> None:
+        interrupt = getattr(self._transport, "interrupt", None)
+        if interrupt:
+            interrupt()
+        else:
+            self._transport.write(b"\x03")
 
     def _drain(self, quiet: float, limit: float) -> None:
         """Read and discard input until the line has been quiet for *quiet* s."""
@@ -244,7 +251,7 @@ class CommandRunner:
             # Don't leave the command holding the console: everything after
             # it (including the next connect) would talk to it, not the shell.
             log.info("Command timed out, interrupting: %s", command)
-            self._transport.write(b"\x03")
+            self._interrupt()
             self._drain(quiet=0.3, limit=3.0)
         raw_str = strip_ansi(raw).decode("utf-8", errors="replace").replace("\r", "")
 

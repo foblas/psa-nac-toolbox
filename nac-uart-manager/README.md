@@ -6,6 +6,8 @@ A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC he
 
 - **TUI Dashboard** — Serial connection status, device info, kernel/BusyBox version, IP, free space, firewall summary
 - **Interactive Console** — Direct UART shell with command history
+- **Commands over SSH** — once Dropbear runs, commands go through one persistent SSH shell
+  (fast); the UART is the fallback whenever SSH isn't available
 - **Action Framework** — Extensible registry of device management actions with preview, execute, verify, and undo
 - **File Transfer** — Windows-to-NAC binary transfer via UART-managed netcat receiver with SHA-256 verification
 - **Dropbear SSH Deployment** — One-click transfer and setup of dropbearmulti with automatic symlink creation
@@ -15,6 +17,22 @@ A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC he
 - **CLI Mode** — `--no-tui` for scripted use: `nac-manager action list`, `nac-manager action run`, etc.
 - **Screenshot** (over SSH) — save what a NAC display shows as PNG (Tasks → Take a screenshot, or `nac-screenshot`)
 - **Firmware backup** (over SSH) — raw NAND, UBI volumes and eMMC partitions, each SHA-256 verified end to end, resumable (Tasks → Back up firmware, or `nac-backup`)
+
+## Commands over SSH, UART as fallback
+
+After connecting to the UART and discovering the NAC, the manager tries SSH to the NAC's address
+(`[network] nac_ip`, or the discovered one) on `ssh_port`. If Dropbear answers, every command the
+actions and tabs run goes through one long-lived `ssh ... sh` session instead of the 115200-baud
+console (a command takes a few ms instead of tenths of a second, and long listings come back
+quickly). The Dashboard shows which way commands go ("Commands via SSH ..." / "Commands via UART").
+
+- SSH not running or not reachable: commands use the UART, and SSH is tried again every 30 s
+  and right after "Start Dropbear SSH" or a firewall rule change.
+- The SSH session drops: the next command reconnects, or uses the UART if that fails. A command
+  that was running when the session died is not repeated on the UART (it may already have run).
+- Firewall rule changes and starting Dropbear always run on the UART console, so they can't cut
+  off their own connection. The Console tab is always the UART.
+- `use_ssh = false` under `[network]` keeps everything on the UART.
 
 ## SSH tools
 
@@ -110,8 +128,8 @@ src/nac_manager/
 ├── config.py            # TOML configuration
 ├── models.py            # Data models
 ├── events.py            # Textual message bus events
-├── transports/          # Serial UART + mock transport
-├── shell/               # Command runner, discovery, quoting
+├── transports/          # Serial UART, SSH shell, mock transport
+├── shell/               # Command runner, SSH/UART hybrid runner, discovery, quoting
 ├── actions/             # Extensible action framework
 │   ├── base.py          # Action base class
 │   ├── registry.py      # Auto-discovery registry

@@ -26,3 +26,7 @@ class Transport(abc.ABC):
 
     @abc.abstractmethod
     def flush_input(self) -> None: ...
+
+    def interrupt(self) -> None:
+        """Stop the command in the foreground (Ctrl+C on a console)."""
+        self.write(b"\x03")

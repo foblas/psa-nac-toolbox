@@ -26,6 +26,7 @@ class NetworkConfig:
     host_ip: str = ""
     transfer_port: int = 9001
     ssh_port: int = 2222
+    use_ssh: bool = True  # send commands over SSH when Dropbear answers
     ftp_port: int = 2121
     http_port: int = 8080
     shell_port: int = 23

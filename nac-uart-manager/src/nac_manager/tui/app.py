@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from textual.app import App, ComposeResult
@@ -200,6 +201,7 @@ class NACManagerApp(App):
         self.manager = NACManager(config)
         self.manager.open_journal()
         self.manager.set_log_callback(self._on_manager_log)
+        self.manager.set_channel_callback(self._on_channel_change)
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -232,6 +234,17 @@ class NACManagerApp(App):
     def on_unmount(self) -> None:
         self.manager.disconnect()
         self.manager.close_journal()
+
+    def _on_channel_change(self, description: str) -> None:
+        def show() -> None:
+            try:
+                self.query_one(DashboardScreen).set_channel(description)
+            except Exception:
+                pass
+        if threading.get_ident() == self._thread_id:
+            show()
+        else:
+            self.call_from_thread(show)
 
     def _on_manager_log(self, msg: str, level: str) -> None:
         # Forward to dashboard log

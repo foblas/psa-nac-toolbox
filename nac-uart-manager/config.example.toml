@@ -13,6 +13,7 @@ timeout = 1.0
 # host_ip = ""               # auto-detect or specify
 transfer_port = 9001
 ssh_port = 2222
+use_ssh = true             # commands over SSH once Dropbear runs; UART otherwise
 ftp_port = 2121
 http_port = 8080
 shell_port = 23
