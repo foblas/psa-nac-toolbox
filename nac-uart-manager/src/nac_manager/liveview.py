@@ -6,17 +6,19 @@ opens http://127.0.0.1:8765: the NAC's screen, refreshed as it changes, and
 mouse clicks/drags on it are sent to the NAC as touches.
 
 How it works:
-- liveview_agent.sh runs on the NAC over one SSH session (Dropbear must be
+- liveview_agent.sh runs on the NAC over an SSH session (Dropbear must be
   running). Each round it checksums the visible framebuffer in BANDS
-  horizontal bands (~0.25 s for 24 bands); only bands that changed are
-  gzipped and sent (gzip on the NAC is the slow part: ~2.6 s for a full
-  1920x720 frame).
-- Touches are written to /dev/input/event0 ("Continental Local Gestures",
-  the touchscreen device the Wayland compositor reads) as multi-touch
-  protocol B events. The touch driver (lvds_ts.ko) registers
-  ABS_MT_POSITION_X/Y with a range of 0..799 on both axes, stretched over
-  the whole display, so screen pixels are scaled to that range.
-- The web server listens on 127.0.0.1 only.
+  horizontal bands, 4 at a time (~0.2 s a round); only bands that changed are
+  gzipped (4 at a time: gzip on the NAC is the slow part, ~0.85 s for a
+  full 1920x720 frame) and streamed back one by one as they are ready.
+- Touches go through a second session, so they never wait behind a frame.
+  They are written to /dev/input/event0 ("Continental Local Gestures", the
+  touchscreen device the Wayland compositor reads) as multi-touch protocol
+  B events. The touch driver (lvds_ts.ko) registers ABS_MT_POSITION_X/Y with
+  a range of 0..799 on both axes, stretched over the whole display, so
+  screen pixels are scaled to that range.
+- The browser gets each band as raw RGBA over localhost and draws it on a
+  canvas (no image encoding on this PC). The server listens on 127.0.0.1 only.
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ import webbrowser
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 from urllib.parse import parse_qs, urlparse
 
 from nac_manager.nac_ssh import DEFAULT_HOST, DEFAULT_PORT, NacSsh, SshError
@@ -42,9 +44,10 @@ from nac_manager.screenshot import FramebufferInfo, encode_png, read_fb_info, to
 
 AGENT = Path(__file__).with_name("liveview_agent.sh")
 # Part of every band URL: versions restart at 1 with each server, and the
-# browser must not show a cached band image from an earlier run.
+# browser must not show a cached band from an earlier run.
 SESSION = str(int(time.time() * 1000))
 BANDS = 24
+POLL_INTERVAL = 0.05  # pause between rounds (a round itself takes ~0.12 s)
 TOUCH_MAX = 799  # lvds_ts.ko: input_set_abs_params(ABS_MT_POSITION_X/Y, 0, 799, 0, 0)
 TOUCH_DEVICE = "/dev/input/event0"
 MIN_PRESS = 0.08  # seconds a touch is held at least (see LiveView.touch)
@@ -102,6 +105,26 @@ def bands_of(height: int, count: int = BANDS) -> tuple[int, list[tuple[int, int]
     return rows, [(y, min(rows, height - y)) for y in range(0, height, rows)]
 
 
+def to_rgba(info: FramebufferInfo, raw: bytes) -> bytes:
+    """Visible framebuffer rows -> RGBA (what the browser's ImageData takes)."""
+    w, h = info.width, info.height
+    if info.bpp == 32:  # little-endian ARGB8888 = bytes B, G, R, A
+        row_len = w * 4
+        px = raw[:row_len * h] if info.stride == row_len else b"".join(
+            raw[y * info.stride:y * info.stride + row_len] for y in range(h))
+        out = bytearray(len(px))
+        out[0::4] = px[2::4]
+        out[1::4] = px[1::4]
+        out[2::4] = px[0::4]
+        out[3::4] = b"\xff" * (len(px) // 4)
+        return bytes(out)
+    rgb = to_rgb(info, raw)
+    out = bytearray(w * h * 4)
+    out[0::4], out[1::4], out[2::4] = rgb[0::3], rgb[1::3], rgb[2::3]
+    out[3::4] = b"\xff" * (w * h)
+    return bytes(out)
+
+
 class Agent:
     """liveview_agent.sh on the NAC, over one SSH session."""
 
@@ -116,32 +139,55 @@ class Agent:
         self._proc = subprocess.Popen(self._ssh.argv(script), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE, creationflags=flags)
 
-    def _request(self, line: str, payload: bytes = b"") -> bytes:
+    def _pipes(self) -> subprocess.Popen[bytes]:
         proc = self._proc
         if proc is None or proc.poll() is not None or proc.stdin is None or proc.stdout is None:
             err = proc.stderr.read().decode(errors="replace").strip() if proc and proc.stderr else ""
             raise LiveViewError(f"live view session ended{': ' + err if err else ''}")
+        return proc
+
+    def _send(self, line: str, payload: bytes = b"") -> subprocess.Popen[bytes]:
+        proc = self._pipes()
         try:
+            assert proc.stdin is not None
             proc.stdin.write(line.encode() + b"\n" + payload)
             proc.stdin.flush()
-            head = proc.stdout.readline().decode(errors="replace").strip()
-            if not head:
-                raise LiveViewError("live view session ended")
-            if head.startswith("DATA "):
-                n = int(head.split()[1])
+        except OSError as e:
+            raise LiveViewError(f"live view session: {e}") from e
+        return proc
+
+    @staticmethod
+    def _line(proc: subprocess.Popen[bytes]) -> str:
+        assert proc.stdout is not None
+        head = proc.stdout.readline().decode(errors="replace").strip()
+        if not head:
+            raise LiveViewError("live view session ended")
+        if head.startswith("ERR"):
+            raise LiveViewError(head)
+        return head
+
+    def request(self, line: str, payload: bytes = b"") -> str:
+        """A request with a one-line answer."""
+        with self._lock:
+            return self._line(self._send(line, payload))
+
+    def bands(self, line: str) -> Iterator[tuple[int, bytes]]:
+        """A `bands` request: (index, gzip data) for each band, as it arrives."""
+        with self._lock:
+            proc = self._send(line)
+            assert proc.stdout is not None
+            while True:
+                head = self._line(proc)
+                if head == "END":
+                    return
+                parts = head.split()
+                if len(parts) != 3 or parts[0] != "DATA":
+                    raise LiveViewError(f"unexpected answer: {head[:80]}")
+                n = int(parts[2])
                 data = proc.stdout.read(n)
                 if len(data) != n:
                     raise LiveViewError("live view session ended mid-frame")
-                return data
-            if head.startswith("ERR"):
-                raise LiveViewError(head)
-            return head.encode()
-        except OSError as e:
-            raise LiveViewError(f"live view session: {e}") from e
-
-    def request(self, line: str, payload: bytes = b"") -> bytes:
-        with self._lock:
-            return self._request(line, payload)
+                yield int(parts[1]), data
 
     def stop(self) -> None:
         proc, self._proc = self._proc, None
@@ -161,19 +207,25 @@ class Screen:
     info: FramebufferInfo
     rows: int
     bands: list[tuple[int, int]]
-    rgb: bytearray = field(init=False)
+    rgba: bytearray = field(init=False)
     sums: list[str] = field(default_factory=list)
     band_version: list[int] = field(default_factory=list)
     version: int = 0
 
     def __post_init__(self) -> None:
-        self.rgb = bytearray(self.info.width * self.info.height * 3)
+        self.rgba = bytearray(self.info.width * self.info.height * 4)
         self.band_version = [0] * len(self.bands)
 
-    def band_png(self, i: int) -> bytes:
+    def band_rgba(self, i: int) -> bytes:
         y, h = self.bands[i]
-        row = self.info.width * 3
-        return encode_png(self.info.width, h, bytes(self.rgb[y * row:(y + h) * row]))
+        row = self.info.width * 4
+        return bytes(self.rgba[y * row:(y + h) * row])
+
+    def band_png(self, i: int) -> bytes:
+        rgba = self.band_rgba(i)
+        rgb = bytearray(len(rgba) // 4 * 3)
+        rgb[0::3], rgb[1::3], rgb[2::3] = rgba[0::4], rgba[1::4], rgba[2::4]
+        return encode_png(self.info.width, self.bands[i][1], bytes(rgb))
 
 
 class LiveView:
@@ -183,7 +235,8 @@ class LiveView:
         self.ssh = ssh
         self.fb = fb
         self._band_count = bands
-        self.agent = Agent(ssh)
+        self.agent = Agent(ssh)  # frames
+        self.input = Agent(ssh)  # touches, so they don't wait behind a frame
         self.screen: Screen | None = None
         self.changed = threading.Condition()
         self.last_error = ""
@@ -196,34 +249,41 @@ class LiveView:
         rows, bands = bands_of(info.height, self._band_count)
         self.screen = Screen(info, rows, bands)
         self.agent.start()
+        if self.touch_enabled:
+            self.input.start()
         return self.screen
 
     def poll(self) -> list[int]:
-        """One round: checksums, then the bands that changed. Their indexes."""
+        """One round: checksums, then the bands that changed (each published as
+        soon as it arrives). Their indexes."""
         s = self.screen
         assert s is not None
         info = s.info
-        reply = self.agent.request(f"sums {self.fb} {s.rows} {len(s.bands)} {info.stride}").decode().split()
+        reply = self.agent.request(f"sums {self.fb} {s.rows} {len(s.bands)} {info.stride}").split()
         if not reply or reply[0] != "SUMS" or len(reply) != 2 + len(s.bands):
             raise LiveViewError(f"unexpected answer: {' '.join(reply)[:80]}")
         pan_y, sums = int(reply[1]), reply[2:]
         changed = [i for i, sm in enumerate(sums) if i >= len(s.sums) or s.sums[i] != sm]
-        for i in changed:
-            y, h = s.bands[i]
-            raw = gzip.decompress(self.agent.request(f"band {self.fb} {pan_y + y} {h} {info.stride}"))
-            # Remember the checksum of what was read, not of what was checked:
-            # the display is double-buffered and may have flipped in between,
-            # and then the next round sees the difference and reads it again.
-            sums[i] = hashlib.md5(raw).hexdigest()
-            band_info = FramebufferInfo(info.index, info.name, info.width, h, info.bpp, info.stride, 0)
-            row = info.width * 3
-            s.rgb[y * row:(y + h) * row] = to_rgb(band_info, raw)
-        with self.changed:
-            if changed:
-                s.version += 1
-                for i in changed:
+        # Bands that are read keep the checksum of what was read, not of what
+        # was checked: the display is double-buffered and may have flipped in
+        # between; then the next round sees the difference and reads it again.
+        new_sums = list(sums)
+        if changed:
+            request = f"bands {self.fb} {s.rows} {info.stride} {pan_y} {' '.join(map(str, changed))}"
+            for i, data in self.agent.bands(request):
+                y, h = s.bands[i]
+                raw = gzip.decompress(data)[:h * info.stride]
+                band_info = FramebufferInfo(info.index, info.name, info.width, h, info.bpp, info.stride, 0)
+                row = info.width * 4
+                rgba = to_rgba(band_info, raw)
+                new_sums[i] = hashlib.md5(raw).hexdigest()
+                with self.changed:  # publish each band as soon as it is in
+                    s.rgba[y * row:(y + h) * row] = rgba
+                    s.version += 1
                     s.band_version[i] = s.version
-            s.sums = sums
+                    self.changed.notify_all()
+        with self.changed:
+            s.sums = new_sums
             self.rounds += 1
             self.changed.notify_all()
         return changed
@@ -242,13 +302,18 @@ class LiveView:
             if wait > 0:
                 time.sleep(wait)
         data = touch_events(kind, x, y)
-        if self.agent.request(f"touch {len(data)}", data) != b"OK":
+        try:
+            ok = self.input.request(f"touch {len(data)}", data) == "OK"
+        except LiveViewError:
+            self.input.stop()
+            self.input.start()  # the session dropped: one retry on a new one
+            ok = self.input.request(f"touch {len(data)}", data) == "OK"
+        if not ok:
             raise LiveViewError("touch was not accepted")
 
-    def run(self, stop: threading.Event, min_interval: float = 0.15) -> None:
+    def run(self, stop: threading.Event, min_interval: float = POLL_INTERVAL) -> None:
         """Poll until *stop* is set. Errors are kept in last_error (and retried)."""
         while not stop.is_set():
-            start = time.monotonic()
             try:
                 self.poll()
                 self.last_error = ""
@@ -264,10 +329,11 @@ class LiveView:
                         pass
                 stop.wait(2.0)
                 continue
-            stop.wait(max(0.0, min_interval - (time.monotonic() - start)))
+            stop.wait(min_interval)
 
     def stop(self) -> None:
         self.agent.stop()
+        self.input.stop()
 
 
 # --- the web page ---------------------------------------------------------------
@@ -280,7 +346,7 @@ PAGE = """<!DOCTYPE html>
   #bar b { color: #fff; }
   #wrap { padding: 0 10px 10px; }
   canvas { width: 100%; height: auto; background: #000; cursor: crosshair; touch-action: none;
-           image-rendering: auto; border: 1px solid #333; }
+           border: 1px solid #333; }
   .err { color: #f66; }
 </style></head>
 <body>
@@ -291,7 +357,13 @@ PAGE = """<!DOCTYPE html>
 const canvas = document.getElementById("screen"), ctx = canvas.getContext("2d");
 const statusEl = document.getElementById("status"), info = document.getElementById("info");
 const touchBox = document.getElementById("touch");
-let version = 0, bandVersion = [], width = 0, height = 0, frames = 0, t0 = performance.now();
+let version = 0, bandVersion = [], width = 0, height = 0, updates = [];
+async function drawBand(i, b, session) {
+  const r = await fetch("/band?i=" + i + "&v=" + b.v + "&s=" + session);
+  if (!r.ok) return;
+  const px = new Uint8ClampedArray(await r.arrayBuffer());
+  if (px.length === width * b.h * 4) ctx.putImageData(new ImageData(px, width, b.h), 0, b.y);
+}
 async function loop() {
   for (;;) {
     try {
@@ -304,19 +376,15 @@ async function loop() {
       }
       const loads = [];
       s.bands.forEach((b, i) => {
-        if (b.v > (bandVersion[i] || 0)) {
-          bandVersion[i] = b.v;
-          loads.push(new Promise(ok => { const img = new Image();
-            img.onload = () => { ctx.drawImage(img, 0, b.y); ok(); }; img.onerror = ok;
-            img.src = "/band?i=" + i + "&v=" + b.v + "&s=" + s.session; }));
-        }
+        if (b.v > (bandVersion[i] || 0)) { bandVersion[i] = b.v; loads.push(drawBand(i, b, s.session)); }
       });
       await Promise.all(loads);
-      if (s.version > version) frames++;
+      const now = performance.now();
+      if (s.version > version) updates.push(now);
+      updates = updates.filter(t => now - t < 5000);
       version = s.version;
-      const secs = (performance.now() - t0) / 1000;
       statusEl.className = s.error ? "err" : "";
-      statusEl.textContent = s.error ? s.error : (frames / Math.max(1, secs)).toFixed(1) + " updates/s";
+      statusEl.textContent = s.error ? s.error : (updates.length / 5).toFixed(1) + " updates/s";
     } catch (e) { statusEl.className = "err"; statusEl.textContent = "connection to the tool lost";
                   await new Promise(r => setTimeout(r, 2000)); }
   }
@@ -360,19 +428,22 @@ def make_handler(view: LiveView) -> type[BaseHTTPRequestHandler]:
                 since = int(q.get("v", ["0"])[0] or 0)
                 with view.changed:
                     view.changed.wait_for(lambda: s.version > since or bool(view.last_error), timeout=15)
-                state = {
-                    "session": SESSION, "version": s.version, "width": s.info.width, "height": s.info.height,
-                    "name": s.info.name, "touch": view.touch_enabled, "error": view.last_error,
-                    "bands": [{"y": y, "h": h, "v": v} for (y, h), v in zip(s.bands, s.band_version)],
-                }
+                    state = {
+                        "session": SESSION, "version": s.version, "width": s.info.width,
+                        "height": s.info.height, "name": s.info.name, "touch": view.touch_enabled,
+                        "error": view.last_error,
+                        "bands": [{"y": y, "h": h, "v": v} for (y, h), v in zip(s.bands, s.band_version)],
+                    }
                 self._send(200, json.dumps(state).encode(), "application/json")
-            elif url.path == "/band" and s is not None:
+            elif url.path in ("/band", "/band.png") and s is not None:
                 try:
-                    png = s.band_png(int(q["i"][0]))
+                    i = int(q["i"][0])
+                    with view.changed:
+                        body = s.band_png(i) if url.path == "/band.png" else s.band_rgba(i)
                 except (KeyError, ValueError, IndexError):
                     self._send(404, b"", "text/plain")
                     return
-                self._send(200, png, "image/png")
+                self._send(200, body, "image/png" if url.path == "/band.png" else "application/octet-stream")
             else:
                 self._send(404, b"not found", "text/plain")
 

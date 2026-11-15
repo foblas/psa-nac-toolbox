@@ -88,6 +88,7 @@ class FakeNac:
                 .replace("/sys/class/graphics/fb0", p(self.sys))
                 .replace("> /dev/input/event0", ">> /dev/input/event0")  # a file, not a device
                 .replace("/dev/input/event0", p(self.events))
+                .replace("usleep 5000", "sleep 0.005")  # no usleep in Git Bash
                 .replace("/tmp/", p(self.tmp) + "/"))
 
     # NacSsh interface
@@ -117,12 +118,14 @@ def test_poll_fetches_only_changed_bands_and_touch_reaches_the_device(nac, monke
     try:
         assert screen.info.height == H and screen.rows == 12
         assert view.poll() == [0, 1, 2, 3]
-        assert screen.rgb[:3] == bytes((200, 100, 50))  # the shown buffer, not the back one
+        assert screen.rgba[:4] == bytes((200, 100, 50, 255))  # the shown buffer, not the back one
         assert view.poll() == []  # nothing changed
         nac.write_frame(H, (0, 255, 0), rows=range(25, 30))  # inside band 2 (rows 24..35)
         assert view.poll() == [2]
-        o = 26 * W * 3
-        assert screen.rgb[o:o + 3] == bytes((0, 255, 0)) and screen.band_version[2] == screen.version
+        o = 26 * W * 4
+        assert screen.rgba[o:o + 4] == bytes((0, 255, 0, 255)) and screen.band_version[2] == screen.version
+        band = screen.band_rgba(2)
+        assert len(band) == 12 * W * 4 and band[:4] == bytes((200, 100, 50, 255))
         png = screen.band_png(2)
         assert png.startswith(b"\x89PNG")
 
@@ -164,10 +167,12 @@ def test_web_server_serves_state_bands_and_touches(nac, monkeypatch):
         base = f"http://127.0.0.1:{port}"
         assert b"NAC live view" in urllib.request.urlopen(base + "/", timeout=10).read()
         state = json.load(urllib.request.urlopen(base + "/state?v=0", timeout=20))
-        assert state["width"] == W and state["touch"] and len(state["bands"]) == lv.BANDS
+        assert state["width"] == W and state["touch"] and len(state["bands"]) == len(lv.bands_of(H)[1])
         assert state["version"] >= 1 and state["session"] == lv.SESSION
-        band = urllib.request.urlopen(f"{base}/band?i=0&v={state['bands'][0]['v']}", timeout=10).read()
-        assert band.startswith(b"\x89PNG")
+        b0 = state["bands"][0]
+        band = urllib.request.urlopen(f"{base}/band?i=0&v={b0['v']}", timeout=10).read()
+        assert len(band) == b0["h"] * W * 4  # raw RGBA for the canvas
+        assert urllib.request.urlopen(f"{base}/band.png?i=0", timeout=10).read().startswith(b"\x89PNG")
         req = urllib.request.Request(base + "/touch", data=json.dumps({"t": "down", "x": 1, "y": 1}).encode(),
                                      headers={"Content-Type": "application/json"}, method="POST")
         assert urllib.request.urlopen(req, timeout=10).status == 204

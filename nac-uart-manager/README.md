@@ -85,10 +85,11 @@ python -m nac_manager.backup                      # NAND + UBI volumes + eMMC bo
 python -m nac_manager.backup --group emmc-p2 --out backups/nac-<time>   # add to / resume a backup
 ```
 
-The live view runs a small helper (`liveview_agent.sh`) on the NAC over one SSH session. Each
-round it checksums the screen in 24 horizontal bands (~0.25 s) and sends only the bands that
-changed, so a still screen costs almost nothing. Compressing on the NAC is the slow part: a full
-1920x720 repaint takes a few seconds. Touches are written to `/dev/input/event0`, the touchscreen
+The live view runs a small helper (`liveview_agent.sh`) on the NAC over SSH. Each round it
+checksums the screen in 24 horizontal bands, using all 4 cores (~0.2 s a round), and sends only
+the bands that changed, each as soon as it is compressed. A still screen costs almost nothing; a
+full 1920x720 repaint takes ~1.6 s (compressing on the NAC is the slow part). Touches use a second
+SSH session, so they never wait behind a picture update (~0.1 s). Touches are written to `/dev/input/event0`, the touchscreen
 device the Wayland compositor reads, as multi-touch events. The touch driver (`lvds_ts.ko`) uses
 0..799 on both axes, stretched over the screen. Each touch is held for at least 80 ms, because the
 NAC ignores shorter ones. The NAC has no Linux keyboard device: its buttons come from the vehicle
