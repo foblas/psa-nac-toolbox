@@ -15,6 +15,7 @@ from nac_manager.backup import (
     run_backup,
     stream_command,
 )
+from nac_manager.backup_usb import run_usb_backup
 from nac_manager.models import ActionStatus, DangerLevel, JournalEntry, Reversibility
 from nac_manager.nac_ssh import DEFAULT_PORT, NacSsh, SshError
 from nac_manager.shell.quoting import validate_ip
@@ -36,6 +37,9 @@ GROUP_PARAM_INFO = [
     ActionParam("emmc_p3", "eMMC p3 rw data (~1.2 GB)", type="bool", required=False, default=False),
     ActionParam("emmc_p4", "eMMC p4 maps (~26 GB, hours)", type="bool", required=False, default=False),
 ]
+USB_PARAM = ActionParam("to_usb", "Save to the USB drive on the NAC (faster)", type="bool",
+                        required=False, default=False)
+OUT_PARAM = ActionParam("out_dir", "Resume into folder (empty = new)", required=False, default="")
 
 
 def selected_groups(kwargs: dict[str, Any]) -> list[str]:
@@ -57,7 +61,8 @@ class BackupFirmware(Action):
         ActionParam("nac_ip", "NAC IP address", type="ip"),
         ActionParam("ssh_port", "SSH port", type="int", required=False, default=DEFAULT_PORT),
         *GROUP_PARAM_INFO,
-        ActionParam("out_dir", "Resume into folder (empty = new)", required=False, default=""),
+        USB_PARAM,
+        OUT_PARAM,
     ]
 
     def check(self, **kwargs: Any) -> list[str]:
@@ -72,14 +77,23 @@ class BackupFirmware(Action):
 
     def plan(self, **kwargs: Any) -> ActionPlan:
         groups = selected_groups(kwargs)
-        out = kwargs.get("out_dir") or str(DEFAULT_BACKUP_DIR / "nac-<date>-<time>")
+        to_usb = kwargs.get("to_usb", False)
+        if to_usb:
+            out = f"USB drive on the NAC: /media/<drive>/{kwargs.get('out_dir') or 'nac-backup-<date>-<time>'}"
+        else:
+            out = kwargs.get("out_dir") or str(DEFAULT_BACKUP_DIR / "nac-<date>-<time>")
         warnings = []
+        if to_usb:
+            warnings.append("The USB drive is remounted read-write for the backup and read-only "
+                            "afterwards. Images over 4 GiB are split into 2 GiB parts on FAT drives.")
         if any(g in groups for g in ("ubi", "emmc-p3")):
             warnings.append("Some UBI volumes / p3 are mounted read-write: their copies may be "
                             "inconsistent if the NAC writes during the backup.")
         return ActionPlan(
             nac_commands=[
                 "list /proc/mtd, /sys/class/ubi, /sys/block/mmcblk*",
+                ("per image: <read> | tee <fifo for sha256sum> > /media/<drive>/<folder>/<image>.part; "
+                 "sync; drop caches; sha256sum <image>.part (read back)") if to_usb else
                 "per image: " + stream_command("<nanddump --bb=padbad | cat /dev/ubi.. | dd if=/dev/mmcblk..>"),
             ],
             host_commands=[
@@ -99,10 +113,13 @@ class BackupFirmware(Action):
         start = time.time()
         try:
             ssh = NacSsh(validate_ip(kwargs["nac_ip"]), int(kwargs.get("ssh_port", DEFAULT_PORT)))
-            result = run_backup(
-                ssh, selected_groups(kwargs), Path(out_dir) if out_dir else None,
-                progress=(lambda p: status(format_progress(p))) if status else None,
-                log=log, cancel=kwargs.get("cancel"))
+            show = dict(progress=(lambda p: status(format_progress(p))) if status else None,
+                        log=log, cancel=kwargs.get("cancel"))
+            if kwargs.get("to_usb"):
+                result = run_usb_backup(ssh, selected_groups(kwargs), None, out_dir, **show)  # type: ignore[arg-type]
+            else:
+                result = run_backup(ssh, selected_groups(kwargs), Path(out_dir) if out_dir else None,
+                                    **show)  # type: ignore[arg-type]
             journal.after_state = {
                 "folder": str(result.folder),
                 "saved": len(result.saved),

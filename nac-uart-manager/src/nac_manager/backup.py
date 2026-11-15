@@ -103,6 +103,7 @@ class BackupImage:
     read_cmd: str  # NAC command writing the raw image to stdout
     filename: str
     mounted_rw: bool = False
+    block_device: bool = False  # readable in pieces with dd skip/count
 
 
 @dataclass
@@ -198,7 +199,8 @@ def parse_images(text: str) -> list[BackupImage]:
             size = _disk_size(sec, disk)
             if size:
                 images.append(BackupImage("emmc-boot", f"/dev/{disk}", disk, size,
-                                          f"dd if=/dev/{disk} bs=1M 2>/dev/null", f"{disk}.bin"))
+                                          f"dd if=/dev/{disk} bs=1M 2>/dev/null", f"{disk}.bin",
+                                          block_device=True))
             continue
         parts_.sort(key=lambda p: p[1])
         if parts_ and parts_[0][1] > 0:
@@ -211,7 +213,7 @@ def parse_images(text: str) -> list[BackupImage]:
             group = "emmc-boot" if num == "1" else f"emmc-p{num}"
             images.append(BackupImage(group, f"/dev/{name}", name, sectors * 512,
                                       f"dd if=/dev/{name} bs=1M 2>/dev/null", f"{name}.img",
-                                      name in rw_mounted))
+                                      name in rw_mounted, block_device=True))
     return images
 
 
@@ -378,7 +380,7 @@ def run_backup(ssh: NacSsh, groups: list[str] | tuple[str, ...], out_dir: Path |
         done_before += size
         total += size - image.size  # padbad dumps can differ slightly from the nominal size
         done_images[image.filename] = {
-            **{k: v for k, v in asdict(image).items() if k not in ("filename", "read_cmd")},
+            **{k: v for k, v in asdict(image).items() if k not in ("filename", "read_cmd", "block_device")},
             "size": size, "sha256": sha, "seconds": round(seconds, 1), "nac_notes": notes,
             "read_cmd": image.read_cmd,
         }
@@ -409,6 +411,8 @@ def _mb(n: float) -> str:
 def format_progress(p: Progress) -> str:
     pct = 100 * p.done / p.total if p.total else 100
     eta = time.strftime("%H:%M:%S", time.gmtime(p.eta)) if p.rate else "--:--:--"
+    if getattr(p, "verifying", False):
+        return f"{p.index}/{p.count} {p.image.name}: reading back from the USB drive to verify…"
     return (f"{p.index}/{p.count} {p.image.name}: {_mb(p.image_done)}/{_mb(p.image.size)}  "
             f"total {pct:.1f}%  {p.rate / 1e6:.1f} MB/s  ETA {eta}")
 
@@ -422,7 +426,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--list", action="store_true", help="show what can be backed up and exit")
     ap.add_argument("--group", action="append", help=f"group to back up (repeatable; default {' '.join(DEFAULT_GROUPS)})")
     ap.add_argument("--all", action="store_true", help="every group, including the large eMMC partitions")
-    ap.add_argument("--out", type=Path, help="backup folder (an existing one is resumed)")
+    ap.add_argument("--out", help="backup folder (an existing one is resumed); with --usb a "
+                                   "folder name on the drive")
+    ap.add_argument("--usb", nargs="?", const="", metavar="MOUNT",
+                    help="write to the USB drive plugged into the NAC (faster) instead of this PC")
     args = ap.parse_args(argv)
     ssh = NacSsh(args.host, args.port)
     try:
@@ -436,16 +443,24 @@ def main(argv: list[str] | None = None) -> int:
                     rw = "  (mounted rw)" if img.mounted_rw else ""
                     print(f"      {img.device:<22} {_mb(img.size):>10}  {img.name}{rw}")
             print("* = default")
+            from nac_manager.backup_usb import find_usb_drives
+            for d in find_usb_drives(ssh):
+                print(f"USB drive: {d.mount} ({d.device}, {d.fstype}, {_mb(d.free)} free"
+                      f"{', mounted read-only' if d.read_only else ''})")
             return 0
         groups = list(sizes) if args.all else (args.group or list(DEFAULT_GROUPS))
         unknown = [g for g in groups if g not in sizes]
         if unknown:
             print(f"error: unknown group(s): {', '.join(unknown)} (see --list)", file=sys.stderr)
             return 2
-        result = run_backup(ssh, groups, args.out,
-                            progress=lambda p: print("\r" + format_progress(p).ljust(110), end="",
-                                                     file=sys.stderr, flush=True),
-                            log=lambda m: print("\r" + m.ljust(110), file=sys.stderr, flush=True))
+        show = dict(progress=lambda p: print("\r" + format_progress(p).ljust(110), end="",
+                                             file=sys.stderr, flush=True),
+                    log=lambda m: print("\r" + m.ljust(110), file=sys.stderr, flush=True))
+        if args.usb is not None:
+            from nac_manager.backup_usb import run_usb_backup
+            result = run_usb_backup(ssh, groups, args.usb or None, args.out, **show)  # type: ignore[arg-type]
+        else:
+            result = run_backup(ssh, groups, Path(args.out) if args.out else None, **show)  # type: ignore[arg-type]
         print(f"\nBackup in {result.folder}: {len(result.saved)} saved, {len(result.skipped)} skipped, "
               f"{_mb(result.total_bytes)} in {result.seconds / 60:.1f} min")
         return 0

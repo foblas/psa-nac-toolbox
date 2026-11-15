@@ -36,6 +36,20 @@ normal path. UBI volumes and eMMC partitions that are mounted read-write are cop
 The link manages about 2-3 MB/s: the default set (~2 GB) takes ~15 minutes; the maps partition
 (p4, ~26 GB) takes hours.
 
+With a USB drive plugged into the NAC, the images can be written straight onto it instead
+(`--usb`, or "Save to the USB drive on the NAC" in the task) — the data then never crosses the
+network. The NAC mounts USB drives read-only; the drive is remounted read-write for the backup
+and read-only again afterwards. Each image is hashed while it is read, then read back from the
+drive (after dropping the page cache) and hashed again; only matching copies are kept. On FAT
+drives, images over 4 GiB are split into 2 GiB parts (`name.img.000`, `.001`, ...; join them with
+`cat` or `copy /b`). The backup goes into `nac-backup-<time>/` on the drive.
+
+```bash
+python -m nac_manager.backup --list               # also shows the USB drive(s) on the NAC
+python -m nac_manager.backup --usb                # default groups onto the USB drive
+python -m nac_manager.backup --usb --all --out nac-backup-<time>   # everything / resume
+```
+
 ## Quick Start
 
 ```bash

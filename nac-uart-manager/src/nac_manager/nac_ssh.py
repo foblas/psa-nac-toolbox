@@ -59,10 +59,11 @@ class NacSsh:
                 "-o", "StrictHostKeyChecking=no", "-o", f"UserKnownHostsFile={self.null_file(ssh)}",
                 "-o", "LogLevel=ERROR", self.target, command]
 
-    def run(self, command: str) -> bytes:
+    def run(self, command: str, input: bytes | None = None) -> bytes:
         argv = self.argv(command)
         try:
-            proc = subprocess.run(argv, capture_output=True, timeout=self.timeout)
+            proc = subprocess.run(argv, input=input if input is not None else b"",
+                                  capture_output=True, timeout=self.timeout)
         except subprocess.TimeoutExpired as e:
             raise SshError(f"ssh timed out after {self.timeout:.0f}s") from e
         if proc.returncode != 0:
@@ -70,8 +71,8 @@ class NacSsh:
             raise SshError(f"ssh {self.target} -p {self.port} failed ({proc.returncode}): {err}")
         return proc.stdout
 
-    def run_text(self, command: str) -> str:
-        return self.run(command).decode(errors="replace")
+    def run_text(self, command: str, input: bytes | None = None) -> str:
+        return self.run(command, input).decode(errors="replace")
 
     def popen(self, command: str) -> subprocess.Popen[bytes]:
         """Start a command for streaming its stdout (stderr is captured too)."""
