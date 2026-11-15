@@ -54,8 +54,10 @@ class Task:
     def needs_console(self) -> bool:
         return any(get_action_class(s.action_id).needs_console for s in self.steps)
 
-    def danger(self) -> DangerLevel:
-        levels = [get_action_class(s.action_id).danger for s in self.steps]
+    def danger(self, values: Params | None = None) -> DangerLevel:
+        """Highest risk of the steps (of those that run with *values*, if given)."""
+        steps = self.active_steps(values) if values is not None else self.steps
+        levels = [get_action_class(s.action_id).danger for s in steps]
         return max(levels, key=_DANGER_ORDER.index, default=DangerLevel.SAFE)
 
     def plans(self, values: Params, runner: CommandRunner) -> list[tuple[TaskStep, ActionPlan]]:
@@ -226,7 +228,11 @@ TASKS: list[Task] = [
             "Copy dropbearmulti to the NAC (the transfer port is opened for this PC only while "
             "copying), start the Dropbear SSH server (root, blank password), then allow the SSH "
             "port from this PC only. Everything lives in /tmp and is gone after a reboot; the "
-            "server and the SSH rule can be undone from the Journal."
+            "server and the SSH rule can be undone from the Journal.\n"
+            "Keep after reboot: the files go to /Data/mnt-wt/ssh instead, and a start-up script "
+            "opens the SSH port to ANY address and starts Dropbear at every boot (root, blank "
+            "password). That adds one boot hook to the read-only root filesystem the first time. "
+            "Undo with Remove permanent SSH."
         ),
         params=[
             ActionParam("local_path", "dropbearmulti binary on this PC", type="path"),
@@ -238,8 +244,14 @@ TASKS: list[Task] = [
                         required=False, default=9001),
             ActionParam("copy_binary", "Copy dropbearmulti to the NAC",
                         type="bool", required=False, default=True),
+            ActionParam("permanent", "Keep after reboot (starts at boot, SSH open to any address)",
+                        type="bool", required=False, default=False),
+            ActionParam("perm_interface", "Keep after reboot: only on interface (empty = any)",
+                        required=False, default=""),
         ],
         steps=[
+            TaskStep("ssh_storage", "Use /tmp/ssh, or /Data/mnt-wt/ssh when kept after reboot",
+                     params=lambda v: {"permanent": v.get("permanent", False)}),
             TaskStep(
                 "transfer_dropbear", "Copy dropbearmulti to /tmp/ssh",
                 params=lambda v: {
@@ -260,9 +272,33 @@ TASKS: list[Task] = [
                 "fw_add_port", "Allow SSH from this PC (stays open)",
                 params=lambda v: {"port": v["ssh_port"], "source_ip": v["source_ip"],
                                   "interface": v["interface"]},
+                when=lambda v: not v.get("permanent", False),
+            ),
+            TaskStep(
+                "ssh_permanent_install", "Open SSH to any address and start it at every boot",
+                params=lambda v: {"port": v["ssh_port"], "interface": v.get("perm_interface", "")},
+                when=lambda v: v.get("permanent", False),
             ),
         ],
         success_hint=lambda v: f"Connect with:  ssh -p {v['ssh_port']} root@{v['nac_ip']}",
+    ),
+    Task(
+        id="remove_ssh",
+        name="Remove permanent SSH",
+        category="Access",
+        description=(
+            "Undo 'Keep after reboot' of Enable SSH access: stop Dropbear, close the SSH port, "
+            "delete the start-up script and /Data/mnt-wt/ssh. SSH sessions that are open stay "
+            "until they end. The boot hook (nac-custom.service on the root filesystem) stays "
+            "unless you tick the option; it is needed by other start-up scripts in "
+            "/Data/mnt-wt/custom/start.d, if any."
+        ),
+        params=[
+            ActionParam("remove_hook", "Also remove the boot hook from the root filesystem",
+                        type="bool", required=False, default=False),
+        ],
+        steps=[TaskStep("ssh_permanent_remove", "Remove permanent SSH",
+                        params=lambda v: {"remove_hook": v.get("remove_hook", False)})],
     ),
     Task(
         id="read_file",

@@ -26,6 +26,9 @@ def list_serial_ports() -> list[dict[str, str]]:
 
 
 class SerialTransport(Transport):
+    # BusyBox's line editor on the console takes 1024 bytes per line
+    max_line = 1000
+
     def __init__(self, config: SerialConfig) -> None:
         self._config = config
         self._serial: serial.Serial | None = None

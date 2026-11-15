@@ -224,7 +224,7 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         values, errors = coerce_values(task, self._raw[task.id])
         if errors:
             return
-        danger = task.danger()
+        danger = task.danger(values)
         if danger in _NEEDS_CONFIRM:
             steps = "\n".join(f"  {i}. {s.label}" for i, s in enumerate(task.active_steps(values), 1))
             message = (

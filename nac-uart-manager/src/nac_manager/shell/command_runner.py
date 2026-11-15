@@ -156,7 +156,7 @@ class CommandRunner:
 
             self._transport.flush_input()
             start_time = last_data = time.monotonic()
-            self._transport.write(self._frame(command, nonce).encode())
+            self._transport.write(self._checked(self._frame(command, nonce)))
 
             buf = b""
             started = False
@@ -212,6 +212,14 @@ class CommandRunner:
                 timed_out=timed_out or aborted,
             )
 
+    def _checked(self, framed: str) -> bytes:
+        data = framed.encode()
+        limit = getattr(self._transport, "max_line", None)
+        if limit and len(data) > limit:
+            raise ValueError(f"Command too long for the console ({len(data)} > {limit} bytes): "
+                             f"{framed[:80]}...")
+        return data
+
     def _interrupt(self) -> None:
         interrupt = getattr(self._transport, "interrupt", None)
         if interrupt:
@@ -232,10 +240,11 @@ class CommandRunner:
         start_marker = f"__NACSTART_{nonce}__"
         end_marker = f"__NACEND_{nonce}__"
         framed = self._frame(command, nonce)
+        data = self._checked(framed)
 
         self._transport.flush_input()
         start_time = time.monotonic()
-        self._transport.write(framed.encode())
+        self._transport.write(data)
 
         # Read until we see the end marker
         end_pattern = f"{end_marker}_".encode()

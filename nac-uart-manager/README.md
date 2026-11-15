@@ -34,6 +34,27 @@ quickly). The Dashboard shows which way commands go ("Commands via SSH ..." / "C
   off their own connection. The Console tab is always the UART.
 - `use_ssh = false` under `[network]` keeps everything on the UART.
 
+## Permanent SSH (starts at every boot)
+
+Tasks → Enable SSH access with **Keep after reboot** puts Dropbear in `/Data/mnt-wt/ssh` (the
+NAC's writable flash) instead of `/tmp/ssh`, and starts it at every boot:
+
+- `/tmp/ssh` is linked to `/Data/mnt-wt/ssh`, so the bundled dropbearmulti (built with
+  `/tmp/ssh` paths), the session wrapper for GUI SCP clients and `/tmp/scp` work unchanged.
+  The host key stays the same across reboots.
+- `/Data/mnt-wt/custom/start.d/50-ssh.sh` opens the SSH port to **any address** (optionally
+  only on one interface), then starts Dropbear: root with a blank password.
+- The one change on the read-only root filesystem is the boot hook
+  `/etc/systemd/system/nac-custom.service` (+ its link in `lazy.target.wants`). It runs
+  `/Data/mnt-wt/custom/start.sh` after the NAC's own firewall is loaded, which starts every
+  `start.d/*.sh` in the background (logs in `/tmp/nac-custom/`). Custom services can add their
+  own scripts there. `touch /Data/mnt-wt/custom/disabled` skips them all at the next boot.
+- Tasks → Remove permanent SSH stops Dropbear, closes the port and deletes the files; the boot
+  hook stays unless that option is ticked.
+
+Commands sent over the serial console are limited to 1000 bytes (BusyBox's line editor cuts off
+longer lines and leaves the shell waiting); the runner refuses longer ones.
+
 ## SSH tools
 
 Both need Dropbear running on the NAC (Tasks → Enable SSH access); they don't need the UART connection.

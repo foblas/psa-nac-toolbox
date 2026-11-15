@@ -6,6 +6,10 @@ import abc
 
 
 class Transport(abc.ABC):
+    # Longest command line the far end accepts (None: no limit). A longer
+    # line would be cut off and leave the shell waiting for its rest.
+    max_line: int | None = None
+
     @abc.abstractmethod
     def open(self) -> None: ...
 

@@ -55,17 +55,26 @@ def test_enable_ssh_plan_and_copy_toggle(tmp_path):
     values, errors = coerce_values(task, raw)
     assert errors == {}
     plans = task.plans(values, _runner())
-    assert [s.action_id for s, _ in plans] == ["transfer_dropbear", "svc_dropbear", "fw_add_port"]
+    assert [s.action_id for s, _ in plans] == ["ssh_storage", "transfer_dropbear", "svc_dropbear", "fw_add_port"]
+    plans = plans[1:]
     fw_cmds = " ".join(plans[2][1].nac_commands)
     assert "--dport 2222" in fw_cmds and "192.168.100.3" in fw_cmds
     assert "-p 2222" in " ".join(plans[1][1].nac_commands)
     copy_cmds = " ".join(plans[0][1].nac_commands)
     assert "--dport 9001" in copy_cmds and "(during copy only)" in copy_cmds and "(closed after copy)" in copy_cmds
-    assert task.danger() == DangerLevel.MEDIUM
+    assert task.danger(values) == DangerLevel.MEDIUM
     assert "ssh -p 2222 root@192.168.100.29" in task.success_hint(values)
 
     values["copy_binary"] = False
-    assert [s.action_id for s in task.active_steps(values)] == ["svc_dropbear", "fw_add_port"]
+    assert [s.action_id for s in task.active_steps(values)] == ["ssh_storage", "svc_dropbear", "fw_add_port"]
+
+    # Keep after reboot: no IP-limited rule, the permanent install instead
+    values.update(copy_binary=True, permanent=True)
+    assert [s.action_id for s in task.active_steps(values)] == [
+        "ssh_storage", "transfer_dropbear", "svc_dropbear", "ssh_permanent_install"]
+    assert task.danger(values) == DangerLevel.HIGH
+    install = task.plans(values, _runner())[-1][1]
+    assert any("BLANK PASSWORD" in w and "any address" in w for w in install.warnings)
 
 
 def test_enable_ssh_missing_binary_is_a_form_error(tmp_path):
