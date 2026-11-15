@@ -30,3 +30,17 @@ def set_last_port(port: str) -> None:
     data = _load()
     data["last_port"] = port
     _save(data)
+
+
+def get_last_ssh() -> tuple[str, int | None]:
+    """(host, port) of the last SSH connection from the Dashboard."""
+    data = _load()
+    port = data.get("last_ssh_port")
+    return data.get("last_ssh_host", ""), int(port) if isinstance(port, int) else None
+
+
+def set_last_ssh(host: str, port: int) -> None:
+    data = _load()
+    data["last_ssh_host"] = host
+    data["last_ssh_port"] = int(port)
+    _save(data)

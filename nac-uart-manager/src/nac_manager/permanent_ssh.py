@@ -187,3 +187,40 @@ def remove_ssh_commands(lay: Layout = NAC) -> list[str]:
             "echo REMOVED",
         ]),
     ]
+
+
+# --- status ------------------------------------------------------------------------
+
+@dataclass
+class PermanentSshStatus:
+    installed: bool = False  # the start-up script is there
+    hook: bool = False  # nac-custom.service is installed and enabled
+    port: int | None = None
+    interface: str = ""
+
+    def describe(self) -> str:
+        if not self.installed:
+            return "not installed" + (" (boot hook installed)" if self.hook else "")
+        where = f"only on {self.interface}" if self.interface else "any address"
+        text = f"enabled, port {self.port or '?'}, {where}"
+        return text if self.hook else text + " - boot hook MISSING, won't start at boot"
+
+
+def status_command(lay: Layout = NAC) -> str:
+    d, c = shell_quote(lay.dropin), shell_quote(lay.conf)
+    return (f"[ -f {d} ] && echo PSSH_DROPIN; "
+            f"[ -f {shell_quote(lay.unit)} ] && [ -L {shell_quote(lay.wants)} ] && echo PSSH_HOOK; "
+            f"PORT=; IFACE=; if [ -f {c} ]; then . {c}; elif [ -f {d} ]; then "
+            f"eval \"$(grep -E '^(PORT|IFACE)=' {d})\"; fi; echo \"PSSH_PORT=$PORT\"; echo \"PSSH_IFACE=$IFACE\"")
+
+
+def parse_status(output: str) -> PermanentSshStatus:
+    lines = output.splitlines()
+    values = dict(line.split("=", 1) for line in lines if line.startswith(("PSSH_PORT=", "PSSH_IFACE=")))
+    port = values.get("PSSH_PORT", "").strip()
+    return PermanentSshStatus(
+        installed="PSSH_DROPIN" in lines,
+        hook="PSSH_HOOK" in lines,
+        port=int(port) if port.isdigit() else None,
+        interface=values.get("PSSH_IFACE", "").strip(),
+    )

@@ -33,6 +33,9 @@ quickly). The Dashboard shows which way commands go ("Commands via SSH ..." / "C
 - Firewall rule changes and starting Dropbear always run on the UART console, so they can't cut
   off their own connection. The Console tab is always the UART.
 - `use_ssh = false` under `[network]` keeps everything on the UART.
+- **Connect SSH** on the Dashboard connects without the UART at all (Dropbear must already be
+  running, e.g. permanent SSH). Everything then goes over SSH, with no fallback. The address
+  and port are remembered, like the COM port (`~/.nac-manager/settings.json`).
 
 ## Permanent SSH (starts at every boot)
 
@@ -49,6 +52,8 @@ NAC's writable flash) instead of `/tmp/ssh`, and starts it at every boot:
   `/Data/mnt-wt/custom/start.sh` after the NAC's own firewall is loaded, which starts every
   `start.d/*.sh` in the background (logs in `/tmp/nac-custom/`). Custom services can add their
   own scripts there. `touch /Data/mnt-wt/custom/disabled` skips them all at the next boot.
+- The Dashboard shows whether permanent SSH is installed (port, address, boot hook), and
+  Enable SSH access is unavailable while it is: remove it first to change it.
 - Tasks → Remove permanent SSH stops Dropbear, closes the port and deletes the files; the boot
   hook stays unless that option is ticked.
 

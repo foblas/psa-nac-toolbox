@@ -127,6 +127,8 @@ class HybridRunner:
         if not self._ssh:
             return "UART"
         why = f": {self.last_error}" if self.last_error else ""
+        if self._uart is None:
+            return f"nothing: SSH {self.ssh_target} unavailable{why}"
         return f"UART (SSH {self.ssh_target} unavailable{why})"
 
     # --- channel selection ---------------------------------------------------

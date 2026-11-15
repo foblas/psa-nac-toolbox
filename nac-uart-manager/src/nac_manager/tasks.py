@@ -47,6 +47,9 @@ class Task:
     validate: Callable[[Params], dict[str, str]] = lambda v: {}
     # Shown after a successful run, e.g. how to use what was set up
     success_hint: Callable[[Params], str] = lambda v: ""
+    # Why the task can't run on the NAC as it is now ("" = it can), given
+    # NACManager.task_state(), e.g. {"permanent_ssh": True}
+    unavailable: Callable[[dict[str, Any]], str] = lambda state: ""
 
     def active_steps(self, values: Params) -> list[TaskStep]:
         return [s for s in self.steps if s.when(values)]
@@ -281,6 +284,9 @@ TASKS: list[Task] = [
             ),
         ],
         success_hint=lambda v: f"Connect with:  ssh -p {v['ssh_port']} root@{v['nac_ip']}",
+        unavailable=lambda state: (
+            "Permanent SSH is installed: it starts at every boot already. To change it, run "
+            "Remove permanent SSH first." if state.get("permanent_ssh") else ""),
     ),
     Task(
         id="remove_ssh",

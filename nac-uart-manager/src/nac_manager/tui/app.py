@@ -202,6 +202,7 @@ class NACManagerApp(App):
         self.manager.open_journal()
         self.manager.set_log_callback(self._on_manager_log)
         self.manager.set_channel_callback(self._on_channel_change)
+        self.manager.set_state_callback(self._on_state_change)
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -246,6 +247,19 @@ class NACManagerApp(App):
         else:
             self.call_from_thread(show)
 
+    def _on_state_change(self) -> None:
+        def show() -> None:
+            for screen_type, method in ((DashboardScreen, "update_permanent_ssh"),
+                                        (TasksScreen, "refresh_availability")):
+                try:
+                    getattr(self.query_one(screen_type), method)()
+                except Exception:
+                    pass
+        if threading.get_ident() == self._thread_id:
+            show()
+        else:
+            self.call_from_thread(show)
+
     def _on_manager_log(self, msg: str, level: str) -> None:
         # Forward to dashboard log
         try:
@@ -258,7 +272,7 @@ class NACManagerApp(App):
         """Report a failed background worker instead of crashing the app."""
         error = worker.error
         if isinstance(error, (ConnectionError, SerialException, OSError)):
-            msg = f"{worker.name}: serial connection lost ({error}). Reconnect from the Dashboard."
+            msg = f"{worker.name}: connection to the NAC lost ({error}). Reconnect from the Dashboard."
             if self.manager.connected:
                 self.manager.disconnect()
             try:

@@ -12,11 +12,17 @@ from textual import work
 
 from nac_manager.tui.worker_errors import WorkerErrorMixin
 from nac_manager.app import NACManager
-from nac_manager.settings import get_last_port, set_last_port
+from nac_manager.settings import get_last_port, get_last_ssh, set_last_port, set_last_ssh
+from nac_manager.shell.quoting import validate_ip, validate_port
 from nac_manager.transports.serial_uart import list_serial_ports
 
 
 class DashboardScreen(WorkerErrorMixin, VerticalScroll):
+    DEFAULT_CSS = """
+    #ssh-port-input { width: 12; }
+    .conn-label { width: 8; }
+    """
+
     def __init__(self, manager: NACManager) -> None:
         super().__init__()
         self.manager = manager
@@ -30,15 +36,24 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
         select_kwargs: dict = {"id": "port-select", "prompt": "Select COM port"}
         if last_port in available_devices:
             select_kwargs["value"] = last_port
+        last_host, last_ssh_port = get_last_ssh()
+        net = self.manager.config.network
         with Horizontal():
+            yield Label("UART", classes="conn-label")
             yield Select(options, **select_kwargs)
             yield Input(placeholder="Baud rate", value=str(self.manager.config.serial.baud), id="baud-input")
             yield Button("Connect", id="btn-connect", variant="primary")
-            yield Button("Disconnect", id="btn-disconnect", variant="error", disabled=True)
             yield Button("Refresh Ports", id="btn-refresh-ports")
+        with Horizontal():
+            yield Label("SSH", classes="conn-label")
+            yield Input(placeholder="NAC IP address", value=last_host or net.nac_ip, id="ssh-host-input")
+            yield Input(placeholder="Port", value=str(last_ssh_port or net.ssh_port), id="ssh-port-input")
+            yield Button("Connect SSH", id="btn-connect-ssh", variant="primary")
+            yield Button("Disconnect", id="btn-disconnect", variant="error", disabled=True)
 
         yield Static("", id="connection-status")
         yield Static("", id="channel-status")
+        yield Static("", id="pssh-status")
 
         yield Static("Device Information", classes="section-title")
         yield Static("Not connected", id="info-content")
@@ -47,10 +62,11 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
         yield RichLog(id="activity-log", wrap=True, markup=True, max_lines=500)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "btn-connect":
+        if event.button.id in ("btn-connect", "btn-connect-ssh"):
             # Prevent a second connect while this one is still in progress
-            event.button.disabled = True
-            self._do_connect()
+            self._update_buttons(True)
+            self.query_one("#btn-disconnect", Button).disabled = True
+            self._do_connect(ssh=event.button.id == "btn-connect-ssh")
         elif event.button.id == "btn-disconnect":
             self._do_disconnect()
         elif event.button.id == "btn-refresh-ports":
@@ -64,47 +80,65 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
         )
 
     @work(thread=True, exit_on_error=False)
-    def _do_connect(self) -> None:
+    def _do_connect(self, ssh: bool = False) -> None:
         try:
-            self._connect_and_discover()
+            self._connect_and_discover(ssh)
         finally:
-            if not self.manager.connected:
-                self.app.call_from_thread(self._update_buttons, False)
+            self.app.call_from_thread(self._update_buttons, self.manager.connected)
 
-    def _connect_and_discover(self) -> None:
+    def _connect_uart(self) -> str | None:
+        """Open the serial console; the connection's label, or None."""
         select = self.query_one("#port-select", Select)
         baud_input = self.query_one("#baud-input", Input)
         port = str(select.value) if select.value and select.value != Select.BLANK else ""
         if not port:
             self.add_log("Select a COM port first", "warning")
-            return
-
+            return None
         try:
             self.manager.config.serial.baud = int(baud_input.value)
         except ValueError:
             self.add_log("Invalid baud rate", "error")
-            return
-
-        status = self.query_one("#connection-status", Static)
-        self.app.call_from_thread(status.update, f"Connecting to {port}...")
-
-        try:
-            ok = self.manager.connect(port)
-        except Exception as e:
-            self.app.call_from_thread(status.update, "Connection failed")
-            self.add_log(f"Connection error: {e}", "error")
-            return
-
-        if not ok:
-            self.app.call_from_thread(status.update, "Connection failed")
+            return None
+        self._status(f"Connecting to {port}...")
+        if not self.manager.connect(port):
             self.add_log(f"Could not connect to {port}", "error")
+            return None
+        set_last_port(port)
+        return port
+
+    def _connect_ssh(self) -> str | None:
+        host = self.query_one("#ssh-host-input", Input).value.strip()
+        port_text = self.query_one("#ssh-port-input", Input).value.strip()
+        try:
+            host = validate_ip(host)
+            port = validate_port(int(port_text))
+        except ValueError:
+            self.add_log("Enter the NAC's IP address and the SSH port", "warning")
+            return None
+        self._status(f"Connecting to {host}:{port} over SSH...")
+        if not self.manager.connect_ssh(host, port):
+            self.add_log(f"Could not connect over SSH to {host}:{port}. Is Dropbear running, "
+                         "and the port open in the NAC's firewall?", "error")
+            return None
+        set_last_ssh(host, port)
+        return f"SSH {host}:{port}"
+
+    def _status(self, text: str) -> None:
+        self.app.call_from_thread(self.query_one("#connection-status", Static).update, escape(text))
+
+    def _connect_and_discover(self, ssh: bool = False) -> None:
+        try:
+            label = self._connect_ssh() if ssh else self._connect_uart()
+        except Exception as e:
+            self.add_log(f"Connection error: {e}", "error")
+            label = None
+        if not label:
+            self._status("Connection failed")
             return
 
-        self.app.call_from_thread(status.update, f"Connected: {port}")
-        self.app.call_from_thread(self._update_buttons, True)
-        self.app.sub_title = f"Connected: {port}"
+        self._status(f"Connected: {label}")
+        self.app.sub_title = f"Connected: {label}"
         self.app.call_from_thread(self.set_channel, self.manager.channel_description())
-        set_last_port(port)
 
         try:
             info = self.manager.discover_device()
@@ -120,12 +154,20 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
         except Exception as e:
             self.add_log(f"Journal check failed: {e}", "error")
 
+    def update_permanent_ssh(self) -> None:
+        """Show whether permanent SSH is installed on the NAC (main thread)."""
+        st = self.manager.permanent_ssh
+        text = "" if st is None else f"Permanent SSH: {st.describe()}"
+        color = "green" if st and st.installed and st.hook else ("yellow" if st and st.installed else "")
+        widget = self.query_one("#pssh-status", Static)
+        widget.update(f"[{color}]{escape(text)}[/]" if color else escape(text))
+
     def set_channel(self, description: str) -> None:
         """Show where commands go: SSH or the UART (main thread)."""
         self.query_one("#channel-status", Static).update(escape(f"Commands via {description}"))
         if self.manager.connected:
             via = "SSH" if self.manager.channel == "ssh" else "UART"
-            self.app.sub_title = f"Connected: {self.manager.config.serial.port} · commands via {via}"
+            self.app.sub_title = f"Connected: {self.manager.connection_label()} · commands via {via}"
 
     def _do_disconnect(self) -> None:
         self.manager.disconnect()
@@ -136,6 +178,7 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
         status = self.query_one("#connection-status", Static)
         status.update("Disconnected")
         self.query_one("#channel-status", Static).update("")
+        self.query_one("#pssh-status", Static).update("")
         self._update_buttons(False)
         self.app.sub_title = "Disconnected"
         info = self.query_one("#info-content", Static)
@@ -143,6 +186,7 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
 
     def _update_buttons(self, connected: bool) -> None:
         self.query_one("#btn-connect", Button).disabled = connected
+        self.query_one("#btn-connect-ssh", Button).disabled = connected
         self.query_one("#btn-disconnect", Button).disabled = not connected
 
     def _update_device_info(self) -> None:

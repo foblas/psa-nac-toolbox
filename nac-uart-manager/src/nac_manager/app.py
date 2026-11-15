@@ -23,6 +23,7 @@ from nac_manager.models import (
 from nac_manager.shell.command_runner import CommandRunner
 from nac_manager.shell.discovery import DeviceDiscovery
 from nac_manager.shell.hybrid_runner import SSH, HybridRunner
+from nac_manager.permanent_ssh import PermanentSshStatus, parse_status, status_command
 from nac_manager.transports.base import Transport
 from nac_manager.transports.serial_uart import SerialTransport
 
@@ -61,10 +62,34 @@ class NACManager:
         self._managed_rules: list[ManagedFirewallRule] = []
         self._on_log: Callable[[str, str], None] | None = None
         self._on_channel: Callable[[str], None] | None = None
+        self._on_state: Callable[[], None] | None = None
+        self._permanent_ssh: PermanentSshStatus | None = None
 
     @property
     def connected(self) -> bool:
-        return self._transport is not None and self._transport.is_open()
+        """Connected over the UART, or over SSH alone (connect_ssh)."""
+        if self._transport is not None:
+            return self._transport.is_open()
+        return self._runner is not None and self._runner.channel == SSH
+
+    @property
+    def ssh_only(self) -> bool:
+        return self._runner is not None and self._runner.uart is None
+
+    def connection_label(self) -> str:
+        if self.ssh_only and self._runner:
+            return f"SSH {self._runner.ssh_target}"
+        return self.config.serial.port
+
+    @property
+    def permanent_ssh(self) -> PermanentSshStatus | None:
+        """Permanent SSH on the NAC (None: not checked yet / not connected)."""
+        return self._permanent_ssh
+
+    def task_state(self) -> dict[str, Any]:
+        """What Task.unavailable() looks at."""
+        st = self._permanent_ssh
+        return {"permanent_ssh": bool(st and st.installed)}
 
     @property
     def runner(self) -> HybridRunner | None:
@@ -94,6 +119,24 @@ class NACManager:
     def set_log_callback(self, cb: Callable[[str, str], None]) -> None:
         self._on_log = cb
 
+    def set_state_callback(self, cb: Callable[[], None]) -> None:
+        """*cb()* is called when the NAC's known state changes (permanent SSH)."""
+        self._on_state = cb
+
+    def refresh_permanent_ssh(self) -> PermanentSshStatus | None:
+        if not self._runner:
+            self._permanent_ssh = None
+        else:
+            try:
+                r = self._runner.run(status_command(), timeout=10.0)
+                self._permanent_ssh = parse_status(r.stdout) if r.exit_code is not None else None
+            except (ConnectionError, OSError, ValueError) as e:
+                self._log(f"Could not check permanent SSH: {e}", "warning")
+                self._permanent_ssh = None
+        if self._on_state:
+            self._on_state()
+        return self._permanent_ssh
+
     def set_channel_callback(self, cb: Callable[[str], None]) -> None:
         """*cb(description)* is called when commands switch between SSH and UART."""
         self._on_channel = cb
@@ -117,6 +160,8 @@ class NACManager:
         """Point the runner at the NAC's SSH server and try it. True if in use."""
         if not self._runner:
             return False
+        if self.ssh_only:  # connected to an address the user chose: keep it
+            return self._runner.probe()
         net = self.config.network
         host = ""
         if net.use_ssh:
@@ -166,13 +211,29 @@ class NACManager:
             self._runner = None
             return False
 
+    def connect_ssh(self, host: str, port: int) -> bool:
+        """Connect over SSH alone (Dropbear must be running), without the UART.
+        Everything runs over SSH then; there is no fallback."""
+        self.disconnect()
+        runner = HybridRunner(None, on_change=self._channel_changed)
+        runner.configure_ssh(host, int(port))
+        if not runner.probe():
+            self._log(f"SSH connection to {host}:{port} failed: {runner.last_error or 'no answer'}", "error")
+            runner.close()
+            return False
+        self._runner = runner
+        return True
+
     def disconnect(self) -> None:
+        was = self.connected
         if self._runner:
             self._runner.close()
+        self._runner = None
+        self._permanent_ssh = None
         if self._transport:
             self._transport.close()
             self._transport = None
-            self._runner = None
+        if was:
             self._log("Disconnected")
 
     def discover_device(self) -> DeviceInfo | None:
@@ -185,6 +246,7 @@ class NACManager:
         self._log(f"Device: {self._device_info.hostname} ({self._device_info.kernel[:60]}...)")
         if self._runner.channel != SSH:
             self.setup_ssh()
+        self.refresh_permanent_ssh()
         return self._device_info
 
     def list_available_actions(self) -> list[dict[str, str]]:
@@ -252,6 +314,8 @@ class NACManager:
         if action.id == "svc_dropbear" and entry.resources.get("port"):
             self.config.network.ssh_port = int(entry.resources["port"])
         self.setup_ssh()
+        if action.id.startswith("ssh_permanent") or action.id == "ssh_storage":
+            self.refresh_permanent_ssh()
 
     def undo_action(self, journal_id: str) -> JournalEntry | None:
         entry = self._journal.get(journal_id)
@@ -272,6 +336,8 @@ class NACManager:
 
         self._journal.save(entry)
         self._log(f"Undo {entry.action_name}: {entry.status.value}")
+        if entry.action_name.startswith("ssh_permanent"):
+            self.refresh_permanent_ssh()
         return entry
 
     def get_unfinished_entries(self) -> list[JournalEntry]:

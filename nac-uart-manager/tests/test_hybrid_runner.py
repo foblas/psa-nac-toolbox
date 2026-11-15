@@ -202,3 +202,29 @@ def test_upload_goes_over_ssh_only_while_it_works(setup, tmp_path):
     ssh.up = False
     runner._ssh_runner.transport.close()
     assert runner.upload(target, b"x\n") is False
+
+
+def test_manager_connects_over_ssh_alone_and_checks_permanent_ssh(monkeypatch, tmp_path):
+    from nac_manager.app import NACManager
+    from nac_manager.config import AppConfig
+
+    ssh = LocalSsh()
+    monkeypatch.setattr(hybrid_runner, "NacSsh", lambda host, port, timeout=10.0: ssh)
+    cfg = AppConfig()
+    cfg.journal.path = str(tmp_path / "j.db")
+    m = NACManager(cfg)
+    states = []
+    m.set_state_callback(lambda: states.append(m.permanent_ssh))
+    assert m.connect_ssh("192.168.100.29", 2222)
+    try:
+        assert m.connected and m.ssh_only and m.connection_label() == "SSH root@local:2222"
+        assert m.setup_ssh()  # SSH-only: keeps the chosen address
+        st = m.refresh_permanent_ssh()  # nothing installed in this local "NAC"
+        assert st is not None and not st.installed and states == [st]
+        assert m.task_state() == {"permanent_ssh": False}
+    finally:
+        m.disconnect()
+    assert not m.connected and m.permanent_ssh is None
+
+    ssh.up = False
+    assert not m.connect_ssh("192.168.100.29", 2222) and not m.connected

@@ -270,3 +270,27 @@ def test_root_rw_reports_failure_and_never_exits():
     assert ps.root_rc("x\nROOTFS_RC=0\n") == 0 and ps.root_rc("nothing") is None
     cmd = ps.on_root_rw("false")
     assert "exit" not in cmd and cmd.endswith("echo ROOTFS_RC=$rc")
+
+
+def test_status_parsing_and_enable_task_blocked_while_installed():
+    from nac_manager.tasks import get_task
+    st = ps.parse_status("PSSH_DROPIN\nPSSH_HOOK\nPSSH_PORT=2222\nPSSH_IFACE=\n")
+    assert st.installed and st.hook and st.port == 2222 and st.describe() == "enabled, port 2222, any address"
+    assert "MISSING" in ps.parse_status("PSSH_DROPIN\nPSSH_PORT=2200\nPSSH_IFACE=wlan0\n").describe()
+    assert ps.parse_status("PSSH_PORT=\nPSSH_IFACE=\n").describe() == "not installed"
+    enable = get_task("enable_ssh")
+    assert "Remove permanent SSH" in enable.unavailable({"permanent_ssh": True})
+    assert enable.unavailable({"permanent_ssh": False}) == ""
+    assert get_task("remove_ssh").unavailable({"permanent_ssh": True}) == ""
+
+
+@needs_sh
+def test_status_command_on_the_fake_nac(nac):
+    lay = ps.NAC
+    assert not ps.parse_status(nac.sh(ps.status_command())).installed
+    nac.path(lay.start_d).mkdir(parents=True)
+    nac.path(lay.persist).mkdir(parents=True)
+    rf.copy(nac, lay.dropin, rf.read(lay.dropin), "755")
+    rf.copy(nac, lay.conf, ps.ssh_conf(2200, "wlan0"))
+    st = ps.parse_status(nac.sh(ps.status_command()))
+    assert st.installed and not st.hook and st.port == 2200 and st.interface == "wlan0"

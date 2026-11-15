@@ -99,7 +99,7 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
                 if t.category != category:
                     category = t.category
                     options.append(Option(Text(category, style="bold"), disabled=True))
-                options.append(Option(f"  {t.name}", id=t.id))
+                options.append(Option(self._prompt(t), id=t.id))
             yield OptionList(*options, id="task-list")
         with Vertical(id="task-main"):
             with VerticalScroll(id="task-detail"):
@@ -113,6 +113,21 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
                 yield Button("Stop", id="btn-task-stop", variant="error", disabled=True)
                 yield Static("", id="task-run-status")
             yield RichLog(id="task-output", wrap=True, markup=True, max_lines=2000)
+
+    def _unavailable(self, task: Task) -> str:
+        return task.unavailable(self.manager.task_state())
+
+    def _prompt(self, task: Task) -> Text | str:
+        if self._unavailable(task):
+            return Text(f"  {task.name} (n/a)", style="dim")
+        return f"  {task.name}"
+
+    def refresh_availability(self) -> None:
+        """The NAC's state changed (e.g. permanent SSH): update the list and form."""
+        option_list = self.query_one("#task-list", OptionList)
+        for t in TASKS:
+            option_list.replace_option_prompt(t.id, self._prompt(t))
+        self._update_plan()
 
     def on_mount(self) -> None:
         option_list = self.query_one("#task-list", OptionList)
@@ -185,6 +200,11 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
 
         plan_widget = self.query_one("#task-plan", Static)
         run_btn = self.query_one("#btn-task-run", Button)
+        blocked = self._unavailable(task)
+        if blocked:
+            plan_widget.update(f"[yellow]Not available: {escape(blocked)}[/]")
+            run_btn.disabled = True
+            return
         if errors:
             plan_widget.update("[yellow]Fill in the highlighted fields to see the plan.[/]")
             run_btn.disabled = True
@@ -218,6 +238,10 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             return
         task = self._current
         status = self.query_one("#task-run-status", Static)
+        blocked = self._unavailable(task)
+        if blocked:
+            status.update(f"[yellow]{escape(blocked)}[/]")
+            return
         if task.needs_console() and not self.manager.connected:
             status.update("[red]Not connected. Connect on the Dashboard first.[/]")
             return
