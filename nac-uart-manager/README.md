@@ -16,6 +16,7 @@ A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC he
 - **Journal** — SQLite-backed operation log with timestamps, commands, undo metadata, and export
 - **CLI Mode** — `--no-tui` for scripted use: `nac-manager action list`, `nac-manager action run`, etc.
 - **Monitor** (F9) — live CPU per core, memory, swap, CPU temperature, network rates, filesystems and a sortable, filterable process list (CPU %, memory, threads, state); samples every 2 s over SSH, every 5 s or more over the UART
+- **Live view & remote touch** (over SSH) — the NAC's screen in your browser, updated as it changes; clicks and drags on it are touches on the NAC (Tasks → Live view & remote touch, or `nac-liveview`)
 - **Screenshot** (over SSH) — save what a NAC display shows as PNG (Tasks → Take a screenshot, or `nac-screenshot`)
 - **Firmware backup** (over SSH) — raw NAND, UBI volumes and eMMC partitions, each SHA-256 verified end to end, resumable (Tasks → Back up firmware, or `nac-backup`)
 
@@ -78,10 +79,20 @@ Both need Dropbear running on the NAC (Tasks → Enable SSH access); they don't 
 ```bash
 python -m nac_manager.screenshot                  # main display -> screenshots/
 python -m nac_manager.screenshot --fb 2 --every 5 # second display, every 5 s
+python -m nac_manager.liveview                    # live view + remote touch -> http://127.0.0.1:8765/
 python -m nac_manager.backup --list               # what can be backed up, sizes
 python -m nac_manager.backup                      # NAND + UBI volumes + eMMC boot areas/p1 -> backups/nac-<time>/
 python -m nac_manager.backup --group emmc-p2 --out backups/nac-<time>   # add to / resume a backup
 ```
+
+The live view runs a small helper (`liveview_agent.sh`) on the NAC over one SSH session. Each
+round it checksums the screen in 24 horizontal bands (~0.25 s) and sends only the bands that
+changed, so a still screen costs almost nothing. Compressing on the NAC is the slow part: a full
+1920x720 repaint takes a few seconds. Touches are written to `/dev/input/event0`, the touchscreen
+device the Wayland compositor reads, as multi-touch events. The touch driver (`lvds_ts.ko`) uses
+0..799 on both axes, stretched over the screen. Each touch is held for at least 80 ms, because the
+NAC ignores shorter ones. The NAC has no Linux keyboard device: its buttons come from the vehicle
+microcontroller (`/dev/vuc_key`), so keys can't be sent yet.
 
 A backup folder holds one image per device, `manifest.json` (sizes, SHA-256, NAC warnings such as
 ECC errors), `SHA256SUMS` (check with `sha256sum -c SHA256SUMS`) and `info.txt` (partition tables,

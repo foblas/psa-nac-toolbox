@@ -180,6 +180,29 @@ TASKS: list[Task] = [
         read_only=True,
     ),
     Task(
+        id="live_view",
+        name="Live view & remote touch",
+        category="Diagnostics",
+        description=(
+            "Show a NAC display in your browser, refreshed as it changes, until Stop. Clicks and "
+            "drags on the main display (framebuffer 0) are sent to the NAC as touches, like a "
+            "finger on the screen. Only the parts of the screen that change are sent: a still "
+            "screen costs almost nothing, a full repaint takes a few seconds. Uses SSH (run "
+            "Enable SSH access first). The page is only reachable from this PC."
+        ),
+        params=[
+            _P_NAC_IP,
+            ActionParam("ssh_port", "SSH port", type="int", required=False, default=2222),
+            ActionParam("fb", "Framebuffer (0 = main display, with touch)", type="int", required=False,
+                        default=0),
+            ActionParam("web_port", "Web page port on this PC", type="int", required=False, default=8765),
+            ActionParam("open_browser", "Open it in the browser", type="bool", required=False, default=True),
+        ],
+        steps=[TaskStep("live_view", "Live view",
+                        params=lambda v: {k: v[k] for k in ("nac_ip", "ssh_port", "fb", "web_port",
+                                                            "open_browser")})],
+    ),
+    Task(
         id="screenshot",
         name="Take a screenshot",
         category="Diagnostics",
