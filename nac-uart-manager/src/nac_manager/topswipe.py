@@ -1,0 +1,163 @@
+"""Swipe volume (nac-topswipe): drag along the top bar of the NAC's screen to
+change the volume. The program is nac_src/topswipe/ (C, runs on the NAC);
+this module knows its settings file and how to install, configure and stop it.
+
+On the NAC:
+    /Data/mnt-wt/custom/bin/nac-topswipe          the program
+    /Data/mnt-wt/custom/start.d/70-topswipe.sh    starts it at every boot
+    /Data/mnt-wt/custom/etc/topswipe.conf         its settings (KEY=value)
+    /tmp/nac-topswipe.pid                          pid of the running program
+    /tmp/nac-custom/70-topswipe.log                its log (after a boot)
+
+The settings, their defaults and limits match nac_src/topswipe/gesture.c;
+tests/test_topswipe.py checks the two stay in step.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, fields
+
+from nac_manager.shell.quoting import shell_quote
+
+BIN = "/Data/mnt-wt/custom/bin/nac-topswipe"
+START = "/Data/mnt-wt/custom/start.d/70-topswipe.sh"
+CONF = "/Data/mnt-wt/custom/etc/topswipe.conf"
+PIDFILE = "/tmp/nac-topswipe.pid"
+LOG = "/tmp/nac-custom/70-topswipe.log"
+
+SCREEN_W, SCREEN_H = 1920, 720
+
+
+@dataclass
+class Setting:
+    key: str
+    default: int | str
+    lo: int = 0
+    hi: int = 0
+    help: str = ""
+
+
+# Same keys, defaults and ranges as nac_src/topswipe/gesture.c
+SETTINGS = [
+    Setting("ENABLED", 1, 0, 1, "0 = ignore all gestures (and don't start at boot)"),
+    Setting("ZONE_X0", 0, 0, SCREEN_W - 1, "area where a drag must start, screen pixels"),
+    Setting("ZONE_X1", 1700, 1, SCREEN_W, "right edge (exclusive): the clock is left alone"),
+    Setting("ZONE_Y0", 0, 0, SCREEN_H - 1, ""),
+    Setting("ZONE_Y1", 85, 1, SCREEN_H, "bottom edge (exclusive): the top bar"),
+    Setting("AXIS", "x", help="x = drag left/right, y = drag up/down"),
+    Setting("INVERT", 0, 0, 1, "1 = swap the directions"),
+    Setting("STEP_PX", 80, 5, 1000, "movement per volume step"),
+    Setting("DEADZONE_PX", 20, 0, 500, "movement ignored before the first step"),
+    Setting("MAX_STEPS", 3, 1, 20, "cap per touch report, so a fast flick can't jump too far"),
+    Setting("SINK", 1, 1, 65535, "AudioManager sink: 1 = main volume"),
+]
+BY_KEY = {s.key: s for s in SETTINGS}
+
+
+@dataclass
+class TopswipeSettings:
+    ENABLED: int = 1
+    ZONE_X0: int = 0
+    ZONE_X1: int = 1700
+    ZONE_Y0: int = 0
+    ZONE_Y1: int = 85
+    AXIS: str = "x"
+    INVERT: int = 0
+    STEP_PX: int = 80
+    DEADZONE_PX: int = 20
+    MAX_STEPS: int = 3
+    SINK: int = 1
+
+    def errors(self) -> dict[str, str]:
+        """{key: problem} for values the program would reject."""
+        errs: dict[str, str] = {}
+        for f in fields(self):
+            s = BY_KEY[f.name]
+            v = getattr(self, f.name)
+            if f.name == "AXIS":
+                if v not in ("x", "y"):
+                    errs[f.name] = "x or y"
+            elif not isinstance(v, int) or not s.lo <= v <= s.hi:
+                errs[f.name] = f"{s.lo}..{s.hi}"
+        if not errs.get("ZONE_X0") and not errs.get("ZONE_X1") and self.ZONE_X0 >= self.ZONE_X1:
+            errs["ZONE_X1"] = "must be greater than ZONE_X0"
+        if not errs.get("ZONE_Y0") and not errs.get("ZONE_Y1") and self.ZONE_Y0 >= self.ZONE_Y1:
+            errs["ZONE_Y1"] = "must be greater than ZONE_Y0"
+        return errs
+
+
+def render_conf(s: TopswipeSettings) -> bytes:
+    """The settings file, with a comment per setting."""
+    lines = [
+        "# nac-topswipe settings: change the volume by dragging along the top bar.",
+        "# Screen pixels (1920x720). A drag must start inside the zone; taps do nothing.",
+        "# Re-read without a restart: kill -HUP $(cat /tmp/nac-topswipe.pid)",
+        "# Written by nac-uart-manager (Tasks > Swipe volume: settings); edits by hand are fine.",
+        "",
+    ]
+    for f in fields(s):
+        help_ = BY_KEY[f.name].help
+        line = f"{f.name}={getattr(s, f.name)}"
+        lines.append(f"{line:<18} # {help_}" if help_ else line)
+    return ("\n".join(lines) + "\n").encode()
+
+
+def parse_conf(text: str) -> TopswipeSettings:
+    """Read a settings file the way the program does: unknown keys and invalid
+    values are ignored (the defaults stay)."""
+    s = TopswipeSettings()
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if "=" not in line:
+            continue
+        key, value = (p.strip().strip("\"'") for p in line.split("=", 1))
+        if key not in BY_KEY:
+            continue
+        if key == "AXIS":
+            if value in ("x", "y"):
+                s.AXIS = value
+            continue
+        try:
+            v = int(value)
+        except ValueError:
+            continue
+        if BY_KEY[key].lo <= v <= BY_KEY[key].hi:
+            setattr(s, key, v)
+    return s
+
+
+# --- commands run on the NAC ---------------------------------------------------------
+
+def status_command() -> str:
+    """Prints TS_RUNNING=<pid> or TS_STOPPED, TS_INSTALLED if the program is there."""
+    p = shell_quote(PIDFILE)
+    return (f"[ -x {shell_quote(BIN)} ] && echo TS_INSTALLED; "
+            f"pid=$(cat {p} 2>/dev/null); "
+            'if [ -n "$pid" ] && grep -q nac-topswipe /proc/$pid/cmdline 2>/dev/null; '
+            'then echo "TS_RUNNING=$pid"; else echo TS_STOPPED; fi')
+
+
+def start_command() -> str:
+    """Start it now the way the boot does (detached, output to the boot log)."""
+    return (f"mkdir -p /tmp/nac-custom && setsid sh {shell_quote(START)} > {shell_quote(LOG)} 2>&1 "
+            "< /dev/null & sleep 1; " + status_command())
+
+
+def reload_command() -> str:
+    p = shell_quote(PIDFILE)
+    return (f"pid=$(cat {p} 2>/dev/null); "
+            'if [ -n "$pid" ] && grep -q nac-topswipe /proc/$pid/cmdline 2>/dev/null; '
+            'then kill -HUP $pid && echo TS_RELOADED; else echo TS_NOT_RUNNING; fi')
+
+
+def stop_command() -> str:
+    p = shell_quote(PIDFILE)
+    return (f"pid=$(cat {p} 2>/dev/null); "
+            'if [ -n "$pid" ] && grep -q nac-topswipe /proc/$pid/cmdline 2>/dev/null; '
+            'then kill $pid; sleep 1; echo "TS_STOPPED_PID=$pid"; fi; '
+            f"rm -f {p}")
+
+
+def remove_command(keep_settings: bool = True) -> str:
+    files = [BIN, START] + ([] if keep_settings else [CONF])
+    return f"rm -f {' '.join(shell_quote(f) for f in files)} {shell_quote(START)}.bak; echo TS_REMOVED"

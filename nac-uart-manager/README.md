@@ -17,6 +17,8 @@ A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC he
 - **CLI Mode** — `--no-tui` for scripted use: `nac-manager action list`, `nac-manager action run`, etc.
 - **Monitor** (F9) — live CPU per core, memory, swap, CPU temperature, network rates, filesystems and a sortable, filterable process list (CPU %, memory, threads, state); samples every 2 s over SSH, every 5 s or more over the UART
 - **Live view & remote touch** (over SSH) — the NAC's screen in your browser, updated as it changes; clicks and drags on it are touches on the NAC (Tasks → Live view & remote touch, or `nac-liveview`)
+- **Swipe volume** — drag along the top bar of the NAC's screen to change the volume; a small C program on the NAC (`nac_src/topswipe`), configurable through `/Data/mnt-wt/custom/etc/topswipe.conf` (Tasks → Custom → Swipe volume)
+- **Programs for the NAC** — C sources in `nac_src/`, cross-compiled on a Linux build machine by `tools/build_nac.py` (see [nac_src/BUILD.md](nac_src/BUILD.md))
 - **Screenshot** (over SSH) — save what a NAC display shows as PNG (Tasks → Take a screenshot, or `nac-screenshot`)
 - **Firmware backup** (over SSH) — raw NAND, UBI volumes and eMMC partitions, each SHA-256 verified end to end, resumable (Tasks → Back up firmware, or `nac-backup`)
 

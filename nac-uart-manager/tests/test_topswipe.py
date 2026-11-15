@@ -1,0 +1,100 @@
+"""Swipe volume: the Python side of the settings agrees with the C program,
+the settings file round-trips, and the start-up script honours ENABLED."""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from nac_manager import remote_files as rf
+from nac_manager import topswipe as ts
+
+ROOT = Path(__file__).resolve().parents[1]
+GESTURE_C = (ROOT / "nac_src" / "topswipe" / "gesture.c").read_text()
+SH = shutil.which("sh")
+
+
+def test_defaults_match_the_c_program():
+    body = GESTURE_C.split("void ts_config_defaults", 1)[1].split("}", 1)[0]
+    c_defaults = dict(re.findall(r"c->(\w+) = '?(\w+)'?;", body))
+    s = ts.TopswipeSettings()
+    for key, value in c_defaults.items():
+        assert str(getattr(s, key.upper())) == value, key
+
+
+def test_ranges_match_the_c_program():
+    c_ranges = {k: (int(lo), int(hi)) for k, lo, hi in
+                re.findall(r'\{"(\w+)", (\d+), (\w+(?: - 1)?), FIELD', GESTURE_C.replace("SCREEN_W - 1", "1919")
+                           .replace("SCREEN_H - 1", "719").replace("SCREEN_W", "1920").replace("SCREEN_H", "720"))}
+    assert c_ranges, "no ranges found in gesture.c"
+    for key, (lo, hi) in c_ranges.items():
+        s = ts.BY_KEY[key]
+        assert (s.lo, s.hi) == (lo, hi), key
+    assert set(c_ranges) | {"AXIS"} == set(ts.BY_KEY)
+
+
+def test_repo_default_file_is_the_rendered_defaults():
+    assert rf.read(ts.CONF) == ts.render_conf(ts.TopswipeSettings())
+
+
+def test_render_and_parse_round_trip():
+    s = ts.TopswipeSettings(AXIS="y", ZONE_X0=0, ZONE_X1=320, ZONE_Y0=200, ZONE_Y1=620, STEP_PX=60, INVERT=1)
+    assert ts.parse_conf(ts.render_conf(s).decode()) == s
+    # like the program: invalid values and unknown keys leave the defaults
+    p = ts.parse_conf("STEP_PX=0\nAXIS=z\nCOLOUR=1\nSINK=abc\nMAX_STEPS = 5 # five\n")
+    assert p.STEP_PX == 80 and p.AXIS == "x" and p.SINK == 1 and p.MAX_STEPS == 5
+
+
+def test_validation():
+    assert ts.TopswipeSettings().errors() == {}
+    errs = ts.TopswipeSettings(ZONE_X0=500, ZONE_X1=400, STEP_PX=2, AXIS="z").errors()
+    assert set(errs) == {"ZONE_X1", "STEP_PX", "AXIS"}
+
+
+@pytest.mark.skipif(not SH, reason="no POSIX sh")
+@pytest.mark.parametrize("conf, expect", [
+    ("ENABLED=0   # off\n", "disabled in"),
+    ("ENABLED=1\n", "missing"),
+    ("STEP_PX=90\n", "missing"),          # no ENABLED line: enabled by default
+    ("ENABLED=0\nENABLED=1\n", "missing"),  # the last one wins
+])
+def test_start_script_honours_enabled(tmp_path, conf, expect):
+    script = rf.read(ts.START).decode()
+    (tmp_path / "topswipe.conf").write_text(conf)
+    script = (script.replace("/Data/mnt-wt/custom/etc/topswipe.conf", (tmp_path / "topswipe.conf").as_posix())
+              .replace("/Data/mnt-wt/custom/bin/nac-topswipe", (tmp_path / "nac-topswipe").as_posix())
+              .replace("/tmp/nac-topswipe.pid", (tmp_path / "pid").as_posix()))
+    out = subprocess.run([SH, "-c", script], capture_output=True, text=True).stdout
+    assert expect in out
+
+
+class _NoSsh:
+    def upload(self, path, data):
+        return False
+
+
+def test_programs_only_go_over_ssh():
+    class Runner:
+        def run(self, *a, **k):
+            raise AssertionError("must not fall back to the shell")
+    with pytest.raises(rf.CopyError, match="only be copied over SSH"):
+        rf.copy(Runner(), ts.BIN, b"\x7fELF\x00\x01", "755", uploader=_NoSsh(), binary=True)
+    assert rf.is_binary(ts.BIN) and not rf.is_binary(ts.START)
+
+
+def test_tasks_are_wired():
+    import nac_manager.app  # noqa: F401  registers the actions
+    from nac_manager.tasks import coerce_values, get_task
+
+    install = get_task("topswipe_install")
+    assert install.category == "Custom" and [s.action_id for s in install.steps] == ["topswipe_install"]
+    settings = get_task("topswipe_settings")
+    values, errors = coerce_values(settings, {"step_px": "60", "axis": "y"})
+    assert errors == {}
+    plan = settings.plans(values, None)[0][1]  # type: ignore[arg-type]
+    assert any("STEP_PX=60" in c for c in plan.nac_commands) and any("AXIS=y" in c for c in plan.nac_commands)
+    assert get_task("topswipe_remove").steps[0].action_id == "topswipe_remove"

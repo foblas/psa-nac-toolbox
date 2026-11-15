@@ -2,3 +2,6 @@
 # break on CRLF), whatever core.autocrlf says.
 nac-uart-manager/src/nac_manager/nac_files/** text eol=lf
 nac-uart-manager/src/nac_manager/*.sh text eol=lf
+nac-uart-manager/nac_src/** text eol=lf
+# built programs installed on the NAC (after the eol=lf rule above, which they must not get)
+nac-uart-manager/src/nac_manager/nac_files/Data/mnt-wt/custom/bin/** binary

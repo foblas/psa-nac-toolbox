@@ -73,7 +73,7 @@ class FakeNac:
         self._re = re.compile("|".join(re.escape(k) for k in self._map))
         # Files are copied with their paths mapped too, so their SHA-256 changes
         self._sha = {}
-        for nac_path in rf.all_files():
+        for nac_path in (f for f in rf.all_files() if not rf.is_binary(f)):
             data = rf.read(nac_path)
             self._sha[hashlib.sha256(data).hexdigest()] = \
                 hashlib.sha256(self.mapped(data.decode()).encode()).hexdigest()
@@ -221,7 +221,7 @@ def test_copy_keeps_a_changed_file_as_bak_and_rejects_a_bad_transfer(nac):
 
 
 def test_repo_files_are_lf_only_and_end_with_newline():
-    files = rf.all_files()
+    files = [f for f in rf.all_files() if not rf.is_binary(f)]
     assert {"/Data/mnt-wt/custom/start.sh", "/Data/mnt-wt/custom/start.d/50-ssh.sh",
             "/etc/systemd/system/nac-custom.service", "/tmp/ssh/session.sh"} <= set(files)
     for f in files:
@@ -248,7 +248,7 @@ def test_every_command_fits_the_console_line():
     from nac_manager.transports.serial_uart import SerialTransport
     cmds = [ps.keep_old_runner_command(), ps.install_unit_command(), *ps.remove_ssh_commands(),
             ps.remove_hook_command(), ps.storage_command(True), ps.storage_command(False)]
-    for f in rf.all_files():
+    for f in (f for f in rf.all_files() if not rf.is_binary(f)):
         cmds += rf.chunk_commands(f + ".tmp", rf.read(f)) + [rf.finish_command(f, rf.read(f), "755")]
     framing = 120  # CommandRunner's start/end markers
     assert max(len(c) for c in cmds) + framing < SerialTransport.max_line

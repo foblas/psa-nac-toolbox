@@ -12,3 +12,6 @@ build/
 .eggs/
 screenshots/
 backups/
+
+# per-machine settings (COM port, build VM address and user)
+nac-uart-manager/config.toml

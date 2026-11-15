@@ -33,3 +33,10 @@ discovery = 15
 
 [journal]
 path = "nac_journal.db"
+
+[build]
+# Linux machine that cross-compiles nac_src/ (tools/build_nac.py, see nac_src/BUILD.md)
+# host = "192.168.100.30"
+# user = "peti"
+# key = "~/.ssh/nac_buildvm_ed25519"
+# remote_dir = "nac-build/nac_src"

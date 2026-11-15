@@ -17,6 +17,7 @@ from typing import Any, Callable
 from nac_manager.actions.base import ActionParam, ActionPlan
 from nac_manager.actions.registry import get_action, get_action_class
 from nac_manager.actions.backup import GROUP_PARAM_INFO, OUT_PARAM, USB_PARAM
+from nac_manager.actions.topswipe import SETTING_PARAMS
 from nac_manager.actions.screenshot import DEFAULT_SCREENSHOT_DIR
 from nac_manager.models import DangerLevel, DeviceInfo
 from nac_manager.shell.command_runner import CommandRunner
@@ -328,6 +329,42 @@ TASKS: list[Task] = [
         ],
         steps=[TaskStep("ssh_permanent_remove", "Remove permanent SSH",
                         params=lambda v: {"remove_hook": v.get("remove_hook", False)})],
+    ),
+    Task(
+        id="topswipe_install",
+        name="Swipe volume: install",
+        category="Custom",
+        description=(
+            "Change the volume by dragging along the black bar at the top of the screen: right = "
+            "louder, left = quieter (taps do nothing). Copies nac-topswipe (built from "
+            "nac_src/topswipe, see nac_src/BUILD.md) and its start-up script to the NAC, writes "
+            "the default settings if there are none, and starts it. It starts at every boot once "
+            "the boot hook is installed (Enable SSH access with 'Keep after reboot'). Needs SSH."
+        ),
+        steps=[TaskStep("topswipe_install", "Install and start nac-topswipe")],
+    ),
+    Task(
+        id="topswipe_settings",
+        name="Swipe volume: settings",
+        category="Custom",
+        description=(
+            "Write /Data/mnt-wt/custom/etc/topswipe.conf and make the running nac-topswipe re-read "
+            "it (no restart). Screen pixels (1920x720); a drag must start inside the zone. The form "
+            "shows the defaults, not what's on the NAC now. The previous file is kept as .bak."
+        ),
+        params=list(SETTING_PARAMS),
+        steps=[TaskStep("topswipe_settings", "Write the settings and reload",
+                        params=lambda v: {p.name: v[p.name] for p in SETTING_PARAMS})],
+    ),
+    Task(
+        id="topswipe_remove",
+        name="Swipe volume: remove",
+        category="Custom",
+        description="Stop nac-topswipe and delete it and its start-up script from the NAC.",
+        params=[ActionParam("keep_settings", "Keep the settings file", type="bool", required=False,
+                            default=True)],
+        steps=[TaskStep("topswipe_remove", "Stop and delete",
+                        params=lambda v: {"keep_settings": v.get("keep_settings", True)})],
     ),
     Task(
         id="read_file",

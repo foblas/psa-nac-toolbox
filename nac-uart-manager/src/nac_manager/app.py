@@ -37,6 +37,7 @@ import nac_manager.actions.screenshot  # noqa: F401
 import nac_manager.actions.liveview  # noqa: F401
 import nac_manager.actions.backup  # noqa: F401
 import nac_manager.actions.ssh_permanent  # noqa: F401
+import nac_manager.actions.topswipe  # noqa: F401
 
 log = logging.getLogger(__name__)
 

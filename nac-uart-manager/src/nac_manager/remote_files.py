@@ -87,13 +87,27 @@ class CopyResult:
     backup: str = ""
 
 
-def copy(runner: Any, path: str, data: bytes, mode: str = "644", uploader: Any = None) -> CopyResult:
-    """Put *data* at *path* on the NAC (see the module docstring)."""
-    lines_of(data)  # LF only, ends with a newline
+def is_binary(nac_path: str) -> bool:
+    """Built programs (custom/bin/) are binary; everything else in nac_files/ is LF text."""
+    return "/custom/bin/" in nac_path
+
+
+def copy(runner: Any, path: str, data: bytes, mode: str = "644", uploader: Any = None,
+         binary: bool = False) -> CopyResult:
+    """Put *data* at *path* on the NAC (see the module docstring).
+
+    Text files can go over SSH or through the shell. A *binary* file (a built
+    program) needs SSH: the shell route carries text lines only, and a few
+    hundred KB through the console would take minutes anyway."""
+    if not binary:
+        lines_of(data)  # LF only, ends with a newline
     tmp = path + ".tmp"
     route = "shell"
     if uploader is not None and getattr(uploader, "upload", None) and uploader.upload(tmp, data):
         route = "ssh"
+    elif binary:
+        raise CopyError(f"{path}: a program can only be copied over SSH, and SSH isn't available "
+                        "(Tasks > Enable SSH access)")
     else:
         for cmd in chunk_commands(tmp, data):
             r = runner.run(cmd, timeout=20.0)

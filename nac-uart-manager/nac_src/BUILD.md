@@ -1,0 +1,117 @@
+# Programs for the NAC: build environment
+
+The C programs in this folder run **on the NAC** (the head unit). They are
+cross-compiled on a Linux build machine and installed by nac-uart-manager.
+
+| Folder | Program | What it does |
+|---|---|---|
+| `topswipe/` | `nac-topswipe` | Change the volume by dragging along the top bar of the screen. Settings: `/Data/mnt-wt/custom/etc/topswipe.conf` |
+| `hello/` | `nac-hello` | Toolchain check: prints the kernel it runs on |
+
+## The target
+
+| | |
+|---|---|
+| CPU | NXP i.MX6, 4 cores, ARMv7-A with VFPv3, hard-float ABI |
+| Kernel | Linux 3.10.53 (`-rt56`) |
+| C library | **glibc 2.18** (`ld-linux-armhf.so.3`) |
+| Shell tools | BusyBox 1.21.1 |
+
+## The build machine
+
+An Ubuntu VM in VMware Workstation on the Windows PC, reachable from Windows
+over SSH.
+
+- Ubuntu with the distribution's ARM cross-compiler and make:
+
+  ```bash
+  sudo apt install gcc-arm-linux-gnueabihf make gcc openssh-server
+  ```
+
+  Tested with `arm-linux-gnueabihf-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0`.
+- `gcc` (native) is only for the unit tests (`make test`).
+
+### Why everything is linked statically
+
+The cross-compiler's C library is much newer than the NAC's glibc 2.18, and a
+dynamically linked program would ask for symbol versions the NAC does not
+have. So every program is built with `-static` and carries its own C library.
+This works on the NAC's kernel: the toolchain's glibc needs Linux 3.2 or
+newer.
+
+The flags (see the `Makefile`):
+
+```
+-march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard -static
+-O2 -std=gnu99 -Wall -Wextra -Werror
+```
+
+**Exception, for later:** a shared library that is loaded into one of the
+NAC's own programs (such as the planned CAN tap, an `LD_PRELOAD` library)
+cannot be static. It has to be linked against the NAC's own `libc.so.6` and
+`libdl.so.2`, taken from the firmware extract
+(`42.01.72.32_NAC-r0_extracted/lib`), and must not use any symbol newer than
+`GLIBC_2.18`. Check with `arm-linux-gnueabihf-readelf -V`.
+
+## Access from Windows
+
+`tools/build_nac.py` drives the VM over SSH with a dedicated key:
+
+- Private key on Windows: `%USERPROFILE%\.ssh\nac_buildvm_ed25519` (no
+  passphrase, used only for this VM).
+- Its public key is in `~/.ssh/authorized_keys` of the build user on the VM.
+
+For a new VM: install the packages above, add the public key
+(`%USERPROFILE%\.ssh\nac_buildvm_ed25519.pub`) to `~/.ssh/authorized_keys`,
+and set the address in `nac-uart-manager/config.toml`:
+
+```toml
+[build]
+host = "192.168.100.30"
+user = "peti"
+key = "~/.ssh/nac_buildvm_ed25519"
+remote_dir = "nac-build/nac_src"   # relative to the user's home on the VM
+```
+
+## Building
+
+From the `nac-uart-manager` folder on Windows:
+
+```bash
+python tools/build_nac.py
+```
+
+This:
+
+1. sends `nac_src/` to the VM (tar over SSH; the remote folder is replaced),
+2. runs `make test` (unit tests, native) and `make VERSION=<git commit>`,
+3. copies the programs to install into
+   `src/nac_manager/nac_files/Data/mnt-wt/custom/bin/`,
+4. writes `nac_src/manifest.json`: each program's SHA-256 and size, the git
+   commit, the compiler version, and a hash of the sources.
+
+The built programs are committed (they are small), so nac-uart-manager can
+install them without the VM. A test (`tests/test_nac_src.py`) fails if a
+source changed without a rebuild, or if a committed program doesn't match the
+manifest.
+
+On a Linux machine with the toolchain, `make -C nac_src test all` works
+directly.
+
+## Installing
+
+From nac-uart-manager (Tasks, category *Custom*): **Swipe volume: install**
+copies the program and its start-up script to the NAC, writes the default
+settings file if there is none, and starts it. **Swipe volume: settings**
+changes the settings file and makes the running program re-read it
+(`SIGHUP`). **Swipe volume: remove** stops and deletes it.
+
+Programs go to `/Data/mnt-wt/custom/bin/`. Each one has a start-up script in
+`/Data/mnt-wt/custom/start.d/`, run at every boot by the boot hook (see
+`permanent_ssh.py`).
+
+## Line endings
+
+Sources here and the scripts in `nac_files/` must keep LF line endings (make
+and the NAC's shell break on CRLF). `.gitattributes` enforces it. The built
+programs in `nac_files/.../bin/` are marked binary.
