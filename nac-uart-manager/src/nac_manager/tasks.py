@@ -18,6 +18,7 @@ from nac_manager.actions.base import ActionParam, ActionPlan
 from nac_manager.actions.registry import get_action, get_action_class
 from nac_manager.actions.backup import GROUP_PARAM_INFO, OUT_PARAM, USB_PARAM
 from nac_manager.actions.topswipe import SETTING_PARAMS, load_settings_values
+from nac_manager.browser import check_url
 from nac_manager.actions.screenshot import DEFAULT_SCREENSHOT_DIR
 from nac_manager.models import DangerLevel, DeviceInfo
 from nac_manager.shell.command_runner import CommandRunner
@@ -370,6 +371,25 @@ TASKS: list[Task] = [
                             default=True)],
         steps=[TaskStep("topswipe_remove", "Stop and delete",
                         params=lambda v: {"keep_settings": v.get("keep_settings", True)})],
+    ),
+    Task(
+        id="browser_open_url",
+        name="Browser: open a URL",
+        category="Custom",
+        description=(
+            "Load a URL into the NAC's web browser (Connected Apps, the Portal Browser) and bring "
+            "its screen up. The page stays until something else is loaded; the back arrow at the "
+            "bottom left returns to the menus. The browser must have been started once (it is "
+            "after a boot). Works for http(s) when the NAC has a network that reaches the site; "
+            "data: pages need no network."
+        ),
+        params=[
+            ActionParam("url", "URL (http://, https://, data:, file://)"),
+            ActionParam("show", "Bring up the browser screen", type="bool", required=False, default=True),
+        ],
+        validate=lambda v: {"url": p} if (p := check_url(v.get("url", ""))) else {},
+        steps=[TaskStep("browser_open_url", "Load the URL and show the browser",
+                        params=lambda v: {"url": v["url"], "show": v.get("show", True)})],
     ),
     Task(
         id="read_file",
