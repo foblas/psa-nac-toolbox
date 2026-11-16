@@ -266,6 +266,11 @@ class NACManagerApp(App):
 
     def _on_state_change(self) -> None:
         def show() -> None:
+            if not self.manager.connected:  # e.g. after Reboot the NAC over SSH
+                try:
+                    self.query_one(DashboardScreen).set_disconnected()
+                except Exception:
+                    pass
             for screen_type, method in ((DashboardScreen, "update_permanent_ssh"),
                                         (TasksScreen, "refresh_availability")):
                 try:

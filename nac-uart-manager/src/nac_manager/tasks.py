@@ -443,6 +443,18 @@ TASKS: list[Task] = [
         steps=[TaskStep("file_chmod", "chmod",
                         params=lambda v: {"path": v["path"], "mode": v["mode"]})],
     ),
+    Task(
+        id="reboot",
+        name="Reboot the NAC",
+        category="System",
+        description=(
+            "Restart the head unit, the clean way (/sbin/reboot, the NAC's own nsm-reboot): the "
+            "screen goes dark and it comes back in about a minute. Over SSH the app disconnects; "
+            "connect again once it is up. SSH comes back only if it is kept after reboot (Enable "
+            "SSH access > Keep after reboot); everything in /tmp is gone."
+        ),
+        steps=[TaskStep("nac_reboot", "Reboot")],
+    ),
 ]
 
 

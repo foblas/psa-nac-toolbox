@@ -40,6 +40,7 @@ import nac_manager.actions.ssh_permanent  # noqa: F401
 import nac_manager.actions.topswipe  # noqa: F401
 import nac_manager.actions.browser  # noqa: F401
 import nac_manager.actions.brw_config  # noqa: F401
+import nac_manager.actions.reboot  # noqa: F401
 
 log = logging.getLogger(__name__)
 
@@ -312,7 +313,19 @@ class NACManager:
         return entry
 
     def _after_action(self, action: Action, entry: JournalEntry) -> None:
-        """Once Dropbear is started (or its firewall rule changes), try SSH again."""
+        """Once Dropbear is started (or its firewall rule changes), try SSH again.
+        After a reboot: SSH only, disconnect (the session is gone); with the
+        UART, stay on it (the console prints the boot)."""
+        if action.id == "nac_reboot" and entry.status == ActionStatus.VERIFIED and self._runner:
+            if self.ssh_only:
+                self.disconnect()
+                self._log("The NAC is rebooting: disconnected. Connect again in about a minute.", "warning")
+            else:
+                self._permanent_ssh = None
+                self._log("The NAC is rebooting: commands go over the UART until SSH is back.", "warning")
+            if self._on_state:
+                self._on_state()
+            return
         if not self._runner or not action.prefer_uart:
             return
         if action.id == "svc_dropbear" and entry.resources.get("port"):
