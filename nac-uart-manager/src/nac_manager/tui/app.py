@@ -22,6 +22,7 @@ from nac_manager.tui.firewall import FirewallScreen
 from nac_manager.tui.services import ServicesScreen
 from nac_manager.tui.journal import JournalScreen
 from nac_manager.tui.file_manager import FileManagerScreen
+from nac_manager.tui.browser_config import BrowserConfigScreen
 
 
 class NACManagerApp(App):
@@ -84,9 +85,18 @@ class NACManagerApp(App):
         min-height: 100%;
     }
     DashboardScreen, ConsoleScreen, TasksScreen, TransfersScreen,
-    FirewallScreen, ServicesScreen, JournalScreen, FileManagerScreen {
+    FirewallScreen, ServicesScreen, JournalScreen, FileManagerScreen, BrowserConfigScreen {
         height: 1fr;
     }
+    /* a Vertical: beat the TabPane > Vertical rule, so its buttons stay on screen */
+    TabPane > BrowserConfigScreen {
+        height: 1fr;
+    }
+    /* Browser tab: app rules beat DEFAULT_CSS, so the sizes the generic
+       Horizontal / RichLog rules would set are given here */
+    #brw-top { height: 3; }
+    #brw-body { height: 1fr; }
+    #brw-log { height: 7; min-height: 4; }
     ProgressBar {
         height: 1;
     }
@@ -194,6 +204,7 @@ class NACManagerApp(App):
         Binding("f7", "switch_tab('journal')", "Journal", priority=True),
         Binding("f8", "switch_tab('file_manager')", "Files", priority=True),
         Binding("f9", "switch_tab('monitor')", "Monitor", priority=True),
+        Binding("f10", "switch_tab('browser')", "Browser", priority=True),
         Binding("ctrl+q", "quit", "Quit"),
         Binding("ctrl+r", "refresh", "Refresh"),
     ]
@@ -227,6 +238,8 @@ class NACManagerApp(App):
                 yield JournalScreen(self.manager)
             with TabPane("Files", id="file_manager"):
                 yield FileManagerScreen(self.manager)
+            with TabPane("Browser", id="browser"):
+                yield BrowserConfigScreen(self.manager)
         yield Footer()
 
     def on_mount(self) -> None:

@@ -407,6 +407,17 @@ TASKS: list[Task] = [
                         params=lambda v: {"show": v.get("show", True)})],
     ),
     Task(
+        id="browser_restart",
+        name="Browser: restart",
+        category="Custom",
+        description=(
+            "Restart Connected Apps and its browser engine, e.g. after changing the browser's "
+            "settings (Browser tab): they read them when they start. The page that was open is "
+            "gone afterwards."
+        ),
+        steps=[TaskStep("browser_restart", "Restart Connected Apps and the engine")],
+    ),
+    Task(
         id="read_file",
         name="Read a text file",
         category="Files",
