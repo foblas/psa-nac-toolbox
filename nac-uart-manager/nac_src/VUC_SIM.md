@@ -139,8 +139,87 @@ The effect is the same as the real knob: AudioSystemAdapter changes the volume
 and sends `IAudioConfig.sgnSetPrimaryVolumeChange`, and the head unit shows its
 own volume pop-up with the right level (verified).
 
-Other keys (mute, source, the steering-wheel buttons, etc.) and other message
-types aren't mapped yet. AudioSystemAdapter's log strings mention
+**Steering-wheel volume buttons give the same frames** (verified
+2026-11-16): the steering-wheel radio controls come over CAN as `0x21F`
+(AEE2004: byte 0 buttons: bit 2 volume−, bit 3 volume+, bit 6/7 seek, bit 1
+mode, bit 0 list; byte 1 scroll position; byte 2: source, list±, command
+valid). The VUC doesn't pass `0x21F` on to `vuc_can`; it turns the buttons
+into key messages. A volume+ press (`0x21F` = `08 7D 00`, sent by the
+VAN/CAN bridge) arrived on channel 5 as `01 0c 00`, `01 0c 10`, `01 0c 05`,
+`01 0c 09`: the same as one knob notch up.
+
+All six bridge buttons, mapped with the bridge's virtual presses
+(`POST multimediaControl` on its app API), each give `01 <key> 00/10/05/09`:
+
+| Button | `0x21F` bits | `vuc_key` key |
+|---|---|---|
+| volume+ | byte 0 `0x08` | `0C` |
+| volume− | byte 0 `0x04` | `0D` |
+| next (seek up) | byte 0 `0x80` | `0A` |
+| previous (seek down) | byte 0 `0x40` | `0B` |
+| mute | byte 0 `0x0C` (both volume bits) | `1B` |
+| source | byte 2 `0x40` | `11` |
+
+The VUC tab's Bridge ↔ NAC view follows each `0x21F` press into its key
+(`canmon.steering_key`), with the latency.
+
+### The key codes: the HMI's `EHnetFlux` enum
+
+The `<key>` byte is the HMI's key ID. libHmiCommon
+(`/usr/lib/ovip/AppFwk/Domains/libHmiCommon.so.1.0.0`) has it as the Qt enum
+`MyEnum::EHnetFlux` (the names and values are in its meta-object data, at
+file offset 0x55638 in 42.01.72.32). It agrees with every code captured
+above (seek up `0A`, volume+ `0C`, source `11`, mute `1B`). Names:
+`INFO_FMUX_*` = the dashboard key panel ("FMUX", newer cars),
+`INFO_HDC_*` = steering wheel / radio controls (`HDC`), `COMODO` = stalk,
+`MOLETTE` = thumbwheel.
+
+**FMUX panel keys, injected through `vuc_sim` (verified 2026-11-16 on the
+bench, `05 01 <key> 00/10/05/09`, all with no FMUX panel present):**
+
+| Key | Enum name | What it did |
+|---|---|---|
+| `00` | INFO_FMUX_CLIMATE | climate (A/C) screen |
+| `01` | INFO_FMUX_NAV | navigation map |
+| `02` | INFO_FMUX_DRIVE | Vehicle: driving functions |
+| `03` | INFO_FMUX_MEDIA | media (the radio, the current source) |
+| `04` | INFO_FMUX_WEB | Connectivity (CarPlay / Connected Apps / Android Auto) |
+| `05` | INFO_FMUX_CONFIG | settings (profiles) |
+| `06` | INFO_FMUX_PHONE | phone |
+| `08` | INFO_FMUX_Mode | nothing seen |
+| `20` | INFO_FMUX_MULTIDRIVE | the home menu (no Multidrive on this car) |
+| `21` | INFO_FMUX_HYBRID | hybrid energy flow (Flow / Statistics / Charge) |
+| `22` | INFO_FMUX_CLIMATE_OPTIONS | climate options |
+| `23` | INFO_FMUX_DARK | screen off (black). A second Dark press didn't wake it; MENU did |
+| `24` | INFO_FMUX_MENU | the home menu |
+
+Not tried: `07` MICRO, `09` SOURCE, `1F` EJECT, `65`/`66` FMUX_VOLUME_UP/DWN,
+`1C` FMUX_Mode_Source, `1D` PUSH_STANDBYMODE.
+
+The rest of the enum (from the code; not tried):
+
+| Key | Name | Key | Name |
+|---|---|---|---|
+| `0A` | HDC_SEEK_UP (verified) | `17` | HDC_Push_Mode |
+| `0B` | HDC_SEEK_DWN (verified) | `18` | HDC_COMODO_DROIT (right stalk) |
+| `0C` | HDC_VOLUME_UP (verified) | `19` | HDC_City_Park_Push |
+| `0D` | HDC_VOLUME_DWN (verified) | `1A` | HDC_MEM_Push |
+| `0E` | HDC_SOURCE_TEL | `1B` | HDC_MUTE (verified) |
+| `0F` | HDC_LISTE | `1E` | HDC_RECO_VOC (voice) |
+| `10` | HDC_OK_AUDIO (thumbwheel push) | `25`/`26` | HDC_LISTE_MOINS / PLUS |
+| `11` | HDC_SOURCE (verified) | `27` | HDC_LISTE_TEL |
+| `12` | HDC_OK_MENU | `28` | HDC_LISTE_VALIDATION |
+| `13` | HDC_Escape | `29` | HDC_SOURCE_MUTE |
+| `14` | HDC_Mode | `2A`/`2B` | PUSH_MASSAGING_DRIVER / PASSENGER |
+| `15` | HDC_COMODO_GAUCHE (left stalk) | `16` | HDC_TEL |
+
+Which CAN frame the VUC turns into the FMUX keys isn't known: the VUC's
+firmware isn't in the NAC image. On AEE2010 cars `0x122` is the usual
+candidate (the VAN/CAN bridge's AEE2010 side sends it as all zeros); this
+bench NAC runs on AEE2004 frames. For simulating the keys it doesn't matter:
+`vuc_sim` reaches the HMI the same way the real panel does. The manager's
+VUC tab (F11) → Keys has a button for each panel and steering-wheel key
+(`nac_manager.vuckeys`). AudioSystemAdapter's log strings mention
 `KeyEvent received: KeyId:%d PressType:%d` and
 `KeyboardReady received: Version:%d`, so there is at least one more message
 type on this channel.

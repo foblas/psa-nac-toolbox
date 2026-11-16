@@ -103,6 +103,11 @@ class NACManagerApp(App):
     #vuc-views { height: 1fr; }
     #can-table, #ch-table, #cmp-table { height: 1fr; }
     #can-log, #ch-log, #cmp-log { height: 12; min-height: 5; border: solid $primary-darken-2; }
+    .keys-hint { color: $text-muted; margin: 1 0; }
+    .keys-title { text-style: bold; margin-top: 1; }
+    .keys-row { height: auto; }
+    .keys-row Button { min-width: 10; margin-right: 1; }
+    #keys-status { margin-top: 1; }
     ProgressBar {
         height: 1;
     }

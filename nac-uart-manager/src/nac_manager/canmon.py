@@ -30,7 +30,32 @@ BIN = "/Data/mnt-wt/custom/bin/nac-vucspy"
 STREAM_COMMAND = f"killall nac-vucspy 2>/dev/null; exec {BIN} -t 0 -k"
 
 CAN_CHANNEL = 0x02
+KEY_CHANNEL = 0x05
 LOG_CHANNEL = 0x07
+
+# Steering-wheel radio controls: CAN 0x21F (AEE2004). The VUC doesn't pass it on
+# to vuc_can; it turns each button press into vuc_key messages
+# "01 <key> 00 / 10 / 05 / 09" (state 00 = the press). Verified on the bench
+# with the VAN/CAN bridge's virtual presses (see nac_src/VUC_SIM.md).
+STEERING_WHEEL_ID = 0x21F
+# (name, byte, mask, vuc_key code); the first match wins (mute = both volume bits)
+STEERING_KEYS = [
+    ("mute", 0, 0x0C, 0x1B),
+    ("volume +", 0, 0x08, 0x0C),
+    ("volume -", 0, 0x04, 0x0D),
+    ("next", 0, 0x80, 0x0A),
+    ("previous", 0, 0x40, 0x0B),
+    ("source", 2, 0x40, 0x11),
+]
+KEY_NAMES = {code: name for name, _, _, code in STEERING_KEYS}
+
+
+def steering_key(data: bytes) -> tuple[str, int] | None:
+    """The button pressed in a 0x21F payload, as (name, vuc_key code), or None."""
+    for name, i, mask, code in STEERING_KEYS:
+        if len(data) > i and data[i] & mask == mask:
+            return name, code
+    return None
 STATUS_TYPES = {0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0E}
 RECENT_S = 2.0      # a byte that changed within this long is shown as recently changed
 MAX_CHANGES = 2000  # change log entries kept
@@ -164,6 +189,8 @@ class CanTable:
         self.channels: CanTable | None = None
         # called with each CAN frame fed in (e.g. LinkCompare.nac_frame)
         self.listener: Callable[[CanFrame, float], None] | None = None
+        # called with each key message from the VUC: (key code, state, wall)
+        self.key_listener: Callable[[int, int, float], None] | None = None
 
     def clear(self) -> None:
         with self.lock:
@@ -184,6 +211,9 @@ class CanTable:
             return None
         if self.channels is not None and spy.channel is not None:
             self.channels.add(CanFrame(spy.time_ms, channel_key(spy), spy.payload[:MAX_MESSAGE]), wall)
+        if (spy.from_vuc and spy.channel == KEY_CHANNEL and len(spy.payload) >= 3 and spy.payload[0] == 0x01
+                and self.key_listener is not None):
+            self.key_listener(spy.payload[1], spy.payload[2], wall)
         if spy.from_vuc and spy.channel == LOG_CHANNEL:
             text = spy.payload.split(b"\x0d")[0]
             # the log message starts after a small binary header, at '<'
@@ -292,6 +322,8 @@ class Delivery:
     done: bool = False         # delivered or given up
     overtaken: bool = False    # a newer value reached the NAC first (not counted as missed)
     novel: bool = True         # a value the bridge hadn't sent for this ID before
+    key: str = ""              # a steering-wheel press (0x21F): the button, e.g. "volume +"
+    key_code: int | None = None  # ... and the vuc_key code it should arrive as
 
 
 @dataclass
@@ -299,8 +331,8 @@ class CompareRow:
     can_id: int
     bridge: IdState | None
     nac: IdState | None
-    status: str                # "same", "differs", "not seen yet", "NAC only"
-    forwarding: str            # "periodic", "on change", "not forwarded", ""
+    status: str                # "same", "differs", "not seen yet", "NAC only", "as keys"
+    forwarding: str            # "periodic", "on change", "as vuc_key", "not forwarded", ""
     delivered: int = 0
     missed: int = 0
     overtaken: int = 0
@@ -321,7 +353,10 @@ class LinkCompare:
         self.delivery_seq = 0
         self._stats: dict[int, list] = {}      # id -> [delivered, missed, last latency, overtaken]
         self._recent_nac: dict[int, list[tuple[float, bytes]]] = {}  # id -> (wall, data), last EARLY_S
+        self._pending_keys: list[Delivery] = []           # 0x21F presses waiting for their vuc_key
+        self._recent_keys: list[tuple[float, int]] = []   # (wall, key code) pressed at the NAC, last EARLY_S
         nac.listener = self.nac_frame
+        nac.key_listener = self.nac_key
 
     def clear(self) -> None:
         self.bridge.clear()
@@ -330,6 +365,8 @@ class LinkCompare:
             self.deliveries.clear()
             self._stats.clear()
             self._recent_nac.clear()
+            self._pending_keys.clear()
+            self._recent_keys.clear()
 
     def bridge_frame(self, can_id: int, data: bytes, wall: float) -> None:
         with self.bridge.lock:
@@ -337,6 +374,9 @@ class LinkCompare:
             old = prev.data if prev else None
             novel = prev is None or data not in prev.values
         self.bridge.add(CanFrame(int(wall * 1000), can_id, data), wall)
+        if can_id == STEERING_WHEEL_ID:
+            self._steering_wheel(old, data, wall)
+            return  # never on vuc_can: followed as key presses instead
         if old is not None and old != data:  # a change (not the first sight)
             d = Delivery(wall, can_id, old, data, None, novel=novel)
             with self.lock:
@@ -368,9 +408,45 @@ class LinkCompare:
                     del waiting[:i + 1]
                     return
 
+    def _steering_wheel(self, old: bytes | None, data: bytes, wall: float) -> None:
+        """A 0x21F press (a button pressed now that wasn't before): it should
+        arrive at the NAC as that button's vuc_key code."""
+        key = steering_key(data)
+        if key is None or key == (steering_key(old) if old else None):
+            return
+        name, code = key
+        d = Delivery(wall, STEERING_WHEEL_ID, old or b"", data, None, key=name, key_code=code)
+        with self.lock:
+            for t, got in reversed(self._recent_keys):  # the key event may already be here
+                if got == code and wall - t <= EARLY_S:
+                    d.latency_ms, d.done = (t - wall) * 1000, True
+                    self._recent_keys.remove((t, got))
+                    self._finish(d)
+                    return
+            self._pending_keys.append(d)
+
+    def nac_key(self, code: int, state: int, wall: float) -> None:
+        """A key message from the VUC; state 0 is the press."""
+        if state != 0:
+            return
+        with self.lock:
+            for i, d in enumerate(self._pending_keys):
+                if d.key_code == code:
+                    d.latency_ms, d.done = (wall - d.wall) * 1000, True
+                    del self._pending_keys[i]
+                    self._finish(d)
+                    return
+            self._recent_keys.append((wall, code))
+            while self._recent_keys and wall - self._recent_keys[0][0] > EARLY_S:
+                self._recent_keys.pop(0)
+
     def sweep(self, now: float) -> None:
         """Give up on changes the NAC didn't get within DELIVERY_TIMEOUT_S."""
         with self.lock:
+            while self._pending_keys and now - self._pending_keys[0].wall > DELIVERY_TIMEOUT_S:
+                d = self._pending_keys.pop(0)
+                d.done = True
+                self._finish(d)
             for waiting in self._pending.values():
                 while waiting and now - waiting[0].wall > DELIVERY_TIMEOUT_S:
                     d = waiting.pop(0)
@@ -417,6 +493,9 @@ class LinkCompare:
                 forwarding = "periodic" if periodic else "on change"
             elif bs and ns:
                 forwarding = "on change"
+            if can_id == STEERING_WHEEL_ID and bs and not ns:
+                status = "as keys"            # the VUC turns it into vuc_key presses
+                forwarding = "as vuc_key" if st[0] else ""
             if bs and st[1] and not st[0]:
                 forwarding = "not forwarded"  # changed at the bridge, never got through
             out.append(CompareRow(can_id, bs, ns, status, forwarding, delivered=st[0], missed=st[1],

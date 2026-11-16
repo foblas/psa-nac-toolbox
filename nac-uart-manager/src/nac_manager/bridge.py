@@ -67,6 +67,31 @@ def set_carstate(host: str, values: dict) -> None:
     _http(host, "/api/carstate", values)
 
 
+def api(host: str, method: str, path: str, data: dict | None = None, timeout: float = 5.0):
+    """One command of the bridge's app API (the web app's channel): a
+    WebSocket at /?api=1 takes one {"method", "path", "data"} message and
+    answers {"ok": true, "data": ...} or {"ok": false, "error": ...}.
+    Returns the data; raises BridgeError on "ok": false."""
+    ws = WebSocket(host, "/?api=1", timeout=timeout)
+    try:
+        ws._send(0x1, json.dumps({"method": method, "path": path, "data": data or {}}).encode())
+        reply = ws.recv()
+    finally:
+        ws.close()
+    if reply is None:
+        raise BridgeError(f"{method} {path}: no reply")
+    answer = json.loads(reply)
+    if not answer.get("ok"):
+        raise BridgeError(f"{method} {path}: {answer.get('error', reply)}")
+    return answer.get("data")
+
+
+def multimedia(host: str, action: str) -> None:
+    """A virtual steering-wheel press on the bridge's 0x21F: previous, next,
+    volumeDown, volumeUp, mute or source."""
+    api(host, "POST", "multimediaControl", {"action": action})
+
+
 # --- a minimal WebSocket client ------------------------------------------------
 
 class WebSocket:

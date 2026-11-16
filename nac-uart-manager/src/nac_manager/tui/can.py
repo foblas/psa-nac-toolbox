@@ -8,12 +8,16 @@ one stream:
 - Channels: one row per VUC channel and direction (from / to the VUC): count,
   period, the last message.
 - Bridge <-> NAC (with "Bridge" on): what the PSA VAN/CAN bridge ([bridge] host
-  in config.toml) sends on the NAC's CAN bus next to what the NAC received:
+  in config.toml) sends on the NAC's CAN bus next to what the NAC received
+  (0x21F, the steering-wheel buttons, is followed into the vuc_key presses the
+  VUC makes of it):
   per ID the status, how the VUC forwards it (periodic / on change / not
   forwarded), both data with the differing bytes in red, and for each change
   the bridge made, whether and how fast the NAC got it (nac_manager.bridge,
   canmon.LinkCompare). The bridge's monitor runs a little behind, so a
   negative latency means the NAC's copy reached the PC first.
+- Keys: buttons that press the key panel (FMUX) and steering-wheel keys as if
+  from the car, through /dev/vuc_sim (nac_manager.vuckeys). Doesn't need Start.
 
 In both, bytes that just changed are highlighted (yellow background), bytes
 that have changed before are yellow, new rows green. Each view has a change
@@ -38,6 +42,7 @@ from textual.widgets import (Button, Checkbox, DataTable, Input, RichLog, Static
 
 from nac_manager import bridge, canmon, remote_files
 from nac_manager.app import NACManager
+from nac_manager import vuckeys
 from nac_manager.nac_ssh import NacSsh
 from nac_manager.shell.quoting import shell_quote
 from nac_manager.tui.worker_errors import WorkerErrorMixin
@@ -91,7 +96,8 @@ def change_text(ch: canmon.Change, label: str | None = None) -> Text:
 
 CMP_WIDTHS = {"status": 12, "fwd": 13, "bdata": 23, "ndata": 23, "counts": 17, "ok": 9, "missed": 6,
               "lat": 10}
-STATUS_STYLE = {"same": "green", "differs": "bold yellow", "not seen yet": "dim", "NAC only": "cyan"}
+STATUS_STYLE = {"same": "green", "differs": "bold yellow", "not seen yet": "dim", "NAC only": "cyan",
+                "as keys": "green"}
 
 
 def diff_text(data: bytes | None, other: bytes | None) -> Text:
@@ -111,6 +117,16 @@ def delivery_text(d: canmon.Delivery) -> Text:
     """A log line for a bridge change and whether the NAC got it."""
     t = Text(f"{time.strftime('%H:%M:%S', time.localtime(d.wall))}  ", style="dim")
     t.append(f"{canmon.fmt_id(d.can_id)}  ", style="bold")
+    if d.key:  # a steering-wheel press, followed into vuc_key
+        t.append(f"{d.key} pressed ({canmon.fmt_data(d.new)})", style="bold black on yellow")
+        t.append(f"   -> vuc_key {d.key_code:02X}:", style="dim")
+        if d.latency_ms is None:
+            t.append("   NOT received by the NAC", style="bold red")
+        elif d.latency_ms < 0:
+            t.append(f"   got it ({-d.latency_ms:.0f} ms before the bridge's report)", style="green")
+        else:
+            t.append(f"   got it after {d.latency_ms:.0f} ms", style="green")
+        return t
     changed = {i for i in range(max(len(d.old), len(d.new))) if d.old[i:i + 1] != d.new[i:i + 1]}
     for i, b in enumerate(d.new):
         if i:
@@ -125,6 +141,10 @@ def delivery_text(d: canmon.Delivery) -> Text:
     else:
         t.append(f"   NAC: got it after {d.latency_ms:.0f} ms", style="green")
     return t
+
+
+def _key_tip(key: vuckeys.Key) -> str:
+    return f"vuc_key {key.code:02X} = INFO_{key.name}: {key.note}"
 
 
 def channel_label(key: int) -> str:
@@ -213,6 +233,18 @@ class VucScreen(WorkerErrorMixin, Vertical):
                     table.add_column(label, key=key, width=CMP_WIDTHS.get(key))
                 yield table
                 yield RichLog(id="cmp-log", wrap=False, markup=False, max_lines=2000)
+            with TabPane("Keys", id="vuc-keys"):
+                yield Static("Press a key as if from the car (injected through /dev/vuc_sim, "
+                             "nothing reaches the car). Needs root on the NAC.", classes="keys-hint")
+                yield Static("Key panel (FMUX)", classes="keys-title")
+                with Horizontal(classes="keys-row"):
+                    for key in vuckeys.PANEL_KEYS:
+                        yield Button(key.label, id=f"key-{key.code:02x}", tooltip=_key_tip(key))
+                yield Static("Steering wheel", classes="keys-title")
+                with Horizontal(classes="keys-row"):
+                    for key in vuckeys.WHEEL_KEYS:
+                        yield Button(key.label, id=f"key-{key.code:02x}", tooltip=_key_tip(key))
+                yield Static("", id="keys-status")
 
     def on_mount(self) -> None:
         self.set_interval(0.25, self._refresh)
@@ -229,6 +261,8 @@ class VucScreen(WorkerErrorMixin, Vertical):
                 self._stop.set()
             else:
                 self._start()
+        elif event.button.id and event.button.id.startswith("key-"):
+            self._press_key(int(event.button.id[4:], 16))
         elif event.button.id == "can-clear":
             self.table.clear()
             self.link.clear()
@@ -242,6 +276,29 @@ class VucScreen(WorkerErrorMixin, Vertical):
                 self._start_bridge()
             else:
                 self._stop_bridge()
+
+    # --- keys ---------------------------------------------------------------------
+
+    def _press_key(self, code: int) -> None:
+        key = vuckeys.ALL_KEYS[code]
+        status = self.query_one("#keys-status", Static)
+        if not self.manager.connected or self.manager.runner is None:
+            status.update("[yellow]Not connected to the NAC (Dashboard)[/]")
+            return
+        status.update(f"Pressing {escape(key.label)} ({code:02X})...")
+        self._send_key(key)
+
+    @work(thread=True, exit_on_error=False, group="keys")
+    def _send_key(self, key: vuckeys.Key) -> None:
+        try:
+            result = self.manager.runner.run(vuckeys.press_command(key.code), timeout=10.0)
+            if result.success:
+                text = f"[green]Pressed {escape(key.label)}[/] (vuc_key {key.code:02X}, {key.name})"
+            else:
+                text = f"[red]{escape(key.label)} failed: {escape(result.stdout.strip()[-160:])}[/]"
+        except Exception as e:  # noqa: BLE001  shown in the tab
+            text = f"[red]{escape(key.label)} failed: {escape(str(e))[:160]}[/]"
+        self.app.call_from_thread(self.query_one("#keys-status", Static).update, text)
 
     # --- the bridge's monitor ------------------------------------------------------
 

@@ -317,8 +317,14 @@ from an older car and serves a web app into Connected Apps over WebSocket.
    Field=value]` drives the bridge's car state (`POST /api/carstate`) and
    reports which changes reached the NAC and how fast.
    Seen on the bench: periodic `0x0E6`, `0x0F6`, `0x120`, `0x128`; on change
-   `0x036`, `0x0B6`, `0x161`, `0x168`, `0x276`; **`0x21F` never reaches the
-   NAC** (the VUC filters it; it isn't in SensorFramework's ID table either).
+   `0x036`, `0x0B6`, `0x161`, `0x168`, `0x276`; **`0x21F` (steering-wheel
+   radio controls) never reaches `vuc_can`: the VUC turns its buttons into
+   key messages** on `vuc_key` (a volume+ press gave `01 0c 00/10/05/09`, the
+   same as a knob notch; see `nac_src/VUC_SIM.md`). The comparison follows
+   each `0x21F` press into its `vuc_key` key instead (status "as keys"; the
+   key table is in `nac_src/VUC_SIM.md`).
+   `bridge.multimedia(host, "volumeUp")` (the bridge's app API,
+   `POST multimediaControl`) makes such presses for tests.
    Changes get through in ~10–60 ms after the bridge reports them (the
    bridge's monitor runs ~20–60 ms behind the NAC's copy). Car-state values
    set through the API revert after ~0.3–0.6 s while the source bus is
