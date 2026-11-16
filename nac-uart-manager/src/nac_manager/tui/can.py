@@ -7,6 +7,13 @@ one stream:
 - CAN: one row per CAN ID (vuc_can, channel 2): count, period, the data.
 - Channels: one row per VUC channel and direction (from / to the VUC): count,
   period, the last message.
+- Bridge <-> NAC (with "Bridge" on): what the PSA VAN/CAN bridge ([bridge] host
+  in config.toml) sends on the NAC's CAN bus next to what the NAC received:
+  per ID the status, how the VUC forwards it (periodic / on change / not
+  forwarded), both data with the differing bytes in red, and for each change
+  the bridge made, whether and how fast the NAC got it (nac_manager.bridge,
+  canmon.LinkCompare). The bridge's monitor runs a little behind, so a
+  negative latency means the NAC's copy reached the PC first.
 
 In both, bytes that just changed are highlighted (yellow background), bytes
 that have changed before are yellow, new rows green. Each view has a change
@@ -29,7 +36,7 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import (Button, Checkbox, DataTable, Input, RichLog, Static, TabbedContent,
                              TabPane)
 
-from nac_manager import canmon, remote_files
+from nac_manager import bridge, canmon, remote_files
 from nac_manager.app import NACManager
 from nac_manager.nac_ssh import NacSsh
 from nac_manager.shell.quoting import shell_quote
@@ -58,7 +65,7 @@ def data_text(st: canmon.IdState, now: float, limit: int = 0) -> Text:
                  "yellow" if at else "")
         t.append(f"{b:02X}", style=style)
     if limit and len(st.data) > limit:
-        t.append(f" …+{len(st.data) - limit}", style="dim")
+        t.append(f" â€¦+{len(st.data) - limit}", style="dim")
     return t
 
 
@@ -79,6 +86,44 @@ def change_text(ch: canmon.Change, label: str | None = None) -> Text:
         t.append(f"{b[0]:02X}" if b else "--", style="bold black on yellow" if i in changed else "")
     t.append("   was ", style="dim")
     t.append(canmon.fmt_data(ch.old), style="dim")
+    return t
+
+
+CMP_WIDTHS = {"status": 12, "fwd": 13, "bdata": 23, "ndata": 23, "counts": 17, "ok": 9, "missed": 6,
+              "lat": 10}
+STATUS_STYLE = {"same": "green", "differs": "bold yellow", "not seen yet": "dim", "NAC only": "cyan"}
+
+
+def diff_text(data: bytes | None, other: bytes | None) -> Text:
+    """*data* as hex, bytes that differ from *other* in red."""
+    t = Text()
+    if data is None:
+        return t
+    for i, b in enumerate(data):
+        if i:
+            t.append(" ")
+        differs = other is not None and other[i:i + 1] != data[i:i + 1]
+        t.append(f"{b:02X}", style="bold red" if differs else "")
+    return t
+
+
+def delivery_text(d: canmon.Delivery) -> Text:
+    """A log line for a bridge change and whether the NAC got it."""
+    t = Text(f"{time.strftime('%H:%M:%S', time.localtime(d.wall))}  ", style="dim")
+    t.append(f"{canmon.fmt_id(d.can_id)}  ", style="bold")
+    changed = {i for i in range(max(len(d.old), len(d.new))) if d.old[i:i + 1] != d.new[i:i + 1]}
+    for i, b in enumerate(d.new):
+        if i:
+            t.append(" ")
+        t.append(f"{b:02X}", style="bold black on yellow" if i in changed else "")
+    t.append("   was ", style="dim")
+    t.append(canmon.fmt_data(d.old), style="dim")
+    if d.latency_ms is None:
+        t.append("   NOT received by the NAC", style="bold red")
+    elif d.latency_ms < 0:
+        t.append(f"   NAC: got it ({-d.latency_ms:.0f} ms before the bridge's report)", style="green")
+    else:
+        t.append(f"   NAC: got it after {d.latency_ms:.0f} ms", style="green")
     return t
 
 
@@ -118,6 +163,9 @@ class VucScreen(WorkerErrorMixin, Vertical):
     CH_COLUMNS = (("Direction", "dir"), ("Ch", "ch"), ("Device", "name"), ("Count", "count"),
                   ("Period ms", "period"), ("Last message", "data"), ("Changes", "changes"),
                   ("Last change", "last"))
+    CMP_COLUMNS = (("ID", "id"), ("Status", "status"), ("Forwarding", "fwd"), ("Bridge sends", "bdata"),
+                   ("NAC has", "ndata"), ("Bridge/NAC frames", "counts"), ("Delivered", "ok"),
+                   ("Missed", "missed"), ("Latency ms", "lat"))
 
     def __init__(self, manager: NACManager) -> None:
         super().__init__()
@@ -127,9 +175,12 @@ class VucScreen(WorkerErrorMixin, Vertical):
         self.channels = self.table.channels
         self._stop = threading.Event()
         self._streaming = False
-        self._seq = {"can": 0, "ch": 0, "log": 0}
+        self._seq = {"can": 0, "ch": 0, "log": 0, "cmp": 0}
         self._filter: set[int] = set()
-        self._rows: dict[str, set[str]] = {"can": set(), "ch": set()}
+        self._rows: dict[str, set[str]] = {"can": set(), "ch": set(), "cmp": set()}
+        self.link = canmon.LinkCompare(self.table)
+        self._bridge: bridge.BridgeMonitor | None = None
+        self._bridge_status = ""
         self._status = "Stopped. Press Start (needs SSH)."
         self._rate = 0.0
 
@@ -140,6 +191,7 @@ class VucScreen(WorkerErrorMixin, Vertical):
             yield Input(placeholder="only IDs / channels (hex)", id="can-filter")
             yield Checkbox("Only new values", value=True, id="can-novel")
             yield Checkbox("VUC log", id="can-vuclog")
+            yield Checkbox("Bridge", id="can-bridge")
             yield Static(self._status, id="can-status")
         with TabbedContent(id="vuc-views", initial="vuc-can"):
             with TabPane("CAN", id="vuc-can"):
@@ -154,12 +206,20 @@ class VucScreen(WorkerErrorMixin, Vertical):
                     table.add_column(label, key=key)
                 yield table
                 yield RichLog(id="ch-log", wrap=False, markup=False, max_lines=2000)
+            with TabPane("Bridge ↔ NAC", id="vuc-cmp"):
+                table = DataTable(id="cmp-table", cursor_type="row", zebra_stripes=True)
+                for label, key in self.CMP_COLUMNS:
+                    # fixed widths: these cells start empty, and a column doesn't grow afterwards
+                    table.add_column(label, key=key, width=CMP_WIDTHS.get(key))
+                yield table
+                yield RichLog(id="cmp-log", wrap=False, markup=False, max_lines=2000)
 
     def on_mount(self) -> None:
         self.set_interval(0.25, self._refresh)
 
     def on_unmount(self) -> None:
         self._stop.set()
+        self._stop_bridge()
 
     # --- controls ----------------------------------------------------------------
 
@@ -171,9 +231,41 @@ class VucScreen(WorkerErrorMixin, Vertical):
                 self._start()
         elif event.button.id == "can-clear":
             self.table.clear()
+            self.link.clear()
             self._rebuild()
-            for log in ("#can-log", "#ch-log"):
+            for log in ("#can-log", "#ch-log", "#cmp-log"):
                 self.query_one(log, RichLog).clear()
+
+    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        if event.checkbox.id == "can-bridge":
+            if event.value:
+                self._start_bridge()
+            else:
+                self._stop_bridge()
+
+    # --- the bridge's monitor ------------------------------------------------------
+
+    def _start_bridge(self) -> None:
+        if self._bridge is not None:
+            return
+        host = getattr(getattr(self.manager.config, "bridge", None), "host", "")
+        if not host:
+            self._bridge_status = "[yellow]no bridge: set " + escape("[bridge]") + " host in config.toml[/]"
+            self.query_one("#can-bridge", Checkbox).value = False
+            return
+        self._bridge = bridge.BridgeMonitor(
+            host, lambda f, t: self.link.bridge_frame(f.can_id, f.data, t), self._set_bridge_status)
+        self._bridge_status = f"bridge {escape(host)}: connecting"
+        self._bridge.start()
+
+    def _stop_bridge(self) -> None:
+        mon, self._bridge = self._bridge, None
+        if mon is not None:
+            # switching the monitor off on the bridge takes an HTTP call: not on the UI thread
+            threading.Thread(target=mon.stop, daemon=True).start()
+
+    def _set_bridge_status(self, text: str) -> None:
+        self._bridge_status = escape(text)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "can-filter":
@@ -261,7 +353,7 @@ class VucScreen(WorkerErrorMixin, Vertical):
             return True
 
     def _rebuild(self) -> None:
-        for name in ("can", "ch"):
+        for name in ("can", "ch", "cmp"):
             self.query_one(f"#{name}-table", DataTable).clear()
             self._rows[name].clear()
         self._refresh(force=True)
@@ -273,14 +365,47 @@ class VucScreen(WorkerErrorMixin, Vertical):
             channels = len(self.channels.ids)
         state = (f"{frames} CAN frames, {ids} IDs, {channels} channels, {self._rate:.0f} msg/s"
                  if (frames or channels or self._streaming) else "")
+        bridge_state = f"   {self._bridge_status}" if self._bridge_status else ""
         self.query_one("#can-status", Static).update(
-            Text.from_markup(self._status + (f"   {state}" if state else "")))
+            Text.from_markup(self._status + (f"   {state}" if state else "") + bridge_state))
+        now = time.time()
+        self.link.sweep(now)
         self._write_logs()
         if not force and not self._visible():
             return
-        now = time.time()
         self._fill("can", self.table.snapshot(), now)
         self._fill("ch", self.channels.snapshot(), now)
+        self._fill_compare()
+
+    def _fill_compare(self) -> None:
+        table = self.query_one("#cmp-table", DataTable)
+        rows = self._rows["cmp"]
+        added = False
+        for r in self.link.rows():
+            if self._filter and r.can_id not in self._filter:
+                continue
+            row = canmon.fmt_id(r.can_id)
+            b, n = r.bridge, r.nac
+            cells = {
+                "id": Text(row, style="bold"),
+                "status": Text(r.status, style=STATUS_STYLE.get(r.status, "")),
+                "fwd": Text(r.forwarding, style="bold red" if r.forwarding == "not forwarded" else ""),
+                "bdata": diff_text(b.data if b else None, n.data if n else None),
+                "ndata": diff_text(n.data if n else None, b.data if b else None),
+                "counts": f"{b.count if b else 0} / {n.count if n else 0}",
+                "ok": str(r.delivered) if r.delivered else "",
+                "missed": Text(str(r.missed), style="bold red") if r.missed else "",
+                "lat": f"{r.last_latency_ms:.0f}" if r.last_latency_ms is not None else "",
+            }
+            if row in rows:
+                for key, value in cells.items():
+                    table.update_cell(row, key, value)
+            else:
+                table.add_row(*cells.values(), key=row)
+                rows.add(row)
+                added = True
+        if added:
+            table.sort("id", key=_plain)
 
     def _fill(self, view: str, states: list[canmon.IdState], now: float) -> None:
         table = self.query_one(f"#{view}-table", DataTable)
@@ -340,6 +465,13 @@ class VucScreen(WorkerErrorMixin, Vertical):
                 continue  # every message is new (timestamps, text); they have their own views
             if (not self._filter or channel_matches(ch.can_id, self._filter)) and (ch.novel or not novel_only):
                 ch_log.write(change_text(ch, channel_label(ch.can_id)))
+
+        cmp_log = self.query_one("#cmp-log", RichLog)
+        deliveries, self._seq["cmp"] = self.link.deliveries_since(self._seq["cmp"])
+        for d in deliveries:
+            if (not self._filter or d.can_id in self._filter) and (d.novel or not novel_only
+                                                                 or d.latency_ms is None):
+                cmp_log.write(delivery_text(d))  # missed changes are always logged
 
         lines, self._seq["log"] = self.table.log_since(self._seq["log"])
         if self.query_one("#can-vuclog", Checkbox).value:

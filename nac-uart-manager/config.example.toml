@@ -40,3 +40,8 @@ path = "nac_journal.db"
 # user = "peti"
 # key = "~/.ssh/nac_buildvm_ed25519"
 # remote_dir = "nac-build/nac_src"
+
+[bridge]
+# The PSA VAN/CAN bridge (ESP32) that feeds the NAC's CAN bus: the VUC tab's
+# Bridge view compares what it sends with what the NAC receives.
+# host = "192.168.100.15"

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field
+from typing import Callable
 
 BIN = "/Data/mnt-wt/custom/bin/nac-vucspy"
 STREAM_COMMAND = f"killall nac-vucspy 2>/dev/null; exec {BIN} -t 0 -k"
@@ -161,6 +162,8 @@ class CanTable:
         # every channel, both directions: key = channel_key(), data = the message
         # (the same tracking as for CAN IDs; created only for the top-level table)
         self.channels: CanTable | None = None
+        # called with each CAN frame fed in (e.g. LinkCompare.nac_frame)
+        self.listener: Callable[[CanFrame, float], None] | None = None
 
     def clear(self) -> None:
         with self.lock:
@@ -197,6 +200,8 @@ class CanTable:
                     self.other += 1
             return None
         self.add(frame, wall)
+        if self.listener is not None:
+            self.listener(frame, wall)
         return frame
 
     def add(self, f: CanFrame, wall: float) -> None:
@@ -265,3 +270,155 @@ def fmt_id(can_id: int) -> str:
 
 def fmt_data(data: bytes) -> str:
     return " ".join(f"{b:02X}" for b in data)
+
+
+# --- the bridge compared with the NAC -------------------------------------------------
+
+DELIVERY_TIMEOUT_S = 5.0   # a bridge change not seen at the NAC within this long: not delivered
+EARLY_S = 0.5              # the NAC's copy may reach the PC before the bridge's report (the
+                           # bridge batches its monitor over Wi-Fi, ~20-60 ms behind): look
+                           # this far back. Short, as counters repeat their values.
+PERIODIC_TOLERANCE = 0.35  # NAC period within this fraction of the bridge's: forwarded periodically
+
+
+@dataclass
+class Delivery:
+    """A change the bridge sent, and whether (and how fast) the NAC got it."""
+    wall: float                # when the bridge sent it (PC time)
+    can_id: int
+    old: bytes
+    new: bytes
+    latency_ms: float | None   # None: not delivered (yet); < 0: the NAC's copy reached the PC first
+    done: bool = False         # delivered or given up
+    overtaken: bool = False    # a newer value reached the NAC first (not counted as missed)
+    novel: bool = True         # a value the bridge hadn't sent for this ID before
+
+
+@dataclass
+class CompareRow:
+    can_id: int
+    bridge: IdState | None
+    nac: IdState | None
+    status: str                # "same", "differs", "not seen yet", "NAC only"
+    forwarding: str            # "periodic", "on change", "not forwarded", ""
+    delivered: int = 0
+    missed: int = 0
+    overtaken: int = 0
+    last_latency_ms: float | None = None
+
+
+class LinkCompare:
+    """What the bridge sends (its monitor, destination/outgoing) next to
+    what the NAC receives (the VUC tab's CAN table). Both are timed on the
+    PC, so latencies include the two network paths (roughly)."""
+
+    def __init__(self, nac: CanTable) -> None:
+        self.nac = nac
+        self.bridge = CanTable()
+        self.lock = threading.Lock()
+        self._pending: dict[int, list[Delivery]] = {}
+        self.deliveries: list[Delivery] = []   # finished ones, for the log
+        self.delivery_seq = 0
+        self._stats: dict[int, list] = {}      # id -> [delivered, missed, last latency, overtaken]
+        self._recent_nac: dict[int, list[tuple[float, bytes]]] = {}  # id -> (wall, data), last EARLY_S
+        nac.listener = self.nac_frame
+
+    def clear(self) -> None:
+        self.bridge.clear()
+        with self.lock:
+            self._pending.clear()
+            self.deliveries.clear()
+            self._stats.clear()
+            self._recent_nac.clear()
+
+    def bridge_frame(self, can_id: int, data: bytes, wall: float) -> None:
+        with self.bridge.lock:
+            prev = self.bridge.ids.get(can_id)
+            old = prev.data if prev else None
+            novel = prev is None or data not in prev.values
+        self.bridge.add(CanFrame(int(wall * 1000), can_id, data), wall)
+        if old is not None and old != data:  # a change (not the first sight)
+            d = Delivery(wall, can_id, old, data, None, novel=novel)
+            with self.lock:
+                # the NAC's copy may already be here
+                for t, nac_data in reversed(self._recent_nac.get(can_id, [])):
+                    if nac_data == data and wall - t <= EARLY_S:
+                        d.latency_ms, d.done = (t - wall) * 1000, True
+                        self._finish(d)
+                        return
+                self._pending.setdefault(can_id, []).append(d)
+
+    def nac_frame(self, f: CanFrame, wall: float) -> None:
+        with self.lock:
+            recent = self._recent_nac.setdefault(f.can_id, [])
+            recent.append((wall, f.data))
+            while recent and wall - recent[0][0] > EARLY_S:
+                recent.pop(0)
+            waiting = self._pending.get(f.can_id)
+            if not waiting:
+                return
+            for i, d in enumerate(waiting):
+                if d.new == f.data:
+                    d.latency_ms, d.done = (wall - d.wall) * 1000, True
+                    # older changes of this ID were overtaken: the NAC got a newer value
+                    for older in waiting[:i]:
+                        older.done = older.overtaken = True
+                        self._finish(older)
+                    self._finish(d)
+                    del waiting[:i + 1]
+                    return
+
+    def sweep(self, now: float) -> None:
+        """Give up on changes the NAC didn't get within DELIVERY_TIMEOUT_S."""
+        with self.lock:
+            for waiting in self._pending.values():
+                while waiting and now - waiting[0].wall > DELIVERY_TIMEOUT_S:
+                    d = waiting.pop(0)
+                    d.done = True
+                    self._finish(d)
+
+    def _finish(self, d: Delivery) -> None:
+        st = self._stats.setdefault(d.can_id, [0, 0, None, 0])
+        if d.overtaken:
+            st[3] += 1
+            return  # not logged: a newer value got through
+        if d.latency_ms is not None:
+            st[0] += 1
+            st[2] = d.latency_ms
+        else:
+            st[1] += 1
+        self.deliveries.append(d)
+        self.delivery_seq += 1
+        del self.deliveries[:-MAX_CHANGES]
+
+    def deliveries_since(self, seq: int) -> tuple[list[Delivery], int]:
+        with self.lock:
+            new = min(self.delivery_seq - seq, len(self.deliveries))
+            return (self.deliveries[-new:] if new > 0 else []), self.delivery_seq
+
+    def rows(self) -> list[CompareRow]:
+        b = {s.can_id: s for s in self.bridge.snapshot()}
+        n = {s.can_id: s for s in self.nac.snapshot()}
+        with self.lock:
+            stats = {k: list(v) for k, v in self._stats.items()}
+        out = []
+        for can_id in sorted(set(b) | set(n)):
+            bs, ns = b.get(can_id), n.get(can_id)
+            if bs and ns:
+                status = "same" if bs.data == ns.data else "differs"
+            elif bs:
+                status = "not seen yet"  # on-change IDs only show up at the NAC when they change
+            else:
+                status = "NAC only"
+            st = stats.get(can_id, [0, 0, None, 0])
+            forwarding = ""
+            if bs and ns and bs.period_ms and ns.count > 2:
+                periodic = ns.period_ms and abs(ns.period_ms - bs.period_ms) <= PERIODIC_TOLERANCE * bs.period_ms
+                forwarding = "periodic" if periodic else "on change"
+            elif bs and ns:
+                forwarding = "on change"
+            if bs and st[1] and not st[0]:
+                forwarding = "not forwarded"  # changed at the bridge, never got through
+            out.append(CompareRow(can_id, bs, ns, status, forwarding, delivered=st[0], missed=st[1],
+                                  overtaken=st[3], last_latency_ms=st[2]))
+        return out

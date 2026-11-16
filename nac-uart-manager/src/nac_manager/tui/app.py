@@ -101,8 +101,8 @@ class NACManagerApp(App):
     /* VUC tab (CAN and Channels views) */
     #can-controls { height: 3; }
     #vuc-views { height: 1fr; }
-    #can-table, #ch-table { height: 1fr; }
-    #can-log, #ch-log { height: 12; min-height: 5; border: solid $primary-darken-2; }
+    #can-table, #ch-table, #cmp-table { height: 1fr; }
+    #can-log, #ch-log, #cmp-log { height: 12; min-height: 5; border: solid $primary-darken-2; }
     ProgressBar {
         height: 1;
     }

@@ -64,6 +64,13 @@ class BuildConfig:
 
 
 @dataclass
+class BridgeConfig:
+    """The PSA VAN/CAN bridge (ESP32) feeding the NAC's CAN bus, for the VUC
+    tab's Bridge view (its bus monitor: http://<host>/monitor.html)."""
+    host: str = ""
+
+
+@dataclass
 class AppConfig:
     serial: SerialConfig = field(default_factory=SerialConfig)
     network: NetworkConfig = field(default_factory=NetworkConfig)
@@ -71,6 +78,7 @@ class AppConfig:
     timeouts: TimeoutsConfig = field(default_factory=TimeoutsConfig)
     journal: JournalConfig = field(default_factory=JournalConfig)
     build: BuildConfig = field(default_factory=BuildConfig)
+    bridge: BridgeConfig = field(default_factory=BridgeConfig)
 
 
 def _merge_section(dc: Any, raw: dict[str, Any]) -> None:
@@ -83,7 +91,7 @@ def load_config(path: Path | None = None) -> AppConfig:
     cfg = AppConfig()
     if path and path.exists():
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-        for section_name in ("serial", "network", "paths", "timeouts", "journal", "build"):
+        for section_name in ("serial", "network", "paths", "timeouts", "journal", "build", "bridge"):
             if section_name in raw:
                 _merge_section(getattr(cfg, section_name), raw[section_name])
     return cfg
