@@ -87,6 +87,9 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         self._busy = False
         self._cancel = threading.Event()
         self._form_gen = 0
+        # tasks with load_values: id -> the user edited the form since it was filled
+        self._edited: dict[str, bool] = {}
+        self._loaded: dict[str, bool] = {}  # id -> values were read from the NAC
 
     # --- Layout ----------------------------------------------------------------
 
@@ -105,6 +108,7 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             with VerticalScroll(id="task-detail"):
                 yield Static("Select a task", id="task-title")
                 yield Static("", id="task-desc")
+                yield Static("", id="task-values-source")
                 yield Vertical(id="task-form")
                 yield Static("Plan", classes="section-title")
                 yield Static("", id="task-plan")
@@ -127,6 +131,9 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         option_list = self.query_one("#task-list", OptionList)
         for t in TASKS:
             option_list.replace_option_prompt(t.id, self._prompt(t))
+        task = self._current
+        if task and task.load_values and not self._loaded.get(task.id):
+            self._start_loading(task)  # e.g. just connected: try again
         self._update_plan()
 
     def on_mount(self) -> None:
@@ -173,6 +180,57 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             await form.mount_all(rows)
         else:
             await form.mount(Static("[dim]No parameters.[/]"))
+        self.query_one("#task-values-source", Static).update("")
+        if task.load_values:
+            self._start_loading(task)
+        self._update_plan()
+
+    # --- Current values from the NAC (Task.load_values) ---------------------------
+
+    def _start_loading(self, task: Task) -> None:
+        source = self.query_one("#task-values-source", Static)
+        if self._edited.get(task.id):
+            source.update("[dim]Values: your edits (not re-read from the NAC)[/]")
+            return
+        runner = self.manager.runner
+        if runner is None or not self.manager.connected:
+            source.update("[yellow]Values: defaults. Not connected, so the NAC's settings "
+                          "couldn't be read.[/]")
+            return
+        source.update("[dim]Reading the current values from the NAC…[/]")
+        self._load_values(task, self._form_gen, runner)
+
+    @work(thread=True, exit_on_error=False, group="task-load")
+    def _load_values(self, task: Task, gen: int, runner: Any) -> None:
+        try:
+            values, note = task.load_values(runner)  # type: ignore[misc]
+            ok = True
+        except Exception as e:  # reading must never take the UI down
+            values, note, ok = None, f"couldn't read them from the NAC ({e}): showing the defaults", False
+        self.app.call_from_thread(self._apply_loaded, task, gen, values, note, ok)
+
+    def _apply_loaded(self, task: Task, gen: int, values: dict[str, Any] | None, note: str,
+                      ok: bool) -> None:
+        if gen != self._form_gen or self._current is not task:
+            return  # another task (or a rebuilt form) is shown now
+        self._loaded[task.id] = ok
+        source = self.query_one("#task-values-source", Static)
+        if self._edited.get(task.id):
+            source.update("[dim]Values: your edits (not replaced by the NAC's)[/]")
+            return
+        if values:
+            raw = self._raw[task.id]
+            for name, value in values.items():
+                for widget in self.query(f"#tp-{gen}-{name}"):
+                    # raw first, so the Changed event that follows isn't taken as an edit
+                    if isinstance(widget, Checkbox):
+                        raw[name] = bool(value)
+                        widget.value = bool(value)
+                    elif isinstance(widget, Input):
+                        raw[name] = str(value)
+                        widget.value = str(value)
+        style = "green" if values else "yellow"
+        source.update(f"[{style}]Values: {escape(note)}[/]")
         self._update_plan()
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -184,7 +242,10 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
     def _field_changed(self, widget: Any, value: Any) -> None:
         name = getattr(widget, "param_name", None)
         if self._current and name:
-            self._raw[self._current.id][name] = value
+            raw = self._raw[self._current.id]
+            if self._current.load_values and str(raw.get(name)) != str(value):
+                self._edited[self._current.id] = True
+            raw[name] = value
             self._update_plan()
 
     # --- Live plan ---------------------------------------------------------------
@@ -313,6 +374,8 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             if hint:
                 self._write(f"[green]{escape(hint)}[/]")
             result = "[green]Done[/]"
+            if task.load_values:
+                self._edited.pop(task.id, None)  # the NAC has the form's values now
         finally:
             self._write("")
             self.app.call_from_thread(self._done, result)

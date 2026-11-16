@@ -1,12 +1,12 @@
 {
-  "source_sha256": "169d7e4186153553827923d5678f28b14627216e7d5a63747e066d574b8732e9",
-  "version": "94583e9-dirty",
+  "source_sha256": "aca5cc5a424780dedceca2cd36b3ecdeb7ca9311680ec48108da7d67e8e0077b",
+  "version": "80f7f19-dirty",
   "compiler": "arm-linux-gnueabihf-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
-  "built": "2026-11-16T08:39:04Z",
+  "built": "2026-11-16T09:12:48Z",
   "programs": {
     "nac-topswipe": {
-      "sha256": "c9a67f4b37eb70aae2f27e6ac103ddb373a1d5bf9dae0d33acd99a7eb0d6c95f",
-      "size": 398544,
+      "sha256": "76b756a70a2c4d98ff19624e083e641aab4ee962f94d895ec2bb70fb7e259f8a",
+      "size": 398476,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-topswipe"
     }
   }

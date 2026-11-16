@@ -17,7 +17,7 @@ from typing import Any, Callable
 from nac_manager.actions.base import ActionParam, ActionPlan
 from nac_manager.actions.registry import get_action, get_action_class
 from nac_manager.actions.backup import GROUP_PARAM_INFO, OUT_PARAM, USB_PARAM
-from nac_manager.actions.topswipe import SETTING_PARAMS
+from nac_manager.actions.topswipe import SETTING_PARAMS, load_settings_values
 from nac_manager.actions.screenshot import DEFAULT_SCREENSHOT_DIR
 from nac_manager.models import DangerLevel, DeviceInfo
 from nac_manager.shell.command_runner import CommandRunner
@@ -51,6 +51,10 @@ class Task:
     # Why the task can't run on the NAC as it is now ("" = it can), given
     # NACManager.task_state(), e.g. {"permanent_ssh": True}
     unavailable: Callable[[dict[str, Any]], str] = lambda state: ""
+    # For tasks that change settings on the NAC: read the current values
+    # there (runner -> ({param name: value} or None, note for the form)).
+    # The Tasks tab runs it when the task is opened and fills the form.
+    load_values: Callable[[CommandRunner], tuple[Params | None, str]] | None = None
 
     def active_steps(self, values: Params) -> list[TaskStep]:
         return [s for s in self.steps if s.when(values)]
@@ -349,10 +353,11 @@ TASKS: list[Task] = [
         category="Custom",
         description=(
             "Write /Data/mnt-wt/custom/etc/topswipe.conf and make the running nac-topswipe re-read "
-            "it (no restart). Screen pixels (1920x720); a drag must start inside the zone. The form "
-            "shows the defaults, not what's on the NAC now. The previous file is kept as .bak."
+            "it (no restart). Screen pixels (1920x720); a drag must start inside the zone. The form is "
+            "filled from the settings on the NAC when there are some. The previous file is kept as .bak."
         ),
         params=list(SETTING_PARAMS),
+        load_values=load_settings_values,
         steps=[TaskStep("topswipe_settings", "Write the settings and reload",
                         params=lambda v: {p.name: v[p.name] for p in SETTING_PARAMS})],
     ),

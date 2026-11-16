@@ -7,22 +7,18 @@
  * from the settings file changes the main volume; taps do nothing. See
  * gesture.c for the rules and the settings.
  *
- * How a volume step is made (METHOD in the settings file):
+ * Each volume step turns the volume knob: the program writes the knob's key
+ * frames to /dev/vuc_sim (ntw.ko), whose bytes go through the same routing
+ * as frames from the VUC. Channel 5 (keys) reaches the system HMI
+ * (/dev/vuc_key) and AudioSystemAdapter (/dev/vuc_key2) as a real knob
+ * turn: the volume changes and the head unit shows its own pop-up with the
+ * right level. One notch, as captured from the knob on /dev/vuc_key3:
+ *   05 01 0c 00 / 05 01 0c 10 / 05 01 0c 05 / 05 01 0c 09   (up; 0d = down)
  *
- *  knob (default): the program turns the volume knob. It writes the knob's
- *    key frames to /dev/vuc_sim (ntw.ko), whose bytes go through the same
- *    routing as frames from the VUC. Channel 5 (keys) reaches the system HMI
- *    (/dev/vuc_key) and AudioSystemAdapter (/dev/vuc_key2) as a real knob turn.
- *    The volume changes and the head unit's own pop-up shows the right level.
- *    One notch, as captured from the knob on /dev/vuc_key3:
- *      05 01 0c 00 / 05 01 0c 10 / 05 01 0c 05 / 05 01 0c 09   (up; 0d = down)
- *
- *  dbus: the GENIVI AudioManager's
- *    org.genivi.audiomanager.CommandInterface.VolumeStep uint16:<sink> int16:<+-n>
- *    and, with FEEDBACK=1, the pop-up (show_volume_popup()). The pop-up's
- *    level does NOT follow: the audio app only re-reads the volume on
- *    AudioSystemAdapter's IAudioConfig.sgnSetPrimaryVolumeChange, which is
- *    sent only for a knob key event.
+ * (A D-Bus AudioManager VolumeStep changes the volume too, but the pop-up's
+ * level doesn't follow: the audio app re-reads the volume only on
+ * AudioSystemAdapter's IAudioConfig.sgnSetPrimaryVolumeChange, which is sent
+ * only for a knob key event.)
  *
  * Touch coordinates: lvds_ts.ko registers ABS_MT_POSITION_X/Y as 0..799 on
  * both axes, stretched over the 1920x720 screen.
@@ -113,48 +109,6 @@ static void load_config(struct ts_config *c, const char *path)
     logmsg("settings: %s", line);
 }
 
-/* Run dbus-send with *args* (NULL-terminated, after "dbus-send --system
- * --type=method_call") in the background; it is reaped through SIGCHLD. */
-static int dbus_call(const char *const args[])
-{
-    const char *argv[12] = {"dbus-send", "--system", "--type=method_call"};
-    int n = 3;
-    pid_t pid;
-
-    while (*args && n < 11)
-        argv[n++] = *args++;
-    argv[n] = NULL;
-    pid = fork();
-    if (pid == 0) {
-        int null = open("/dev/null", O_WRONLY);
-        if (null >= 0) {
-            dup2(null, 1);
-            dup2(null, 2);
-        }
-        execvp("dbus-send", (char *const *)argv);
-        _exit(127);
-    }
-    if (pid < 0)
-        logmsg("fork failed: %s", strerror(errno));
-    return pid < 0 ? -1 : 0;
-}
-
-static void volume_step(int sink, int step)
-{
-    char sink_arg[32], step_arg[32];
-    const char *args[] = {
-        "--dest=com.contiautomotive.Multimedia.AudioManager",
-        "/com/contiautomotive/Multimedia/AudioManager",
-        "org.genivi.audiomanager.CommandInterface.VolumeStep",
-        sink_arg, step_arg, NULL,
-    };
-
-    snprintf(sink_arg, sizeof sink_arg, "uint16:%d", sink);
-    snprintf(step_arg, sizeof step_arg, "int16:%d", step);
-    if (dbus_call(args) == 0)
-        logmsg("volume %+d", step);
-}
-
 /* Turn the volume knob *step* notches (see the top of the file). Each frame
  * is one write(): the driver takes a write as one message. */
 static void knob_step(int step)
@@ -182,21 +136,6 @@ static void knob_step(int step)
     }
     close(fd);
     logmsg("knob %+d", step);
-}
-
-/* The head unit's own volume pop-up (in the top bar), as the volume knob
- * shows it: AudioApp's sltRequestShowZoneAudio(zone 3, screen 0) calls
- * AudioHMIUIFwkAdaptor::showVolume() unless the pop-up is already shown
- * (libAudioHMILib, HMIAdaptor::sltRequestShowZoneAudio). */
-static void show_volume_popup(void)
-{
-    const char *args[] = {
-        "--dest=com.ovip.interHMI.Communication.AudioHMI",
-        "/com/ovip/interHMI/Communication/AudioHMI",
-        "com.ovip.interHMI.Communication.AudioHMI.sltRequestShowZoneAudio",
-        "int32:3", "int32:0", NULL,
-    };
-    dbus_call(args);
 }
 
 static void write_pidfile(const char *path)
@@ -237,7 +176,6 @@ int main(int argc, char **argv)
     sigaction(SIGHUP, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
-    signal(SIGCHLD, SIG_IGN); /* reap dbus-send children automatically */
 
     logmsg("nac-topswipe %s starting", VERSION);
     load_config(&cfg, conf_path);
@@ -298,13 +236,8 @@ int main(int argc, char **argv)
                         logmsg("drag started in the zone at x=%d y=%d", sx, sy);
                     if (verbose && was_active && !down)
                         logmsg("release");
-                    if (steps != 0 && cfg.method == TS_METHOD_KNOB) {
+                    if (steps != 0)
                         knob_step(steps);
-                    } else if (steps != 0) {
-                        volume_step(cfg.sink, steps);
-                        if (cfg.feedback)
-                            show_volume_popup();
-                    }
                 }
             }
         }

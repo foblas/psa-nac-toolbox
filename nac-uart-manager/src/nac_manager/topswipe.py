@@ -49,11 +49,7 @@ SETTINGS = [
     Setting("INVERT", 0, 0, 1, "1 = swap the directions"),
     Setting("STEP_PX", 80, 5, 1000, "movement per volume step"),
     Setting("DEADZONE_PX", 20, 0, 500, "movement ignored before the first step"),
-    Setting("MAX_STEPS", 3, 1, 20, "cap per touch report, so a fast flick can't jump too far"),
-    Setting("METHOD", "knob", help="knob = turn the volume knob (pop-up included), dbus = AudioManager",
-            choices=("knob", "dbus")),
-    Setting("SINK", 1, 1, 65535, "METHOD=dbus only: AudioManager sink, 1 = main volume"),
-    Setting("FEEDBACK", 1, 0, 1, "METHOD=dbus only: 1 = show the pop-up (its level lags)"),
+    Setting("MAX_STEPS", 3, 1, 20, "cap per touch report (knob notches), so a fast flick can't jump too far"),
 ]
 BY_KEY = {s.key: s for s in SETTINGS}
 
@@ -70,9 +66,6 @@ class TopswipeSettings:
     STEP_PX: int = 80
     DEADZONE_PX: int = 20
     MAX_STEPS: int = 3
-    METHOD: str = "knob"
-    SINK: int = 1
-    FEEDBACK: int = 1
 
     def errors(self) -> dict[str, str]:
         """{key: problem} for values the program would reject."""
@@ -109,8 +102,9 @@ def render_conf(s: TopswipeSettings) -> bytes:
 
 
 def parse_conf(text: str) -> TopswipeSettings:
-    """Read a settings file the way the program does: unknown keys and invalid
-    values are ignored (the defaults stay)."""
+    """Read a settings file the way the program does: unknown keys (and the
+    old METHOD, SINK, FEEDBACK) and invalid values are ignored (the defaults
+    stay)."""
     s = TopswipeSettings()
     for raw in text.splitlines():
         line = raw.split("#", 1)[0].strip()
@@ -133,6 +127,20 @@ def parse_conf(text: str) -> TopswipeSettings:
 
 
 # --- commands run on the NAC ---------------------------------------------------------
+
+def read_conf_command() -> str:
+    """Prints the settings file after a TS_CONF marker, or TS_NO_CONF."""
+    c = shell_quote(CONF)
+    return f"if [ -f {c} ]; then echo TS_CONF; cat {c}; else echo TS_NO_CONF; fi"
+
+
+def parse_read_conf(output: str) -> TopswipeSettings | None:
+    """The settings from read_conf_command()'s output; None if there's no file."""
+    lines = [line.rstrip() for line in output.splitlines()]
+    if "TS_CONF" not in lines:
+        return None
+    return parse_conf("\n".join(lines[lines.index("TS_CONF") + 1:]))
+
 
 def status_command() -> str:
     """Prints TS_RUNNING=<pid> or TS_STOPPED, TS_INSTALLED if the program is there."""

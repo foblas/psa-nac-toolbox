@@ -32,6 +32,16 @@ def _settings_from(kwargs: dict[str, Any]) -> ts.TopswipeSettings:
     return s
 
 
+def load_settings_values(runner: Any) -> tuple[dict[str, Any] | None, str]:
+    """The settings form's values as they are on the NAC now, and a note on
+    where they came from. None: no settings file there (use the defaults)."""
+    r = runner.run(ts.read_conf_command(), timeout=10.0)
+    s = ts.parse_read_conf(r.stdout)
+    if s is None:
+        return None, f"{ts.CONF} isn't on the NAC (swipe volume not installed?): showing the defaults"
+    return {f.name.lower(): getattr(s, f.name) for f in fields(s)}, f"loaded from the NAC ({ts.CONF})"
+
+
 @register
 class InstallTopswipe(Action):
     id = "topswipe_install"

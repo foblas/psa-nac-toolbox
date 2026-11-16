@@ -21,8 +21,8 @@ SH = shutil.which("sh")
 def test_defaults_match_the_c_program():
     body = GESTURE_C.split("void ts_config_defaults", 1)[1].split("}", 1)[0]
     c_defaults = dict(re.findall(r"c->(\w+) = '?(\w+)'?;", body))
-    c_defaults["method"] = {"TS_METHOD_KNOB": "knob", "TS_METHOD_DBUS": "dbus"}[c_defaults["method"]]
     s = ts.TopswipeSettings()
+    assert {k.upper() for k in c_defaults} == set(ts.BY_KEY)
     for key, value in c_defaults.items():
         assert str(getattr(s, key.upper())) == value, key
 
@@ -35,9 +35,7 @@ def test_ranges_match_the_c_program():
     for key, (lo, hi) in c_ranges.items():
         s = ts.BY_KEY[key]
         assert (s.lo, s.hi) == (lo, hi), key
-    assert set(c_ranges) | {"AXIS", "METHOD"} == set(ts.BY_KEY)
-    for value in ts.BY_KEY["METHOD"].choices:
-        assert f'"{value}"' in GESTURE_C, value
+    assert set(c_ranges) | {"AXIS"} == set(ts.BY_KEY)
 
 
 def test_repo_default_file_is_the_rendered_defaults():
@@ -45,18 +43,37 @@ def test_repo_default_file_is_the_rendered_defaults():
 
 
 def test_render_and_parse_round_trip():
-    s = ts.TopswipeSettings(AXIS="y", METHOD="dbus", ZONE_X0=0, ZONE_X1=320, ZONE_Y0=200, ZONE_Y1=620, STEP_PX=60, INVERT=1)
+    s = ts.TopswipeSettings(AXIS="y", ZONE_X0=0, ZONE_X1=320, ZONE_Y0=200, ZONE_Y1=620, STEP_PX=60, INVERT=1)
     assert ts.parse_conf(ts.render_conf(s).decode()) == s
-    # like the program: invalid values and unknown keys leave the defaults
-    p = ts.parse_conf("STEP_PX=0\nAXIS=z\nCOLOUR=1\nSINK=abc\nMAX_STEPS = 5 # five\n")
-    assert p.STEP_PX == 80 and p.AXIS == "x" and p.METHOD == "knob" and p.SINK == 1 and p.MAX_STEPS == 5
+    # like the program: invalid values, unknown and old keys leave the defaults
+    p = ts.parse_conf("STEP_PX=0\nAXIS=z\nCOLOUR=1\nSINK=3\nFEEDBACK=0\nMETHOD=dbus\nMAX_STEPS = 5 # five\n")
+    assert p == ts.TopswipeSettings(MAX_STEPS=5)
 
 
 def test_validation():
     assert ts.TopswipeSettings().errors() == {}
-    errs = ts.TopswipeSettings(ZONE_X0=500, ZONE_X1=400, STEP_PX=2, AXIS="z",
-                              METHOD="magic").errors()
-    assert set(errs) == {"ZONE_X1", "STEP_PX", "AXIS", "METHOD"}
+    errs = ts.TopswipeSettings(ZONE_X0=500, ZONE_X1=400, STEP_PX=2, AXIS="z").errors()
+    assert set(errs) == {"ZONE_X1", "STEP_PX", "AXIS"}
+
+
+class _Runner:
+    """Answers read_conf_command() like the NAC's shell would."""
+    def __init__(self, conf: str | None):
+        self.conf = conf
+
+    def run(self, command, timeout=10.0):
+        from nac_manager.models import CommandResult
+        out = "TS_NO_CONF\n" if self.conf is None else "TS_CONF\n" + self.conf
+        return CommandResult(command=command, stdout=out.replace("\n", "\r\n"), exit_code=0)
+
+
+def test_settings_are_read_from_the_nac():
+    from nac_manager.actions.topswipe import load_settings_values
+    values, note = load_settings_values(_Runner("ZONE_Y1=485\nSINK=1\nAXIS=y\n"))
+    assert values is not None and values["zone_y1"] == 485 and values["axis"] == "y"
+    assert values["step_px"] == 80 and "sink" not in values and "from the NAC" in note
+    values, note = load_settings_values(_Runner(None))
+    assert values is None and "defaults" in note
 
 
 @pytest.mark.skipif(not SH, reason="no POSIX sh")
@@ -97,11 +114,12 @@ def test_tasks_are_wired():
     install = get_task("topswipe_install")
     assert install.category == "Custom" and [s.action_id for s in install.steps] == ["topswipe_install"]
     settings = get_task("topswipe_settings")
-    values, errors = coerce_values(settings, {"step_px": "60", "axis": "y", "method": "dbus"})
+    assert settings.load_values is not None
+    values, errors = coerce_values(settings, {"step_px": "60", "axis": "y"})
     assert errors == {}
     plan = settings.plans(values, None)[0][1]  # type: ignore[arg-type]
     assert any("STEP_PX=60" in c for c in plan.nac_commands) and any("AXIS=y" in c for c in plan.nac_commands)
-    assert any("METHOD=dbus" in c for c in plan.nac_commands)
+    assert not any("SINK" in c or "FEEDBACK" in c or "METHOD" in c for c in plan.nac_commands)
     assert get_task("topswipe_remove").steps[0].action_id == "topswipe_remove"
 
 
