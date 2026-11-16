@@ -28,7 +28,7 @@ def _settings_from(kwargs: dict[str, Any]) -> ts.TopswipeSettings:
         param = f.name.lower()
         if param in kwargs and kwargs[param] not in (None, ""):
             value = kwargs[param]
-            setattr(s, f.name, str(value).strip() if f.name == "AXIS" else int(value))
+            setattr(s, f.name, str(value).strip() if ts.BY_KEY[f.name].choices else int(value))
     return s
 
 

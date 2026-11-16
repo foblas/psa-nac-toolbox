@@ -21,6 +21,7 @@ SH = shutil.which("sh")
 def test_defaults_match_the_c_program():
     body = GESTURE_C.split("void ts_config_defaults", 1)[1].split("}", 1)[0]
     c_defaults = dict(re.findall(r"c->(\w+) = '?(\w+)'?;", body))
+    c_defaults["method"] = {"TS_METHOD_KNOB": "knob", "TS_METHOD_DBUS": "dbus"}[c_defaults["method"]]
     s = ts.TopswipeSettings()
     for key, value in c_defaults.items():
         assert str(getattr(s, key.upper())) == value, key
@@ -34,7 +35,9 @@ def test_ranges_match_the_c_program():
     for key, (lo, hi) in c_ranges.items():
         s = ts.BY_KEY[key]
         assert (s.lo, s.hi) == (lo, hi), key
-    assert set(c_ranges) | {"AXIS"} == set(ts.BY_KEY)
+    assert set(c_ranges) | {"AXIS", "METHOD"} == set(ts.BY_KEY)
+    for value in ts.BY_KEY["METHOD"].choices:
+        assert f'"{value}"' in GESTURE_C, value
 
 
 def test_repo_default_file_is_the_rendered_defaults():
@@ -42,17 +45,18 @@ def test_repo_default_file_is_the_rendered_defaults():
 
 
 def test_render_and_parse_round_trip():
-    s = ts.TopswipeSettings(AXIS="y", ZONE_X0=0, ZONE_X1=320, ZONE_Y0=200, ZONE_Y1=620, STEP_PX=60, INVERT=1)
+    s = ts.TopswipeSettings(AXIS="y", METHOD="dbus", ZONE_X0=0, ZONE_X1=320, ZONE_Y0=200, ZONE_Y1=620, STEP_PX=60, INVERT=1)
     assert ts.parse_conf(ts.render_conf(s).decode()) == s
     # like the program: invalid values and unknown keys leave the defaults
     p = ts.parse_conf("STEP_PX=0\nAXIS=z\nCOLOUR=1\nSINK=abc\nMAX_STEPS = 5 # five\n")
-    assert p.STEP_PX == 80 and p.AXIS == "x" and p.SINK == 1 and p.MAX_STEPS == 5
+    assert p.STEP_PX == 80 and p.AXIS == "x" and p.METHOD == "knob" and p.SINK == 1 and p.MAX_STEPS == 5
 
 
 def test_validation():
     assert ts.TopswipeSettings().errors() == {}
-    errs = ts.TopswipeSettings(ZONE_X0=500, ZONE_X1=400, STEP_PX=2, AXIS="z").errors()
-    assert set(errs) == {"ZONE_X1", "STEP_PX", "AXIS"}
+    errs = ts.TopswipeSettings(ZONE_X0=500, ZONE_X1=400, STEP_PX=2, AXIS="z",
+                              METHOD="magic").errors()
+    assert set(errs) == {"ZONE_X1", "STEP_PX", "AXIS", "METHOD"}
 
 
 @pytest.mark.skipif(not SH, reason="no POSIX sh")
@@ -93,10 +97,11 @@ def test_tasks_are_wired():
     install = get_task("topswipe_install")
     assert install.category == "Custom" and [s.action_id for s in install.steps] == ["topswipe_install"]
     settings = get_task("topswipe_settings")
-    values, errors = coerce_values(settings, {"step_px": "60", "axis": "y"})
+    values, errors = coerce_values(settings, {"step_px": "60", "axis": "y", "method": "dbus"})
     assert errors == {}
     plan = settings.plans(values, None)[0][1]  # type: ignore[arg-type]
     assert any("STEP_PX=60" in c for c in plan.nac_commands) and any("AXIS=y" in c for c in plan.nac_commands)
+    assert any("METHOD=dbus" in c for c in plan.nac_commands)
     assert get_task("topswipe_remove").steps[0].action_id == "topswipe_remove"
 
 

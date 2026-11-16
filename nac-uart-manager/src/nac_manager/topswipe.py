@@ -35,6 +35,7 @@ class Setting:
     lo: int = 0
     hi: int = 0
     help: str = ""
+    choices: tuple[str, ...] = ()  # for text settings
 
 
 # Same keys, defaults and ranges as nac_src/topswipe/gesture.c
@@ -44,13 +45,15 @@ SETTINGS = [
     Setting("ZONE_X1", 1700, 1, SCREEN_W, "right edge (exclusive): the clock is left alone"),
     Setting("ZONE_Y0", 0, 0, SCREEN_H - 1, ""),
     Setting("ZONE_Y1", 85, 1, SCREEN_H, "bottom edge (exclusive): the top bar"),
-    Setting("AXIS", "x", help="x = drag left/right, y = drag up/down"),
+    Setting("AXIS", "x", help="x = drag left/right, y = drag up/down", choices=("x", "y")),
     Setting("INVERT", 0, 0, 1, "1 = swap the directions"),
     Setting("STEP_PX", 80, 5, 1000, "movement per volume step"),
     Setting("DEADZONE_PX", 20, 0, 500, "movement ignored before the first step"),
     Setting("MAX_STEPS", 3, 1, 20, "cap per touch report, so a fast flick can't jump too far"),
-    Setting("SINK", 1, 1, 65535, "AudioManager sink: 1 = main volume"),
-    Setting("FEEDBACK", 1, 0, 1, "1 = show the head unit's own volume pop-up"),
+    Setting("METHOD", "knob", help="knob = turn the volume knob (pop-up included), dbus = AudioManager",
+            choices=("knob", "dbus")),
+    Setting("SINK", 1, 1, 65535, "METHOD=dbus only: AudioManager sink, 1 = main volume"),
+    Setting("FEEDBACK", 1, 0, 1, "METHOD=dbus only: 1 = show the pop-up (its level lags)"),
 ]
 BY_KEY = {s.key: s for s in SETTINGS}
 
@@ -67,6 +70,7 @@ class TopswipeSettings:
     STEP_PX: int = 80
     DEADZONE_PX: int = 20
     MAX_STEPS: int = 3
+    METHOD: str = "knob"
     SINK: int = 1
     FEEDBACK: int = 1
 
@@ -76,9 +80,9 @@ class TopswipeSettings:
         for f in fields(self):
             s = BY_KEY[f.name]
             v = getattr(self, f.name)
-            if f.name == "AXIS":
-                if v not in ("x", "y"):
-                    errs[f.name] = "x or y"
+            if s.choices:
+                if v not in s.choices:
+                    errs[f.name] = " or ".join(s.choices)
             elif not isinstance(v, int) or not s.lo <= v <= s.hi:
                 errs[f.name] = f"{s.lo}..{s.hi}"
         if not errs.get("ZONE_X0") and not errs.get("ZONE_X1") and self.ZONE_X0 >= self.ZONE_X1:
@@ -115,9 +119,9 @@ def parse_conf(text: str) -> TopswipeSettings:
         key, value = (p.strip().strip("\"'") for p in line.split("=", 1))
         if key not in BY_KEY:
             continue
-        if key == "AXIS":
-            if value in ("x", "y"):
-                s.AXIS = value
+        if BY_KEY[key].choices:
+            if value in BY_KEY[key].choices:
+                setattr(s, key, value)
             continue
         try:
             v = int(value)

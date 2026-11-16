@@ -19,6 +19,7 @@ void ts_config_defaults(struct ts_config *c)
     c->step_px = 80;
     c->deadzone_px = 20;
     c->max_steps = 3;
+    c->method = TS_METHOD_KNOB;
     c->sink = 1;
     c->feedback = 1;
 }
@@ -111,6 +112,16 @@ int ts_config_load(struct ts_config *c, const char *path, ts_warn_fn warn)
                 warn("%s:%d: AXIS must be x or y, keeping %c", path, lineno, next.axis);
             continue;
         }
+        if (strcmp(key, "METHOD") == 0) {
+            if (strcmp(val, "knob") == 0)
+                next.method = TS_METHOD_KNOB;
+            else if (strcmp(val, "dbus") == 0)
+                next.method = TS_METHOD_DBUS;
+            else
+                warn("%s:%d: METHOD must be knob or dbus, keeping %s", path, lineno,
+                     next.method == TS_METHOD_DBUS ? "dbus" : "knob");
+            continue;
+        }
         for (i = 0; i < sizeof int_keys / sizeof int_keys[0]; i++) {
             const struct key_def *k = &int_keys[i];
             int *field = (int *)((char *)&next + k->offset);
@@ -143,9 +154,10 @@ int ts_config_load(struct ts_config *c, const char *path, ts_warn_fn warn)
 void ts_config_describe(const struct ts_config *c, char *buf, int len)
 {
     snprintf(buf, (size_t)len,
-             "enabled=%d zone x %d..%d y %d..%d axis=%c invert=%d step=%dpx deadzone=%dpx max_steps=%d sink=%d feedback=%d",
+             "enabled=%d zone x %d..%d y %d..%d axis=%c invert=%d step=%dpx deadzone=%dpx max_steps=%d method=%s sink=%d feedback=%d",
              c->enabled, c->zone_x0, c->zone_x1, c->zone_y0, c->zone_y1, c->axis, c->invert,
-             c->step_px, c->deadzone_px, c->max_steps, c->sink, c->feedback);
+             c->step_px, c->deadzone_px, c->max_steps,
+             c->method == TS_METHOD_DBUS ? "dbus" : "knob", c->sink, c->feedback);
 }
 
 int ts_gesture_frame(struct ts_gesture *g, const struct ts_config *c, int down, int sx, int sy)

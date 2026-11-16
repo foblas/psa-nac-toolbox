@@ -53,7 +53,7 @@ static void test_defaults_and_missing_file(void)
     struct ts_config c;
     ts_config_defaults(&c);
     CHECK(c.enabled == 1 && c.zone_x1 == 1700 && c.zone_y1 == 85 && c.axis == 'x' && c.step_px == 80);
-    CHECK(c.feedback == 1);
+    CHECK(c.feedback == 1 && c.method == TS_METHOD_KNOB);
     CHECK(ts_config_load(&c, "/nonexistent/topswipe.conf", count_warning) == -1);
     CHECK(c.step_px == 80);
 }
@@ -69,14 +69,29 @@ static void test_load_valid_and_invalid_values(void)
         "AXIS=\"y\"\n"
         "INVERT=1\n"
         "FEEDBACK=0\n"
+        "METHOD=dbus\n"
         "MAX_STEPS=0\n"          /* out of range: kept at 3 */
         "SINK=abc\n"             /* not a number: kept at 1 */
         "COLOUR=blue\n"          /* unknown */
         "no equals sign\n"),
         count_warning) == 0);
     CHECK(c.step_px == 120 && c.axis == 'y' && c.invert == 1 && c.feedback == 0);
+    CHECK(c.method == TS_METHOD_DBUS);
     CHECK(c.max_steps == 3 && c.sink == 1);
     CHECK(warnings == 4);
+}
+
+static void test_method_values(void)
+{
+    struct ts_config c;
+    ts_config_defaults(&c);
+    warnings = 0;
+    ts_config_load(&c, write_tmp("METHOD=dbus\n"), count_warning);
+    CHECK(c.method == TS_METHOD_DBUS && warnings == 0);
+    ts_config_load(&c, write_tmp("METHOD=knob\n"), count_warning);
+    CHECK(c.method == TS_METHOD_KNOB && warnings == 0);
+    ts_config_load(&c, write_tmp("METHOD=magic\n"), count_warning);
+    CHECK(c.method == TS_METHOD_KNOB && warnings == 1);
 }
 
 static void test_empty_zone_is_rejected(void)
@@ -159,6 +174,7 @@ int main(void)
 {
     test_defaults_and_missing_file();
     test_load_valid_and_invalid_values();
+    test_method_values();
     test_empty_zone_is_rejected();
     test_drag_in_zone_steps();
     test_dead_zone_and_taps();

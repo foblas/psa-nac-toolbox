@@ -7,13 +7,22 @@
  * from the settings file changes the main volume; taps do nothing. See
  * gesture.c for the rules and the settings.
  *
- * The volume is changed through the head unit's GENIVI AudioManager:
- *   dbus-send ... org.genivi.audiomanager.CommandInterface.VolumeStep uint16:<sink> int16:<+-n>
- * and, with FEEDBACK=1, the head unit's own volume pop-up is shown (see
- * show_volume_popup()). Known issue: the pop-up's level stays at 0, because
- * the audio app's model isn't updated by a direct AudioManager VolumeStep;
- * the volume knob goes through AudioSystemAdapter, which also announces the
- * change (IAudioConfig sgnSetPrimaryVolumeChange). Not solved yet.
+ * How a volume step is made (METHOD in the settings file):
+ *
+ *  knob (default): the program turns the volume knob. It writes the knob's
+ *    key frames to /dev/vuc_sim (ntw.ko), whose bytes go through the same
+ *    routing as frames from the VUC. Channel 5 (keys) reaches the system HMI
+ *    (/dev/vuc_key) and AudioSystemAdapter (/dev/vuc_key2) as a real knob turn.
+ *    The volume changes and the head unit's own pop-up shows the right level.
+ *    One notch, as captured from the knob on /dev/vuc_key3:
+ *      05 01 0c 00 / 05 01 0c 10 / 05 01 0c 05 / 05 01 0c 09   (up; 0d = down)
+ *
+ *  dbus: the GENIVI AudioManager's
+ *    org.genivi.audiomanager.CommandInterface.VolumeStep uint16:<sink> int16:<+-n>
+ *    and, with FEEDBACK=1, the pop-up (show_volume_popup()). The pop-up's
+ *    level does NOT follow: the audio app only re-reads the volume on
+ *    AudioSystemAdapter's IAudioConfig.sgnSetPrimaryVolumeChange, which is
+ *    sent only for a knob key event.
  *
  * Touch coordinates: lvds_ts.ko registers ABS_MT_POSITION_X/Y as 0..799 on
  * both axes, stretched over the 1920x720 screen.
@@ -44,6 +53,10 @@
 #define DEFAULT_CONF "/Data/mnt-wt/custom/etc/topswipe.conf"
 #define DEFAULT_PIDFILE "/tmp/nac-topswipe.pid"
 #define TOUCH_MAX 799
+#define VUC_SIM "/dev/vuc_sim"
+#define KNOB_UP 0x0c
+#define KNOB_DOWN 0x0d
+#define KNOB_FRAME_GAP_US 10000 /* between the frames of a notch */
 
 /* Linux input event codes (linux/input-event-codes.h) */
 #define EV_SYN 0x00
@@ -140,6 +153,35 @@ static void volume_step(int sink, int step)
     snprintf(step_arg, sizeof step_arg, "int16:%d", step);
     if (dbus_call(args) == 0)
         logmsg("volume %+d", step);
+}
+
+/* Turn the volume knob *step* notches (see the top of the file). Each frame
+ * is one write(): the driver takes a write as one message. */
+static void knob_step(int step)
+{
+    static const unsigned char states[] = {0x00, 0x10, 0x05, 0x09};
+    unsigned char frame[4] = {0x05, 0x01, 0, 0};
+    int fd, n, i, notches = step < 0 ? -step : step;
+
+    fd = open(VUC_SIM, O_WRONLY);
+    if (fd < 0) {
+        logmsg("open %s: %s", VUC_SIM, strerror(errno));
+        return;
+    }
+    frame[2] = step > 0 ? KNOB_UP : KNOB_DOWN;
+    for (n = 0; n < notches; n++) {
+        for (i = 0; i < (int)sizeof states; i++) {
+            frame[3] = states[i];
+            if (write(fd, frame, sizeof frame) != (ssize_t)sizeof frame) {
+                logmsg("write %s: %s", VUC_SIM, strerror(errno));
+                close(fd);
+                return;
+            }
+            usleep(KNOB_FRAME_GAP_US);
+        }
+    }
+    close(fd);
+    logmsg("knob %+d", step);
 }
 
 /* The head unit's own volume pop-up (in the top bar), as the volume knob
@@ -256,7 +298,9 @@ int main(int argc, char **argv)
                         logmsg("drag started in the zone at x=%d y=%d", sx, sy);
                     if (verbose && was_active && !down)
                         logmsg("release");
-                    if (steps != 0) {
+                    if (steps != 0 && cfg.method == TS_METHOD_KNOB) {
+                        knob_step(steps);
+                    } else if (steps != 0) {
                         volume_step(cfg.sink, steps);
                         if (cfg.feedback)
                             show_volume_popup();
