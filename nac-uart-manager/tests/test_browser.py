@@ -1,4 +1,4 @@
-"""Browser: open a URL. The URL checks, the shell command (run under sh with a
+"""Browser: open a URL and reload the page. The URL checks, the shell command (run under sh with a
 fake dbus-send), the result parsing, the action and the task."""
 
 from __future__ import annotations
@@ -29,6 +29,9 @@ case "$*" in
     for a; do case "$a" in string:*) printf '%s' "${a#string:}" > "$FAKE_DIR/url";; esac; done
     echo "method return sender=:1.1 -> dest=:1.2 reply_serial=2"
     echo "   struct {"; echo "      int32 0"; echo "   }" ;;
+  *IWebPageWindow25835800*.reload*)
+    echo "method return sender=:1.1 -> dest=:1.2 reply_serial=2"
+    echo "   struct {"; echo "      int32 0"; echo "   }" ;;
   *IWebPageWindow25835800*.getUrl*)
     echo "method return sender=:1.1 -> dest=:1.2 reply_serial=2"
     echo "   string \"$(cat "$FAKE_DIR/url")\"" ;;
@@ -48,7 +51,8 @@ def test_check_url():
     assert "too long" in browser.check_url("https://" + "a" * browser.MAX_URL)
 
 
-def _run(tmp_path: Path, url: str, show: bool = True, no_window: bool = False) -> str:
+def _run(tmp_path: Path, url: str | None, show: bool = True, no_window: bool = False) -> str:
+    """Run the open command (or, with url=None, the reload command) under sh."""
     fake = tmp_path / "dbus-send"
     fake.write_text(FAKE_DBUS_SEND, newline="\n")
     fake.chmod(0o755)
@@ -56,7 +60,8 @@ def _run(tmp_path: Path, url: str, show: bool = True, no_window: bool = False) -
                PATH=tmp_path.as_posix() + os.pathsep + os.environ.get("PATH", ""))
     if no_window:
         env["FAKE_NO_WINDOW"] = "1"
-    return subprocess.run([SH, "-c", browser.open_url_command(url, show)], capture_output=True,
+    command = browser.reload_command(show) if url is None else browser.open_url_command(url, show)
+    return subprocess.run([SH, "-c", command], capture_output=True,
                           text=True, env=env, timeout=30).stdout
 
 
@@ -75,6 +80,19 @@ def test_command_without_show_and_without_a_browser(tmp_path):
     assert res.loaded and not res.shown
     assert "sltShowPortalBrowserScreen" not in (tmp_path / "calls").read_text()
     res = browser.parse_open(_run(tmp_path, "https://example.com", no_window=True))
+    assert not res.loaded and "isn't running" in res.error
+
+
+@pytest.mark.skipif(not SH, reason="no POSIX sh")
+def test_reload_command(tmp_path):
+    (tmp_path / "url").write_text("https://example.com/page")
+    res = browser.parse_open(_run(tmp_path, None))
+    assert res.error == "" and res.loaded and res.shown and res.url == "https://example.com/page"
+    calls = (tmp_path / "calls").read_text()
+    assert "IWebPageWindow25835800 conn.brw.IWebPageWindow.reload" in calls and ".load " not in calls
+    res = browser.parse_open(_run(tmp_path, None, show=False))
+    assert res.loaded and not res.shown
+    res = browser.parse_open(_run(tmp_path, None, no_window=True))
     assert not res.loaded and "isn't running" in res.error
 
 
@@ -124,3 +142,20 @@ def test_task_is_wired():
     assert errors == {}
     plan = task.plans(values, None)[0][1]  # type: ignore[arg-type]
     assert any("https://example.com" in c for c in plan.nac_commands)
+
+    reload = get_task("browser_reload")
+    assert reload.category == "Custom" and reload.steps[0].action_id == "browser_reload"
+    values, errors = coerce_values(reload, {})
+    assert errors == {} and values.get("show", True) is True
+
+
+def test_reload_action_results():
+    from nac_manager.actions.browser import ReloadPage
+
+    ok = "BRW_WINDOW=7\nBRW_LOAD=int32 0\nBRW_URL=https://example.com/\nBRW_SHOWN\n"
+    j = ReloadPage(_Runner(ok)).apply(JournalEntry(), show=True)  # type: ignore[arg-type]
+    assert j.status == ActionStatus.VERIFIED and j.after_state["page now"] == "https://example.com/"
+    j = ReloadPage(_Runner(ok.replace("int32 0", "int32 2"))).apply(JournalEntry())  # type: ignore[arg-type]
+    assert j.status == ActionStatus.FAILED and "int32 2" in j.error
+    j = ReloadPage(_Runner("BRW_NO_WINDOW\n")).apply(JournalEntry())  # type: ignore[arg-type]
+    assert j.status == ActionStatus.FAILED and "isn't running" in j.error

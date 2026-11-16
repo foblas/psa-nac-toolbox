@@ -392,6 +392,21 @@ TASKS: list[Task] = [
                         params=lambda v: {"url": v["url"], "show": v.get("show", True)})],
     ),
     Task(
+        id="browser_reload",
+        name="Browser: reload the page",
+        category="Custom",
+        description=(
+            "Reload the page the NAC's web browser (Connected Apps) holds now, e.g. after it "
+            "changed on the server or failed to load, and bring the browser screen up. The "
+            "browser must have been started once (it is after a boot)."
+        ),
+        params=[
+            ActionParam("show", "Bring up the browser screen", type="bool", required=False, default=True),
+        ],
+        steps=[TaskStep("browser_reload", "Reload the page and show the browser",
+                        params=lambda v: {"show": v.get("show", True)})],
+    ),
+    Task(
         id="read_file",
         name="Read a text file",
         category="Files",

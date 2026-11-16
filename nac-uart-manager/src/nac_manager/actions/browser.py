@@ -54,17 +54,55 @@ class OpenUrl(Action):
             journal.error = f"{e}. Connect over SSH for a URL this long."
             journal.duration = time.time() - start
             return journal
-        res = browser.parse_open(r.stdout)
-        journal.after_state = {"page window": res.window or "-", "page now": res.url or "-"}
-        if show:
-            journal.after_state["browser screen"] = "shown" if res.shown else "NOT shown"
-        if res.error or not res.loaded:
-            journal.status = ActionStatus.FAILED
-            journal.error = res.error or f"no answer from the browser: {r.stdout[-200:]}"
-        elif show and not res.shown:
-            journal.status = ActionStatus.PARTIALLY_APPLIED
-            journal.error = "the page was loaded, but the browser screen didn't come up"
-        else:
-            journal.status = ActionStatus.VERIFIED
+        _finish(journal, browser.parse_open(r.stdout), r.stdout, show, "loaded")
         journal.duration = time.time() - start
         return journal
+
+
+@register
+class ReloadPage(Action):
+    id = "browser_reload"
+    name = "Reload the browser page"
+    description = "Reload the page the NAC's browser (Connected Apps) shows now"
+    category = "custom"
+    danger = DangerLevel.LOW
+    reversibility = Reversibility.FULLY
+    params = [
+        ActionParam("show", "Bring up the browser screen", type="bool", required=False, default=True),
+    ]
+
+    def check(self, **kwargs: Any) -> list[str]:
+        return []
+
+    def plan(self, **kwargs: Any) -> ActionPlan:
+        commands = [
+            f"find the browser's page window ({browser.ENGINE} /Browser getPageWindows)",
+            "reload its page (conn.brw.IWebPageWindow.reload)",
+        ]
+        if kwargs.get("show", True):
+            commands.append(f"show the browser screen ({browser.PORTAL} sltShowPortalBrowserScreen 0)")
+        return ActionPlan(nac_commands=commands, undo_commands=["(nothing to undo)"],
+                          description="Reload the page in Connected Apps")
+
+    def apply(self, journal: JournalEntry, **kwargs: Any) -> JournalEntry:
+        start = time.time()
+        journal.status = ActionStatus.RUNNING
+        show = bool(kwargs.get("show", True))
+        r = self._runner.run(browser.reload_command(show), timeout=20.0)
+        _finish(journal, browser.parse_open(r.stdout), r.stdout, show, "reloaded")
+        journal.duration = time.time() - start
+        return journal
+
+
+def _finish(journal: JournalEntry, res: browser.OpenResult, stdout: str, show: bool, done: str) -> None:
+    journal.after_state = {"page window": res.window or "-", "page now": res.url or "-"}
+    if show:
+        journal.after_state["browser screen"] = "shown" if res.shown else "NOT shown"
+    if res.error or not res.loaded:
+        journal.status = ActionStatus.FAILED
+        journal.error = res.error or f"no answer from the browser: {stdout[-200:]}"
+    elif show and not res.shown:
+        journal.status = ActionStatus.PARTIALLY_APPLIED
+        journal.error = f"the page was {done}, but the browser screen didn't come up"
+    else:
+        journal.status = ActionStatus.VERIFIED
