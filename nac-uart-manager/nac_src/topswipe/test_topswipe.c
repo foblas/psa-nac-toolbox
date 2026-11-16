@@ -53,6 +53,7 @@ static void test_defaults_and_missing_file(void)
     struct ts_config c;
     ts_config_defaults(&c);
     CHECK(c.enabled == 1 && c.zone_x1 == 1700 && c.zone_y1 == 85 && c.axis == 'x' && c.step_px == 80);
+    CHECK(c.feedback == 1);
     CHECK(ts_config_load(&c, "/nonexistent/topswipe.conf", count_warning) == -1);
     CHECK(c.step_px == 80);
 }
@@ -67,12 +68,13 @@ static void test_load_valid_and_invalid_values(void)
         "STEP_PX = 120   # trailing comment\n"
         "AXIS=\"y\"\n"
         "INVERT=1\n"
+        "FEEDBACK=0\n"
         "MAX_STEPS=0\n"          /* out of range: kept at 3 */
         "SINK=abc\n"             /* not a number: kept at 1 */
         "COLOUR=blue\n"          /* unknown */
         "no equals sign\n"),
         count_warning) == 0);
-    CHECK(c.step_px == 120 && c.axis == 'y' && c.invert == 1);
+    CHECK(c.step_px == 120 && c.axis == 'y' && c.invert == 1 && c.feedback == 0);
     CHECK(c.max_steps == 3 && c.sink == 1);
     CHECK(warnings == 4);
 }

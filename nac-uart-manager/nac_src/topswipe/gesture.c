@@ -20,6 +20,7 @@ void ts_config_defaults(struct ts_config *c)
     c->deadzone_px = 20;
     c->max_steps = 3;
     c->sink = 1;
+    c->feedback = 1;
 }
 
 static char *trim(char *s)
@@ -70,6 +71,7 @@ static const struct key_def int_keys[] = {
     {"DEADZONE_PX", 0, 500, FIELD(deadzone_px)},
     {"MAX_STEPS", 1, 20, FIELD(max_steps)},
     {"SINK", 1, 65535, FIELD(sink)},
+    {"FEEDBACK", 0, 1, FIELD(feedback)},
 };
 
 int ts_config_load(struct ts_config *c, const char *path, ts_warn_fn warn)
@@ -141,9 +143,9 @@ int ts_config_load(struct ts_config *c, const char *path, ts_warn_fn warn)
 void ts_config_describe(const struct ts_config *c, char *buf, int len)
 {
     snprintf(buf, (size_t)len,
-             "enabled=%d zone x %d..%d y %d..%d axis=%c invert=%d step=%dpx deadzone=%dpx max_steps=%d sink=%d",
+             "enabled=%d zone x %d..%d y %d..%d axis=%c invert=%d step=%dpx deadzone=%dpx max_steps=%d sink=%d feedback=%d",
              c->enabled, c->zone_x0, c->zone_x1, c->zone_y0, c->zone_y1, c->axis, c->invert,
-             c->step_px, c->deadzone_px, c->max_steps, c->sink);
+             c->step_px, c->deadzone_px, c->max_steps, c->sink, c->feedback);
 }
 
 int ts_gesture_frame(struct ts_gesture *g, const struct ts_config *c, int down, int sx, int sy)

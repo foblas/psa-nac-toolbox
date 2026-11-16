@@ -9,6 +9,11 @@
  *
  * The volume is changed through the head unit's GENIVI AudioManager:
  *   dbus-send ... org.genivi.audiomanager.CommandInterface.VolumeStep uint16:<sink> int16:<+-n>
+ * and, with FEEDBACK=1, the head unit's own volume pop-up is shown (see
+ * show_volume_popup()). Known issue: the pop-up's level stays at 0, because
+ * the audio app's model isn't updated by a direct AudioManager VolumeStep;
+ * the volume knob goes through AudioSystemAdapter, which also announces the
+ * change (IAudioConfig sgnSetPrimaryVolumeChange). Not solved yet.
  *
  * Touch coordinates: lvds_ts.ko registers ABS_MT_POSITION_X/Y as 0..799 on
  * both axes, stretched over the 1920x720 screen.
@@ -95,13 +100,17 @@ static void load_config(struct ts_config *c, const char *path)
     logmsg("settings: %s", line);
 }
 
-static void volume_step(int sink, int step)
+/* Run dbus-send with *args* (NULL-terminated, after "dbus-send --system
+ * --type=method_call") in the background; it is reaped through SIGCHLD. */
+static int dbus_call(const char *const args[])
 {
-    char sink_arg[32], step_arg[32];
+    const char *argv[12] = {"dbus-send", "--system", "--type=method_call"};
+    int n = 3;
     pid_t pid;
 
-    snprintf(sink_arg, sizeof sink_arg, "uint16:%d", sink);
-    snprintf(step_arg, sizeof step_arg, "int16:%d", step);
+    while (*args && n < 11)
+        argv[n++] = *args++;
+    argv[n] = NULL;
     pid = fork();
     if (pid == 0) {
         int null = open("/dev/null", O_WRONLY);
@@ -109,17 +118,43 @@ static void volume_step(int sink, int step)
             dup2(null, 1);
             dup2(null, 2);
         }
-        execlp("dbus-send", "dbus-send", "--system", "--type=method_call",
-               "--dest=com.contiautomotive.Multimedia.AudioManager",
-               "/com/contiautomotive/Multimedia/AudioManager",
-               "org.genivi.audiomanager.CommandInterface.VolumeStep",
-               sink_arg, step_arg, (char *)NULL);
+        execvp("dbus-send", (char *const *)argv);
         _exit(127);
     }
     if (pid < 0)
         logmsg("fork failed: %s", strerror(errno));
-    else
+    return pid < 0 ? -1 : 0;
+}
+
+static void volume_step(int sink, int step)
+{
+    char sink_arg[32], step_arg[32];
+    const char *args[] = {
+        "--dest=com.contiautomotive.Multimedia.AudioManager",
+        "/com/contiautomotive/Multimedia/AudioManager",
+        "org.genivi.audiomanager.CommandInterface.VolumeStep",
+        sink_arg, step_arg, NULL,
+    };
+
+    snprintf(sink_arg, sizeof sink_arg, "uint16:%d", sink);
+    snprintf(step_arg, sizeof step_arg, "int16:%d", step);
+    if (dbus_call(args) == 0)
         logmsg("volume %+d", step);
+}
+
+/* The head unit's own volume pop-up (in the top bar), as the volume knob
+ * shows it: AudioApp's sltRequestShowZoneAudio(zone 3, screen 0) calls
+ * AudioHMIUIFwkAdaptor::showVolume() unless the pop-up is already shown
+ * (libAudioHMILib, HMIAdaptor::sltRequestShowZoneAudio). */
+static void show_volume_popup(void)
+{
+    const char *args[] = {
+        "--dest=com.ovip.interHMI.Communication.AudioHMI",
+        "/com/ovip/interHMI/Communication/AudioHMI",
+        "com.ovip.interHMI.Communication.AudioHMI.sltRequestShowZoneAudio",
+        "int32:3", "int32:0", NULL,
+    };
+    dbus_call(args);
 }
 
 static void write_pidfile(const char *path)
@@ -221,8 +256,11 @@ int main(int argc, char **argv)
                         logmsg("drag started in the zone at x=%d y=%d", sx, sy);
                     if (verbose && was_active && !down)
                         logmsg("release");
-                    if (steps != 0)
+                    if (steps != 0) {
                         volume_step(cfg.sink, steps);
+                        if (cfg.feedback)
+                            show_volume_popup();
+                    }
                 }
             }
         }

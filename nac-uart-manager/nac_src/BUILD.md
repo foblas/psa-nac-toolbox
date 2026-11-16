@@ -5,7 +5,7 @@ cross-compiled on a Linux build machine and installed by nac-uart-manager.
 
 | Folder | Program | What it does |
 |---|---|---|
-| `topswipe/` | `nac-topswipe` | Change the volume by dragging along the top bar of the screen. Settings: `/Data/mnt-wt/custom/etc/topswipe.conf` |
+| `topswipe/` | `nac-topswipe` | Change the volume by dragging along the top bar of the screen, with the head unit's own volume pop-up as feedback. Settings: `/Data/mnt-wt/custom/etc/topswipe.conf` |
 | `hello/` | `nac-hello` | Toolchain check: prints the kernel it runs on |
 
 ## The target

@@ -67,15 +67,18 @@ def chunk_commands(path: str, data: bytes) -> list[str]:
     return [f"printf '%s\\n' {' '.join(c)} {'>' if i == 0 else '>>'} {target}" for i, c in enumerate(chunks)]
 
 
-def finish_command(path: str, data: bytes, mode: str) -> str:
+def finish_command(path: str, data: bytes, mode: str, backup: bool = True) -> str:
     """Check <path>.tmp against *data*'s SHA-256 and move it into place.
-    Prints COPY=same|written (+ COPY_BACKUP=<path>.bak), or COPY_BAD."""
+    Prints COPY=same|written (+ COPY_BACKUP=<path>.bak), or COPY_BAD.
+    With *backup*, a different file already there is kept as <path>.bak
+    (for files edited by hand; built programs don't need it, git has them)."""
     sha = hashlib.sha256(data).hexdigest()
+    keep = '{ [ ! -f "$F" ] || { cp "$F" "$F.bak" && echo "COPY_BACKUP=$F.bak"; }; }; ' if backup else ""
     return (f"F={shell_quote(path)}; H={sha}; "
             'if [ "$(sha256sum < "$F.tmp" | cut -c1-64)" != $H ]; then rm -f "$F.tmp"; echo COPY_BAD; '
             'elif [ -f "$F" ] && [ "$(sha256sum < "$F" | cut -c1-64)" = $H ]; then rm -f "$F.tmp"; '
             f'chmod {mode} "$F"; echo COPY=same; '
-            'else { [ ! -f "$F" ] || { cp "$F" "$F.bak" && echo "COPY_BACKUP=$F.bak"; }; }; '
+            f"else {keep}"
             f'chmod {mode} "$F.tmp" && mv "$F.tmp" "$F" && echo COPY=written; fi')
 
 
@@ -113,7 +116,7 @@ def copy(runner: Any, path: str, data: bytes, mode: str = "644", uploader: Any =
             r = runner.run(cmd, timeout=20.0)
             if not r.success:
                 raise CopyError(f"writing {tmp} failed: {r.stdout}")
-    r = runner.run(finish_command(path, data, mode), timeout=20.0)
+    r = runner.run(finish_command(path, data, mode, backup=not binary), timeout=20.0)
     if "COPY=" not in r.stdout:
         raise CopyError(f"{path}: copy didn't arrive intact ({r.stdout.strip() or 'no answer'})")
     backup = next((line.split("=", 1)[1] for line in r.stdout.splitlines()

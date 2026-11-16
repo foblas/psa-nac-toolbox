@@ -15,6 +15,7 @@ struct ts_config {
     int deadzone_px;  /* movement ignored before the first step */
     int max_steps;    /* cap per touch report */
     int sink;         /* AudioManager sink id (1 = main volume) */
+    int feedback;     /* 1: show the head unit's own volume pop-up after a change */
 };
 
 typedef void (*ts_warn_fn)(const char *fmt, ...);

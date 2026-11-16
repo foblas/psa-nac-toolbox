@@ -98,3 +98,8 @@ def test_tasks_are_wired():
     plan = settings.plans(values, None)[0][1]  # type: ignore[arg-type]
     assert any("STEP_PX=60" in c for c in plan.nac_commands) and any("AXIS=y" in c for c in plan.nac_commands)
     assert get_task("topswipe_remove").steps[0].action_id == "topswipe_remove"
+
+
+def test_programs_are_replaced_without_a_bak_copy():
+    assert ".bak" in rf.finish_command(ts.CONF, b"x\n", "644")
+    assert ".bak" not in rf.finish_command(ts.BIN, b"\x7fELF", "755", backup=False)

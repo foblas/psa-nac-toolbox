@@ -50,6 +50,7 @@ SETTINGS = [
     Setting("DEADZONE_PX", 20, 0, 500, "movement ignored before the first step"),
     Setting("MAX_STEPS", 3, 1, 20, "cap per touch report, so a fast flick can't jump too far"),
     Setting("SINK", 1, 1, 65535, "AudioManager sink: 1 = main volume"),
+    Setting("FEEDBACK", 1, 0, 1, "1 = show the head unit's own volume pop-up"),
 ]
 BY_KEY = {s.key: s for s in SETTINGS}
 
@@ -67,6 +68,7 @@ class TopswipeSettings:
     DEADZONE_PX: int = 20
     MAX_STEPS: int = 3
     SINK: int = 1
+    FEEDBACK: int = 1
 
     def errors(self) -> dict[str, str]:
         """{key: problem} for values the program would reject."""
