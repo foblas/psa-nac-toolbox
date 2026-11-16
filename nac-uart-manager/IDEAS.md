@@ -54,6 +54,13 @@ outside temperature, media info.
   listing the objects from a test page.
 - `http` isn't in `enabledOnlyProtocols`; `https`, `data`, `file` and `ws`
   are.
+- **Local files (tested 2026-11-16):** a page loaded from `file://` can
+  read any file it knows the name of with `XMLHttpRequest`
+  (`file:///etc/hostname` worked). Folders return nothing (no directory
+  listings). `<input type="file">` does nothing: the PSA browser overrides
+  `chooseFile` (`/usr/bin/WebBrowser`, `CPageView`) and no picker opens. For
+  browsing files, the page needs a helper on the NAC (e.g. the local server,
+  idea 6).
 
 ## 4. Live vehicle data on the PC (medium; overlaps with the CAN research)
 
@@ -278,6 +285,53 @@ HMI services can open their screens over D-Bus (Media, Video, Climate,
 Drive, Phone, Settings, Connected Apps; verified for Media and Connected
 Apps). A tap-zone daemon, like nac-topswipe, could watch taps in chosen
 panel areas and call those. Details and options: `nac_src/HMI_SLOTS.md`.
+
+## 17. Custom POIs in the navigation (OV2)
+
+The map is TomTom NDS 2.4.3 (SQLite with a `ZV` page wrapper, signed
+package, read-only partition): custom maps aren't realistic. But NavKit
+reads TomTom **OV2** POI lists, a simple open format.
+
+**Parked (2026-11-16).** OV2 files are read (from NavKit's own folders, and
+as `navigation/poi` content such as the Peugeot dealers folder, tested
+through an in-memory overlay of the map), but none showed on the screen:
+the POI menu only shows the map's fixed category tree, and the Peugeot
+entry asks NavKit for category 1282, which the OV2 content never becomes.
+To pick it up again: decompile how NavKit builds its POI categories (where
+1282 comes from), or trace the HMI's "personal POI" feature. Everything
+tried, and how: `nac_src/NAV_MAPS.md`.
+
+## 18. Working with the PSA VAN/CAN bridge (ESP32)
+
+The bridge (a separate project, PSAVanCanBridgeNext) feeds the NAC's CAN bus
+from an older car and serves a web app into Connected Apps over WebSocket.
+
+1. **Done: what the bridge sends next to what the NAC receives.** VUC tab
+   (F11) → "Bridge" switch → **Bridge ↔ NAC** view (`nac_manager.bridge`:
+   stdlib WebSocket client for the bridge's monitor `ws://<host>/ws?monitor=1`,
+   `POST /api/setmonitor` destination/outgoing; `canmon.LinkCompare`).
+   Per ID: status, forwarding (periodic / on change / not forwarded), both
+   data with differing bytes in red, delivered/missed, latency; a log of
+   each bridge change and whether the NAC got it. `[bridge] host` in
+   config.toml. Automated check: `python tools/bridge_e2e.py [--set
+   Field=value]` drives the bridge's car state (`POST /api/carstate`) and
+   reports which changes reached the NAC and how fast.
+   Seen on the bench: periodic `0x0E6`, `0x0F6`, `0x120`, `0x128`; on change
+   `0x036`, `0x0B6`, `0x161`, `0x168`, `0x276`; **`0x21F` never reaches the
+   NAC** (the VUC filters it; it isn't in SensorFramework's ID table either).
+   Changes get through in ~10–60 ms after the bridge reports them (the
+   bridge's monitor runs ~20–60 ms behind the NAC's copy). Car-state values
+   set through the API revert after ~0.3–0.6 s while the source bus is
+   active (the source side overwrites them).
+2. **A NAC-side agent the web app can use when present** (rooted NACs; idea
+   6): keys/volume (`vuc_sim`), opening HMI screens, `vuc_spy`, browser
+   settings, the ELM327 passthrough; hidden on stock NACs.
+3. **NAC → bridge:** navigation, media, phone data from the WebPortal JS
+   APIs (or the agent) to the bridge, for the old car's displays.
+4. **Bridge → NAC actions** through the agent: old-car buttons as NAC keys
+   or screens, warnings as pop-ups.
+5. **One tool for both:** find the bridge, show its car state/config, OTA
+   (`POST /api/update`), a Task to make its loader the browser's start page.
 
 ## Cautions for anything native
 
