@@ -228,10 +228,13 @@ To inject a new kind of message, first capture the real one.
   Then press the key. Stop the loop afterwards: while `vuc_key3` is open, every
   key message is also queued there.
 
-- **Any channel: `vuc_spy` (0x26), from the code, not tried yet.** The
-  driver copies every frame it receives from the VUC and every frame it sends
-  to it into this channel, while someone has it open. Each copy is an 8-byte
-  header followed by the raw link frame, cut at 150 bytes:
+- **Any channel: `vuc_spy` (0x26), verified.** The driver copies every
+  frame it receives from the VUC and every frame it sends to it into this
+  channel, while someone has it open. Reading it takes nothing away from the
+  other readers. Tested with `nac-vucspy` (`vucspy/`): `vuc_can` frames at
+  their full rate (`0x0E6` every 100 ms), the VUC's text log on channel 07,
+  and the NAC's acks going the other way. Each copy is an 8-byte header
+  followed by the raw link frame, cut at 150 bytes:
 
   ```
   byte 0     1 = from the VUC, 0 = to the VUC
@@ -241,9 +244,18 @@ To inject a new kind of message, first capture the real one.
   byte 8..   the frame as on the wire (with the link's own framing)
   ```
 
+  The link frame (verified): `aa aa`, a sequence byte (the NAC's acks echo
+  it with 0x20 set), the payload length (0 for an ack), the payload (channel
+  byte + that channel's message, exactly as its device delivers it), one
+  checksum byte. Example, a CAN frame from the VUC:
+
+  ```
+  01 01 00 00 48 3b 2a 00  aa aa 05 11  02 03 00 2a 3f 55 00 e6 08 00 ff ff ff ff 00 00 00  19
+  ```
+
   When the queue is full the oldest copy is dropped. Messages injected through
-  `vuc_sim` don't show up here. This is probably the best way to learn other
-  channels' formats, CAN included. Check first that nothing else has
+  `vuc_sim` don't show up here (from the code). This is the way to watch
+  other channels' traffic, CAN included. Check first that nothing else has
   `vuc_spy` open.
 
 - **Don't read a channel an app is using** (`vuc_key`, `vuc_key2`, `vuc_can`,

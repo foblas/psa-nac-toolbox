@@ -27,8 +27,10 @@ SRC = ROOT / "nac_src"
 BIN_DIR = ROOT / "src" / "nac_manager" / "nac_files" / "Data" / "mnt-wt" / "custom" / "bin"
 MANIFEST = SRC / "manifest.json"
 
-# Built programs that get installed on the NAC (nac-hello is only a toolchain check)
-INSTALL = {"nac-topswipe": "/Data/mnt-wt/custom/bin/nac-topswipe"}
+# Built programs that get installed on the NAC (nac-hello is only a toolchain check,
+# nac-dbusmon a research tool copied by hand)
+INSTALL = {"nac-topswipe": "/Data/mnt-wt/custom/bin/nac-topswipe",
+           "nac-vucspy": "/Data/mnt-wt/custom/bin/nac-vucspy"}
 
 sys.path.insert(0, str(ROOT / "src"))
 

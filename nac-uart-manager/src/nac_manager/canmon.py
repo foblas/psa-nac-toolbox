@@ -1,0 +1,267 @@
+"""CAN monitor: the CAN frames the NAC receives, from /dev/vuc_spy.
+
+The VUC (the car-side microcontroller) passes CAN data to the NAC over a
+serial link. The NAC's vuc driver puts a copy of every link frame, both
+directions, into /dev/vuc_spy while it is open; reading it takes nothing
+away from SensorFramework (the normal reader of /dev/vuc_can). The program
+nac-vucspy streams those copies as hex lines (see nac_src/vucspy/ and
+nac_src/VUC_SIM.md). This module decodes them and keeps a table per CAN ID.
+
+One spy copy:
+    byte 0     1 = from the VUC, 0 = to the VUC
+    byte 1     link (1 = main)
+    byte 4..7  time, ms, little-endian (NAC uptime)
+    byte 8..   the link frame: aa aa, seq, length, payload, checksum
+The payload is a channel byte and that channel's message. Channel 2 is
+/dev/vuc_can:
+    02 03|04 <VUC ms, 4 bytes BE> <ID, 2 BE> <len> <data>   (with timestamp)
+    02 01    <ID, 2 BE> <len> <data>                        (without)
+    02 06|07|08|09|0a|0b|0c|0e ...                          status messages
+Channel 7 is the VUC's text log.
+"""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field
+
+BIN = "/Data/mnt-wt/custom/bin/nac-vucspy"
+STREAM_COMMAND = f"killall nac-vucspy 2>/dev/null; exec {BIN} -t 0 -k"
+
+CAN_CHANNEL = 0x02
+LOG_CHANNEL = 0x07
+STATUS_TYPES = {0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0E}
+RECENT_S = 2.0      # a byte that changed within this long is shown as recently changed
+MAX_CHANGES = 2000  # change log entries kept
+MAX_VALUES = 1024   # distinct payloads remembered per ID (for "only new values")
+MAX_MESSAGE = 64    # bytes of a channel message kept for the channel view
+
+# /dev/vuc_<name> per channel (low 6 bits of the channel byte; see VUC_SIM.md).
+# Messages to the VUC have flag bits set in the channel byte (e.g. 0x42 for
+# vuc_can, 0x81 for vuc_sys).
+CHANNELS = {0x01: "sys", 0x02: "can", 0x04: "amp", 0x05: "key", 0x06: "pers", 0x07: "tra",
+            0x09: "swl", 0x0B: "engsnd", 0x0F: "lvds", 0x10: "dia", 0x11: "pro", 0x12: "sel",
+            0x13: "usbvbus", 0x15: "ecnr", 0x16: "lcevent", 0x21: "aud", 0x22: "rad",
+            0x23: "blu", 0x25: "dab", 0x26: "spy", 0x27: "canspy", 0x30: "dabserv",
+            0x31: "key2", 0x32: "test", 0x33: "key3"}
+FROM_VUC = 0x100  # channel-view keys: FROM_VUC | channel byte, or the channel byte alone (to the VUC)
+
+
+def channel_key(spy: "SpyFrame") -> int:
+    return (FROM_VUC if spy.from_vuc else 0) | (spy.channel or 0)
+
+
+def channel_name(key: int) -> str:
+    """'vuc_key' for a channel-view key (from the low 6 bits of the channel byte)."""
+    ch = key & 0xFF
+    name = CHANNELS.get(ch & 0x3F)
+    return f"vuc_{name}" if name else "?"
+
+
+@dataclass
+class SpyFrame:
+    from_vuc: bool
+    time_ms: int
+    channel: int | None   # None: an ack (no payload)
+    payload: bytes
+
+
+@dataclass
+class CanFrame:
+    time_ms: int          # NAC time (spy header)
+    can_id: int
+    data: bytes
+
+
+def parse_line(line: str) -> bytes | None:
+    """One nac-vucspy line ("<ms> <len>: <hex> ...") -> the bytes; None for
+    keep-alive lines ("# ...") and anything else."""
+    head, sep, rest = line.partition(":")
+    if not sep or head.lstrip().startswith("#"):
+        return None
+    try:
+        return bytes(int(x, 16) for x in rest.split())
+    except ValueError:
+        return None
+
+
+def parse_spy(raw: bytes) -> SpyFrame | None:
+    """A spy copy -> direction, time and payload; None if it isn't a link frame."""
+    if len(raw) < 12 or raw[8:10] != b"\xaa\xaa":
+        return None
+    length = raw[11]
+    payload = raw[12:12 + length]
+    return SpyFrame(raw[0] == 1, int.from_bytes(raw[4:8], "little"),
+                    payload[0] if payload else None, payload[1:] if payload else b"")
+
+
+def can_frame(spy: SpyFrame) -> CanFrame | None:
+    """The CAN frame in a channel-2 message from the VUC, if it is one."""
+    if not spy.from_vuc or spy.channel != CAN_CHANNEL or not spy.payload:
+        return None
+    p, kind = spy.payload, spy.payload[0]
+    if kind in (0x03, 0x04):
+        if len(p) < 8:
+            return None
+        cid, n = int.from_bytes(p[5:7], "big"), p[7]
+        return CanFrame(spy.time_ms, cid, p[8:8 + n])
+    if kind in STATUS_TYPES or kind >= 0x80 or len(p) < 4:
+        return None
+    cid, n = int.from_bytes(p[1:3], "big"), p[3]
+    return CanFrame(spy.time_ms, cid, p[4:4 + n])
+
+
+@dataclass
+class IdState:
+    can_id: int
+    count: int = 0
+    data: bytes = b""
+    first_ms: int = 0
+    last_ms: int = 0
+    period_ms: float = 0.0     # running average of the gaps
+    changes: int = 0           # times the data changed
+    changed_at: list[float] = field(default_factory=list)  # per byte: wall time it last changed
+    last_change: float = 0.0   # wall time of the last change (0: never)
+    seen_at: float = 0.0       # wall time it was first seen
+    values: set[bytes] = field(default_factory=set)  # payloads seen so far (up to MAX_VALUES)
+
+
+@dataclass
+class Change:
+    wall: float
+    time_ms: int
+    can_id: int
+    old: bytes
+    new: bytes
+    first: bool = False        # a new ID
+    novel: bool = True         # a payload this ID hasn't had before (cycling/multiplexed
+                               # frames repeat old ones)
+
+    def changed_bytes(self) -> list[int]:
+        n = max(len(self.old), len(self.new))
+        return [i for i in range(n) if (self.old[i:i + 1] != self.new[i:i + 1])]
+
+
+class CanTable:
+    """Per-ID state and a change log; fed from the reader thread, read from
+    the UI thread (all under one lock).
+
+    The table the stream feeds (spy_monitor()) also keeps .channels: the same
+    tracking per VUC channel and direction, for the channel view."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.ids: dict[int, IdState] = {}
+        self.changes: list[Change] = []
+        self.change_seq = 0              # changes ever logged (the log keeps the last MAX_CHANGES)
+        self.frames = 0
+        self.log_lines: list[str] = []   # VUC text log (channel 7)
+        self.log_seq = 0
+        self.other = 0                   # other messages from the VUC
+        # every channel, both directions: key = channel_key(), data = the message
+        # (the same tracking as for CAN IDs; created only for the top-level table)
+        self.channels: CanTable | None = None
+
+    def clear(self) -> None:
+        with self.lock:
+            self.ids.clear()
+            self.changes.clear()
+            self.log_lines.clear()
+            self.frames = self.other = 0
+            # the sequence numbers keep counting, so readers just see nothing new
+        if self.channels is not None:
+            self.channels.clear()
+
+    def feed_line(self, line: str, wall: float) -> CanFrame | None:
+        raw = parse_line(line)
+        if raw is None:
+            return None
+        spy = parse_spy(raw)
+        if spy is None:
+            return None
+        if self.channels is not None and spy.channel is not None:
+            self.channels.add(CanFrame(spy.time_ms, channel_key(spy), spy.payload[:MAX_MESSAGE]), wall)
+        if spy.from_vuc and spy.channel == LOG_CHANNEL:
+            text = spy.payload.split(b"\x0d")[0]
+            # the log message starts after a small binary header, at '<'
+            start = text.find(b"<")
+            with self.lock:
+                self.log_lines.append(text[start if start >= 0 else 0:].decode("latin-1", "replace"))
+                self.log_seq += 1
+                del self.log_lines[:-500]
+            return None
+        frame = can_frame(spy)
+        if frame is None:
+            if spy.from_vuc and spy.channel is not None:
+                with self.lock:
+                    self.other += 1
+            return None
+        self.add(frame, wall)
+        return frame
+
+    def add(self, f: CanFrame, wall: float) -> None:
+        with self.lock:
+            self.frames += 1
+            st = self.ids.get(f.can_id)
+            if st is None:
+                st = self.ids[f.can_id] = IdState(f.can_id, first_ms=f.time_ms, seen_at=wall,
+                                                  changed_at=[0.0] * len(f.data))
+                st.count, st.data, st.last_ms = 1, f.data, f.time_ms
+                st.values.add(f.data)
+                self._log(Change(wall, f.time_ms, f.can_id, b"", f.data, first=True))
+                return
+            gap = f.time_ms - st.last_ms
+            if gap > 0:
+                st.period_ms = gap if not st.period_ms else st.period_ms * 0.8 + gap * 0.2
+            st.count += 1
+            st.last_ms = f.time_ms
+            if f.data != st.data:
+                ch = Change(wall, f.time_ms, f.can_id, st.data, f.data, novel=f.data not in st.values)
+                if len(st.values) < MAX_VALUES:
+                    st.values.add(f.data)
+                if len(st.changed_at) < len(f.data):
+                    st.changed_at += [0.0] * (len(f.data) - len(st.changed_at))
+                for i in ch.changed_bytes():
+                    if i < len(st.changed_at):
+                        st.changed_at[i] = wall
+                st.data, st.changes, st.last_change = f.data, st.changes + 1, wall
+                self._log(ch)
+
+    def _log(self, ch: Change) -> None:
+        self.changes.append(ch)
+        self.change_seq += 1
+        del self.changes[:-MAX_CHANGES]
+
+    def snapshot(self) -> list[IdState]:
+        """Copies of the per-ID states, sorted by ID."""
+        with self.lock:
+            return [IdState(s.can_id, s.count, s.data, s.first_ms, s.last_ms, s.period_ms, s.changes,
+                            list(s.changed_at), s.last_change, s.seen_at, set())
+                    for _, s in sorted(self.ids.items())]
+
+    def changes_since(self, seq: int) -> tuple[list[Change], int]:
+        """Change-log entries logged after *seq* (a value returned before; 0 at
+        first), and the new value. Entries already trimmed are skipped."""
+        with self.lock:
+            new = min(self.change_seq - seq, len(self.changes))
+            return (self.changes[-new:] if new > 0 else []), self.change_seq
+
+    def log_since(self, seq: int) -> tuple[list[str], int]:
+        with self.lock:
+            new = min(self.log_seq - seq, len(self.log_lines))
+            return (self.log_lines[-new:] if new > 0 else []), self.log_seq
+
+
+def spy_monitor() -> CanTable:
+    """The table for a nac-vucspy stream: CAN IDs, and .channels for all channels."""
+    t = CanTable()
+    t.channels = CanTable()
+    return t
+
+
+def fmt_id(can_id: int) -> str:
+    return f"{can_id:03X}"
+
+
+def fmt_data(data: bytes) -> str:
+    return " ".join(f"{b:02X}" for b in data)

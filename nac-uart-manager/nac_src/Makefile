@@ -16,7 +16,7 @@ CFLAGS     ?= -O2 -std=gnu99 -Wall -Wextra -Werror
 NAC_CFLAGS := $(CFLAGS) $(ARCH_FLAGS) -static -DVERSION=\"$(VERSION)\"
 
 OUT := out
-PROGRAMS := $(OUT)/nac-topswipe $(OUT)/nac-hello
+PROGRAMS := $(OUT)/nac-topswipe $(OUT)/nac-hello $(OUT)/nac-vucspy $(OUT)/nac-dbusmon
 
 TOPSWIPE_SRC := topswipe/topswipe.c topswipe/gesture.c
 TOPSWIPE_HDR := topswipe/gesture.h
@@ -33,6 +33,14 @@ $(OUT)/nac-topswipe: $(TOPSWIPE_SRC) $(TOPSWIPE_HDR) | $(OUT)
 	$(STRIP) $@
 
 $(OUT)/nac-hello: hello/hello.c | $(OUT)
+	$(CC) $(NAC_CFLAGS) -o $@ $<
+	$(STRIP) $@
+
+$(OUT)/nac-vucspy: vucspy/vucspy.c | $(OUT)
+	$(CC) $(NAC_CFLAGS) -o $@ $<
+	$(STRIP) $@
+
+$(OUT)/nac-dbusmon: dbusmon/dbusmon.c | $(OUT)
 	$(CC) $(NAC_CFLAGS) -o $@ $<
 	$(STRIP) $@
 

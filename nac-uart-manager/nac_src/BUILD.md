@@ -7,6 +7,29 @@ cross-compiled on a Linux build machine and installed by nac-uart-manager.
 |---|---|---|
 | `topswipe/` | `nac-topswipe` | Change the volume by dragging along the top bar of the screen, with the head unit's own volume pop-up as feedback. Settings: `/Data/mnt-wt/custom/etc/topswipe.conf` |
 | `hello/` | `nac-hello` | Toolchain check: prints the kernel it runs on |
+| `dbusmon/` | `nac-dbusmon` | Prints D-Bus signals on the system bus (the NAC has no dbus-monitor). A tool for research; not in the Makefile or `manifest.json` yet, see below |
+| `vucspy/` | `nac-vucspy` | Reads a `/dev/vuc_*` device (default `vuc_spy`) for N seconds and prints each message as hex. A tool for research; built by hand like `nac-dbusmon`: `nac-vucspy [-t seconds] [device]` |
+
+### nac-dbusmon (not in the build yet)
+
+Speaks the D-Bus wire protocol itself (no libdbus), so it links statically
+like the rest. Built by hand for now:
+
+```bash
+arm-linux-gnueabihf-gcc -std=c99 -D_DEFAULT_SOURCE -O2 -Wall -Wextra -Werror -static \
+  -o nac-dbusmon dbusmon/dbusmon.c
+```
+
+Copy it to the NAC (e.g. `/tmp`) and run it as root:
+
+```sh
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+nac-dbusmon [-t seconds] ["sender='com.contiautomotive.Bluetooth.MgrService'" ...]
+```
+
+One line per signal: time, sender, path, interface.member, arguments
+(byte arrays as hex). With no rule it prints every signal. Used to work out
+the Bluetooth SPP procedure (`BLUETOOTH_SPP.md`).
 
 ## The target
 
