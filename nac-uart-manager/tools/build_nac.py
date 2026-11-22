@@ -30,17 +30,18 @@ MANIFEST = SRC / "manifest.json"
 # Built programs that get installed on the NAC (nac-hello is only a toolchain check,
 # nac-dbusmon a research tool copied by hand)
 INSTALL = {"nac-topswipe": "/Data/mnt-wt/custom/bin/nac-topswipe",
-           "nac-vucspy": "/Data/mnt-wt/custom/bin/nac-vucspy"}
+           "nac-vucspy": "/Data/mnt-wt/custom/bin/nac-vucspy",
+           "nac-liveview": "/Data/mnt-wt/custom/bin/nac-liveview"}
 
 sys.path.insert(0, str(ROOT / "src"))
 
 
 def source_files() -> list[Path]:
-    """The files the build uses: C sources, headers and the Makefile (not the
-    docs, the outputs or the manifest)."""
+    """The files the build uses: C sources, headers, the Makefile and the tests
+    it runs (not the docs, the outputs or the manifest)."""
     return sorted(p for p in SRC.rglob("*")
                   if p.is_file() and "out" not in p.relative_to(SRC).parts
-                  and (p.suffix in (".c", ".h") or p.name == "Makefile"))
+                  and (p.suffix in (".c", ".h", ".py") or p.name == "Makefile"))
 
 
 def source_hash() -> str:

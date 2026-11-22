@@ -9,6 +9,7 @@ cross-compiled on a Linux build machine and installed by nac-uart-manager.
 | `hello/` | `nac-hello` | Toolchain check: prints the kernel it runs on |
 | `dbusmon/` | `nac-dbusmon` | Prints D-Bus signals on the system bus (the NAC has no dbus-monitor). A tool for research; not in the Makefile or `manifest.json` yet, see below |
 | `vucspy/` | `nac-vucspy` | Reads a `/dev/vuc_*` device (default `vuc_spy`) for N seconds and prints each message as hex. A tool for research; built by hand like `nac-dbusmon`: `nac-vucspy [-t seconds] [device]` |
+| `liveview/` | `nac-liveview` | The NAC side of the live view (`nac_manager.liveview`): sends the changed tiles of a framebuffer, deflate-compressed by its own encoder (`deflate.c`; the NAC has no zlib to link), and writes touches. Copied to the NAC by the live view itself. `make test` checks it with Python's zlib (`liveview/test_liveview.py`, needs `python3` on the build machine) |
 
 ### nac-dbusmon (not in the build yet)
 
@@ -42,17 +43,52 @@ the Bluetooth SPP procedure (`BLUETOOTH_SPP.md`).
 
 ## The build machine
 
-An Ubuntu VM in VMware Workstation on the Windows PC, reachable from Windows
-over SSH.
+Any Linux reachable from Windows over SSH that has the Debian/Ubuntu ARM
+cross-toolchain. `tools/build_nac.py` only SSHes in, runs `make`, and copies
+the binaries back (no rsync, nothing hypervisor-specific), so the machine can
+be a VM, a minimal headless VM, or WSL — swapping it is just the `[build]`
+address in `config.toml`.
 
-- Ubuntu with the distribution's ARM cross-compiler and make:
+- The distribution's ARM cross-compiler, binutils and make:
 
   ```bash
-  sudo apt install gcc-arm-linux-gnueabihf make gcc openssh-server
+  sudo apt install gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf make gcc openssh-server
   ```
 
-  Tested with `arm-linux-gnueabihf-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0`.
+  `gcc-arm-linux-gnueabihf` is the cross-compiler; `binutils-arm-linux-gnueabihf`
+  gives `arm-linux-gnueabihf-objdump` / `-readelf`, used for reverse
+  engineering the firmware too. Tested with
+  `arm-linux-gnueabihf-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0`.
 - `gcc` (native) is only for the unit tests (`make test`).
+
+Keep it a **Debian/Ubuntu `arm-linux-gnueabihf`** toolchain (not musl/Alpine):
+that is what the static builds here are tested against, so the output stays
+identical whatever host you run it on.
+
+### A minimal Debian VM (lighter than a desktop install)
+
+A full Ubuntu-desktop VM is ~10–25 GB; a headless Debian build box is ~2–4 GB
+and does exactly the same job (the toolchain is the same package). It keeps the
+"copy the VM folder to preserve it across a Windows reinstall" convenience and
+avoids the Hyper-V/VMware coexistence slowdown that enabling WSL can cause.
+
+1. **Install Debian minimal.** Get the Debian *netinst* ISO, create a VM
+   (1–2 vCPU, 2 GB RAM, ~8 GB dynamically-allocated disk is plenty). In the
+   installer's "Software selection" step **untick everything except "SSH
+   server" and "standard system utilities"** — no desktop. (On an existing
+   desktop VM instead: `sudo apt purge` the desktop metapackage,
+   `sudo apt autoremove --purge`, then zero-fill and compact the VMDK to
+   reclaim the space.)
+2. **Install the toolchain** (the `apt install` line above).
+3. **Set a static address** (or note the DHCP one) so `config.toml` can point
+   at it; the bench uses `192.168.100.30`.
+4. **Add the build key** — see *Access from Windows* below.
+
+To back it up: with VMware, copy the VM's folder while it is powered off. (For
+comparison, a WSL build box is backed up with `wsl --export <name> file.tar`
+and restored with `wsl --import`; either way the build box holds no
+irreplaceable state — the SSH key lives on Windows and the sources live in the
+repo, so it is reproducible from these steps in a couple of minutes.)
 
 ### Why everything is linked statically
 

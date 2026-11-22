@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html manifest="nac.appcache">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>NAC https probe</title>
+<!--
+  NAC https probe: can a stock NAC keep a web app served over https?
+
+  Host this folder (index.html + nac.appcache) on any https site, open
+  https://<site>/<folder>/ in Connected Apps, read the screen.
+
+  Checks: the origin, the native bridges (System.Settings), localStorage
+  (persistence across loads/reboots, how much fits), WebSQL, the HTML5
+  application cache (AppCache: keeps the page for offline starts), and a
+  ws:// connection to the VAN/CAN bridge from an https page (mixed content).
+
+  Query parameters: ?ws=ws://192.168.100.15/?api=1 (the bridge's app API;
+  "off" to skip), ?big=2048 (KiB to try in localStorage; 0 to skip).
+  ES5 only (QtWebKit 5.5): no backticks, no let/const, no arrow functions.
+-->
+<style>
+  body { background: #000; color: #fff; font: 22px sans-serif; margin: 8px 16px; }
+  h1 { font-size: 26px; margin: 0 0 6px 0; color: #4af; }
+  table { border-collapse: collapse; }
+  td { padding: 1px 12px 1px 0; vertical-align: top; }
+  td.k { color: #aaa; white-space: nowrap; }
+  .ok { color: #6e6; } .bad { color: #f66; } .info { color: #fd6; }
+  #log { color: #888; font-size: 16px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<h1>NAC https probe v1</h1>
+<table id="t"></table>
+<div id="log"></div>
+<script>
+(function () {
+    var VERSION = 1;
+    var rows = {};
+
+    function param(name, dflt) {
+        var m = new RegExp("[?&]" + name + "=([^&]*)").exec(location.search);
+        return m ? decodeURIComponent(m[1]) : dflt;
+    }
+
+    function set(key, cls, text) {
+        var tr = rows[key];
+        if (!tr) {
+            tr = document.createElement("tr");
+            tr.innerHTML = "<td class='k'></td><td></td>";
+            tr.firstChild.textContent = key;
+            document.getElementById("t").appendChild(tr);
+            rows[key] = tr;
+        }
+        tr.lastChild.className = cls;
+        tr.lastChild.textContent = text;
+    }
+
+    function log(text) {
+        var d = document.getElementById("log");
+        var t = new Date();
+        d.textContent = (t.toTimeString().substr(0, 8) + " " + text + "\n" + d.textContent).substr(0, 600);
+    }
+
+    function attempt(key, fn) {
+        try {
+            var r = fn();
+            set(key, r[0], r[1]);
+        } catch (e) {
+            set(key, "bad", String(e));
+        }
+    }
+
+    // --- where we are
+    attempt("origin", function () {
+        return ["info", location.protocol + "//" + location.host + "  (online: " + navigator.onLine + ")"];
+    });
+    attempt("loaded at", function () {
+        return ["info", new Date().toString().substr(0, 24)];
+    });
+
+    // --- native bridges
+    attempt("System.Settings", function () {
+        if (typeof System === "undefined" || !System.Settings) {
+            return ["bad", "not there"];
+        }
+        var v = System.Settings.Value("L");
+        return ["ok", "there; loader L: " + (v ? v.length + " chars" : "empty")];
+    });
+
+    // --- localStorage: persistence and size
+    attempt("localStorage", function () {
+        var n = parseInt(localStorage.getItem("probe.loads") || "0", 10) + 1;
+        localStorage.setItem("probe.loads", String(n));
+        if (!localStorage.getItem("probe.first")) {
+            localStorage.setItem("probe.first", new Date().toString().substr(0, 24));
+        }
+        return ["ok", "works; load #" + n + " since " + localStorage.getItem("probe.first") +
+                (n > 1 ? " (persists)" : " (reload or reboot: should count up)")];
+    });
+    attempt("localStorage size", function () {
+        var kib = parseInt(param("big", "2048"), 10);
+        if (!kib) {
+            return ["info", "skipped"];
+        }
+        var chunk = new Array(1025).join("x"); // 1 KiB of chars (2 KiB as UTF-16)
+        var block = new Array(65).join(chunk);  // 64 KiB
+        var stored = 0, i;
+        for (i = 0; localStorage.getItem("probe.big." + i) !== null; i++) {
+            localStorage.removeItem("probe.big." + i);
+        }
+        try {
+            for (i = 0; stored < kib; i++) {
+                localStorage.setItem("probe.big." + i, block);
+                stored += 64;
+            }
+        } catch (e) {
+            for (i = 0; localStorage.getItem("probe.big." + i) !== null; i++) {
+                localStorage.removeItem("probe.big." + i);
+            }
+            return [stored >= 256 ? "ok" : "bad", "full at " + stored + " K chars (" + e.name + ")"];
+        }
+        for (i = 0; localStorage.getItem("probe.big." + i) !== null; i++) {
+            localStorage.removeItem("probe.big." + i);
+        }
+        return ["ok", stored + " K chars fit (asked " + kib + ")"];
+    });
+
+    // --- WebSQL
+    attempt("WebSQL", function () {
+        if (typeof openDatabase === "undefined") {
+            return ["bad", "no openDatabase"];
+        }
+        var db = openDatabase("probe", "1", "probe", 1024 * 1024);
+        db.transaction(function (tx) {
+            tx.executeSql("CREATE TABLE IF NOT EXISTS t (k TEXT PRIMARY KEY, v TEXT)");
+            tx.executeSql("INSERT OR REPLACE INTO t VALUES ('n', COALESCE((SELECT v FROM t WHERE k='n'), 0) + 1)");
+            tx.executeSql("SELECT v FROM t WHERE k='n'", [], function (tx2, r) {
+                set("WebSQL", "ok", "works; count " + r.rows.item(0).v);
+            });
+        }, function (e) {
+            set("WebSQL", "bad", "error " + (e && e.message));
+        });
+        return ["info", "opened, waiting..."];
+    });
+
+    // --- AppCache: keeps this page for offline starts
+    attempt("AppCache", function () {
+        var ac = window.applicationCache;
+        if (!ac) {
+            return ["bad", "no applicationCache"];
+        }
+        var names = ["UNCACHED", "IDLE", "CHECKING", "DOWNLOADING", "UPDATEREADY", "OBSOLETE"];
+        var events = ["checking", "downloading", "progress", "cached", "noupdate", "updateready", "obsolete", "error"];
+        var i;
+        function show(ev) {
+            var good = ev === "cached" || ev === "noupdate" || ev === "updateready";
+            set("AppCache", ev === "error" || ev === "obsolete" ? "bad" : good ? "ok" : "info",
+                ev + " (status " + names[ac.status] + ")" +
+                (ev === "noupdate" ? ": served from the cache, would start offline" : "") +
+                (ev === "cached" ? ": stored; next start can be offline" : ""));
+            log("appcache " + ev);
+        }
+        for (i = 0; i < events.length; i++) {
+            ac.addEventListener(events[i], (function (ev) {
+                return function () { show(ev); };
+            })(events[i]), false);
+        }
+        return ["info", "status " + names[ac.status]];
+    });
+
+    // --- ws:// to the bridge from an https page (mixed content)
+    (function () {
+        var url = param("ws", "ws://192.168.100.15/?api=1");
+        if (url === "off") {
+            set("ws:// bridge", "info", "skipped");
+            return;
+        }
+        var ws;
+        try {
+            ws = new WebSocket(url);
+        } catch (e) {
+            set("ws:// bridge", "bad", url + ": " + e);
+            return;
+        }
+        set("ws:// bridge", "info", url + ": connecting...");
+        var timer = setTimeout(function () {
+            set("ws:// bridge", "bad", url + ": no answer in 8 s");
+            try { ws.close(); } catch (e) { /* closing anyway */ }
+        }, 8000);
+        ws.onopen = function () {
+            ws.send(JSON.stringify({ method: "GET", path: "carstate.json", data: {} }));
+        };
+        ws.onmessage = function (e) {
+            clearTimeout(timer);
+            var text = String(e.data);
+            set("ws:// bridge", "ok", url + ": answered, " + text.length + " bytes: " + text.substr(0, 60));
+            ws.close();
+        };
+        ws.onerror = function () {
+            clearTimeout(timer);
+            set("ws:// bridge", "bad", url + ": error (blocked as mixed content, or unreachable)");
+        };
+    })();
+
+    log("probe v" + VERSION + " ran");
+})();
+</script>
+</body>
+</html>

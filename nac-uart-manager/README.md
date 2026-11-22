@@ -16,7 +16,7 @@ A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC he
 - **Journal** — SQLite-backed operation log with timestamps, commands, undo metadata, and export
 - **CLI Mode** — `--no-tui` for scripted use: `nac-manager action list`, `nac-manager action run`, etc.
 - **Monitor** (F9) — live CPU per core, memory, swap, CPU temperature, network rates, filesystems and a sortable, filterable process list (CPU %, memory, threads, state); samples every 2 s over SSH, every 5 s or more over the UART
-- **Live view & remote touch** (over SSH) — the NAC's screen in your browser, updated as it changes; clicks and drags on it are touches on the NAC (Tasks → Live view & remote touch, or `nac-liveview`)
+- **Live view & remote touch** (over SSH) — the NAC's screen in your browser, updated as it changes; clicks and drags on it are touches on the NAC, a right-click is a three-finger tap (the home menu), and a button saves the picture as PNG (Tasks → Live view & remote touch, or `nac-liveview`)
 - **Swipe volume** — drag along the top bar of the NAC's screen to change the volume; a small C program on the NAC (`nac_src/topswipe`), configurable through `/Data/mnt-wt/custom/etc/topswipe.conf` (Tasks → Custom → Swipe volume)
 - **Programs for the NAC** — C sources in `nac_src/`, cross-compiled on a Linux build machine by `tools/build_nac.py` (see [nac_src/BUILD.md](nac_src/BUILD.md))
 - **Screenshot** (over SSH) — save what a NAC display shows as PNG (Tasks → Take a screenshot, or `nac-screenshot`)
@@ -87,14 +87,22 @@ python -m nac_manager.backup                      # NAND + UBI volumes + eMMC bo
 python -m nac_manager.backup --group emmc-p2 --out backups/nac-<time>   # add to / resume a backup
 ```
 
-The live view runs a small helper (`liveview_agent.sh`) on the NAC over SSH. Each round it
-checksums the screen in 24 horizontal bands, using all 4 cores (~0.2 s a round), and sends only
-the bands that changed, each as soon as it is compressed. A still screen costs almost nothing; a
-full 1920x720 repaint takes ~1.6 s (compressing on the NAC is the slow part). Touches use a second
+The live view runs a small native program on the NAC over SSH (`nac-liveview`, from
+`nac_src/liveview/`; copied to `/Data/mnt-wt/custom/bin` when it's missing or a different build).
+It sends only the 128x48 tiles that changed, compressed by its own deflate encoder on all 4 cores,
+as an XOR with the old tile when most of the tile stayed the same. While nothing changes it reads
+every 4th row 20 times a second (~10 ms a check, ~30% of one core) and answers once a second.
+Colours are cut to 5 bits per channel by default, because the NAC's Wi-Fi is the slow part: a full
+1920x720 repaint is ~85 kB (~0.5 s) instead of ~300 kB in full colour ("full colour" on the page,
+or `--full-colour`). On the bench, a tap's result is on the page in ~0.2 s and complete in ~0.8 s
+(the HMI's own animation included). Touches use a second
 SSH session, so they never wait behind a picture update (~0.1 s). Touches are written to `/dev/input/event0`, the touchscreen
 device the Wayland compositor reads, as multi-touch events. The touch driver (`lvds_ts.ko`) uses
 0..799 on both axes, stretched over the screen. Each touch is held for at least 80 ms, because the
-NAC ignores shorter ones. The NAC has no Linux keyboard device: its buttons come from the vehicle
+NAC ignores shorter ones. A right-click on the page is a three-finger tap, which opens the home
+menu: multi-finger touches go to `/dev/input/event1` ("Global Gestures", read only by the HMI's
+`HMIInternalApplication`), not to the touchscreen device. **Save screenshot** on the page saves
+the picture as shown (PNG, 1920x720; in 5-bit colour unless full colour is on). The NAC has no Linux keyboard device: its buttons come from the vehicle
 microcontroller (`/dev/vuc_key`), so keys can't be sent yet.
 
 A backup folder holds one image per device, `manifest.json` (sizes, SHA-256, NAC warnings such as

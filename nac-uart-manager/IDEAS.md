@@ -156,8 +156,10 @@ call or a URL. Most of the input handling is there already.
 
 ## 11. A faster live view
 
-A native screen grabber that sends only the changed parts, instead of the
-shell agent (`liveview_agent.sh`). Remote control would be smoother.
+**Done (2026-11-20):** `nac-liveview` (`nac_src/liveview/`) replaced the
+shell agent: changed tiles only, its own deflate on 4 threads, 5-bit colour
+by default. Still possible: a lighter idle check (compare raw rows instead
+of converting them), or sending tiles to the browser instead of whole rows.
 
 ## 12. A boot helper
 
@@ -331,7 +333,335 @@ from an older car and serves a web app into Connected Apps over WebSocket.
    active (the source side overwrites them).
 2. **A NAC-side agent the web app can use when present** (rooted NACs; idea
    6): keys/volume (`vuc_sim`), opening HMI screens, `vuc_spy`, browser
-   settings, the ELM327 passthrough; hidden on stock NACs.
+   settings, the ELM327 passthrough; hidden on stock NACs. Design
+   (2026-11-17):
+
+   **What root adds over the CAN side.** For car data, almost nothing: the
+   bridge sees every frame, more than the NAC (the VUC forwards only a
+   filtered set to `vuc_can`, ~9 IDs on the bench). Root adds the NAC's own
+   side: control of the head unit (keys and panel keys through `vuc_sim`, HMI
+   screens over D-Bus, volume, source, screenshots); the NAC's own data
+   (navigation guidance and position, media, phone, settings, coding; some is
+   in the WebPortal JS APIs without root); work while the browser is closed
+   (logging, MQTT, alerts); local hardware (Bluetooth SPP/ELM327, which gives
+   engine data an old car's comfort bus lacks; USB; storage); any HTTP(S)
+   through a local proxy, not only WebSocket; drawing outside the browser
+   (overlay, video). **Bridgeless** matters for cars with a factory NAC on
+   native CAN, but is limited to what the VUC forwards: look at
+   `/dev/vuc_canspy` first (unexplored; maybe a fuller CAN copy).
+
+   **The agent speaks the bridge's protocol.** A native daemon on
+   `ws://127.0.0.1:<port>` (with a token) implementing two contracts the
+   bridge (and its PC test server) already has: the app download (bootloader
+   + `chunks-v1` bundle transfer, `docs/WEBSOCKET-APP.md`) and the app API
+   (`{method, path, data}`), starting with `GET carstate.json`. To the
+   dashboard it is just another bridge (`socketBridge.js` is already
+   swappable: socket / demo).
+
+   **One web-app codebase, two builds** (no duplicate code, no growth on the
+   ESP32):
+   - core: today's bundle (under the 256 KiB limit), served by the bridge;
+   - NAC extensions: a second webpack entry in the same repo that doesn't
+     bundle Preact or the shared components again but uses what the core
+     exposes (a small `registerPage` + API-version contract).
+
+   At start-up the core probes the agent; if it's there, it loads the
+   extension bundle from it and adds those pages (keys, screens, ELM327,
+   logs). Stock NACs see no change. Extensions are installed by the manager
+   or downloaded by the agent, never stored in the bridge's flash.
+
+   **Bridgeless mode:** the browser's start page points at the agent, which
+   serves core + extensions and answers `carstate.json` itself. The CAN →
+   car state decoding is reused from the bridge repo, not rewritten: its C++
+   handlers (`Parse()`, `CarState`, `CarStateJson`) already build natively
+   on the PC (`PSAVanCanBridgeNative.vcxproj`), so cross-compile them for the
+   NAC and feed them from `vuc_can` / `vuc_spy`.
+
+   **Bridge + agent:** the core page talks to both: car data from the
+   bridge, NAC actions from the agent (items 3 and 4).
+
+   Order: (1) look at `vuc_canspy`, (2) a minimal agent: app download +
+   `carstate.json` from a few decoded IDs, (3) the extension contract in the
+   web app, (4) the rest.
+   **Can a stock (rootless) NAC keep the web app itself?** (checked
+   2026-11-17, so the bridge would only need a pre-loader.) **No, not beyond
+   20 KiB:**
+   - The bridge's start page is a `data:` URL, an opaque origin: from it
+     localStorage, sessionStorage, WebSQL (`openDatabase`) and cookies all
+     throw `SecurityError: DOM Exception 18`, and there is no IndexedDB
+     (bench probe). The profile enables them (5 MB quotas) only for real
+     origins.
+   - The one store a page can write is `System.Settings` (QSettings,
+     `/Data/mnt-wt/PortalBrowser/node/WebBrowser.ini`). `Save()`
+     (`CSystemJsObject::Save`, `libBrwSystemJsPlugin`) writes
+     `/tmp/WebBrowser.ini`, compares its size with **20480 bytes for the
+     whole file** (all keys) and emits `NotSaved` ("file size excided")
+     above it. Bench: a 16 KiB value was saved, 19 KiB and up stayed in
+     memory only. Enough for a pre-loader (`L`, the installed loader, is
+     ~1.5 KB), not for the app (~200 KiB). The copy to `/Data` also lags
+     behind `/tmp` (later small saves didn't reach it at once; timing not
+     worked out).
+   - An https origin (AppCache + localStorage, `URL_PSA` →
+     `https://…`) would solve it, but **a stock NAC can't load public https**:
+     `importCertificates=` is empty, `/usr/lib/ssl/certs` is empty (no
+     system CAs) and `sslErrorHandling=0` rejects on any SSL error without
+     asking. Only PSA's own CAs exist (`/Data/mnt-wt/public/efs/
+     SecurityFwkInstaller/ca/`), and the stock profile doesn't even import
+     those. (The bench's `settings.ini` is not stock: `http` allowed,
+     `sslErrorHandling=1`, the PSA CA imported.)
+     **Tested 2026-11-17** with `tools/https_probe` hosted on a Let's
+     Encrypt site, browser switched to stock values (https-only, reject):
+     "SSL handshake failed". Also with SSL errors accepted
+     (`sslErrorHandling=1`), and also for https://example.com: the
+     browser can't complete TLS with any public site, while the NAC's
+     `openssl s_client` (1.0.2k) connects fine (TLS 1.2, AES256-GCM) and
+     only reports the missing issuer. So the problem is in the browser's
+     own TLS setup (it calls `QSslConfiguration::setLocalCertificateChain`
+     and `setCaCertificates` on the default configuration; not traced
+     further). Public https is out for stock NACs.
+   - **What works: a `file:` start page on a USB stick** (tested
+     2026-11-17 with `tools/https_probe/index.html` placed where a stick is
+     mounted, also with the stock browser settings). The NAC mounts FAT
+     sticks read-only at `/media/<volume UUID>` (`50-mount-usb.rules`;
+     labels are ignored), so the start URL is e.g.
+     `file:///media/1234-ABCD/n/index.html`, well under `URL_PSA`'s 100
+     bytes. A `file:` page gets:
+     - the native bridges (`System.Settings` etc.);
+     - localStorage: 1 MB fit (as much as asked; the quota is 5 MB),
+       persisted across loads and a browser restart;
+     - WebSQL: works, persisted;
+     - `ws://` to the bridge (`carstate.json` answered).
+
+     Limits:
+     - The stick must be in at every start. A `data:` page can't hand over
+       to a `file:` page: navigation and iframe are both blocked, so the
+       bridge's start page can't say "use the stick if it's there", and
+       without the stick the start page is an error page.
+     - The path depends on the FAT volume UUID (changes on reformat).
+     - USB ports: a stick in the port may be in the way of CarPlay / phone
+       charging on cars with one port.
+     - The `file:` origin's storage is shared with the stock portal
+       (`file:///usr/share/brw/local/index.html`, which keeps its own
+       `PSA_*` keys there): use namespaced keys, never clear it.
+
+     **Confirmed with the real stick (2026-11-18):** same results from
+     `file:///media/19F1-0940/nac-probe/index.html` on the user's stick.
+   - **All `file:` pages share ONE internal, persistent storage origin**
+     (2026-11-18). A marker written to localStorage AND a WebSQL row written
+     by the page on the stick (`file:///media/.../writer.html`) were both
+     read back by a different file: path (`file:///tmp/reader.html`). So the
+     browser treats every `file://` URL as one origin; its localStorage and
+     WebSQL live in the browser's own userdata on internal flash
+     (`…/userdata/brw/uid0bcid0/temp/{LocalStorage,Databases}`), ~5 MB,
+     surviving browser restarts. **This splits the problem in two:**
+     - *the app payload* (up to ~5 MB) can live in internal file: storage,
+       so it does NOT need the stick after a one-time install, and any
+       file: page can read it back;
+     - *only a tiny permanent entry HTML on internal storage* is still
+       missing (the open problem below).
+   - **Which file types the browser runs as a page** (2026-11-18, by
+     extension): scripts execute in `.html .htm .xhtml .xml .svg .xsl`;
+     `.txt .js .css .jpg .log` and no-extension open but don't run scripts;
+     `.json .ini .vcf .db .dat` don't open at all. So a permanent entry
+     point need not be named `.html` — an `.svg`/`.xml`/`.xsl` the browser
+     opens by `file:` path would also bootstrap.
+
+     **The open problem: a permanent entry on internal storage, without
+     root.** The app payload is solved (file: storage). What's left is a way
+     to run our code at boot without the stick. The browser runs a page only
+     by **extension** (`.html .htm .xhtml .xml .svg .xsl`); it does not
+     content-sniff (2026-11-18: a no-extension file isn't opened at all,
+     even with SVG/XML content; SVG bytes named `.png`/`.jpg` open as a
+     broken image, no script). So any route has to end in either a
+     script-extension file at a fixed internal path, or a page that already
+     runs and loads us.
+
+     **Routes checked 2026-11-18 (both the ones suggested, ruled out):**
+     - *Browser custom error page* (`[ErrorLogger] customErrorPagePath=`):
+       dead end. The stock value is a placeholder
+       (`/mnt/userdata/browser/uidXaidY/errorlogger/errorpage.html`,
+       `uidXaidY` literal, `/mnt/userdata` doesn't exist), `errorPageEnabled`
+       is `false`, nothing populates it, and enabling/pointing it needs an
+       `settings.ini` edit (root). No better than a rooted drop.
+     - *User profile picture import*: the picture lands at a **fixed
+       writable internal path**, `/Data/mnt-wt/ovip-sys-hmi-settings/node/
+       profilePicture{1,2,3}` (empty 0-byte placeholders until a user sets
+       one; the picture browser is `SettingsApi::openPictureScreen` /
+       `CUserPictureProvider::requestImage(path,QSize,QSize)` → resized, so
+       likely re-encoded). But the stored file has **no extension**, so the
+       browser won't run scripts in it even if we could place SVG bytes.
+       Dead end for an entry page. (Still a useful proof that a stock,
+       non-root action copies user bytes from USB to a fixed internal path —
+       just renamed without a usable extension. No other such import found:
+       no binary builds a `.html/.svg/.xml/.xsl` path under writable
+       storage, and there's no USB→/Data copy in the binaries.)
+
+     **The promising route (found 2026-11-18, not yet tried): ride the
+     stock portal's own front-app cache.** `usr/share/brw/local/index.html`
+     + `js/scripts.min.js` (the always-present portal on the ROM, a `file:`
+     page sharing our storage) is a caching loader: it stores the
+     downloaded front app in localStorage (`opaFront.saveHtml`:
+     `setItem("FRONT_SRC_HTML", data); $("#divPortalContainer").html(data)`;
+     scripts/css cached under the `FRONT_SRC` prefix by path), and on
+     startup, when `FRONT_DOWNLOADED` is set and `PSA_FRONT_VERSION`
+     matches, renders the app **from localStorage** via `loadScriptsAndStyles`
+     — injecting and running the cached HTML/JS/CSS. It also reads
+     `PSA_PORTAL_BASE_URL` / `PSA_NAC_COUNTRY` from localStorage (overriding
+     the hard default `https://appsportal.p3cs.com`, which a stock NAC can't
+     reach anyway). All of these keys live in the shared `file:` localStorage
+     we can write from the stick's file: page in a one-time install. So:
+     pre-seed `FRONT_SRC*` (+ `FRONT_DOWNLOADED`, `PSA_FRONT_VERSION`,
+     `PSA_NAC_COUNTRY`) with our app, point `URL_PSA` at the stock portal
+     page, and it would run our app at every boot with no stick, no network,
+     no root. **To verify next:** the exact key set and manifest shape
+     `loadScriptsAndStyles` expects (`frontScripts`/`frontCss`/`sharedScripts`
+     lists + `FRONT_SRC_<path>` entries); whether the startup **update-check**
+     network call (it GETs an update service for `frontversion`) blocks
+     rendering when it fails offline, or whether `FRONT_DOWNLOADED` lets it
+     use the cache; and the connectivity-off path (`connectivityOffEvent`
+     may just `displayError`). If the offline path refuses the cache, this
+     needs the bridge reachable at boot to answer the version check, but
+     still never serves the bundle.
+
+     **Traced in full 2026-11-18 — it works, but the boot gate blocks it on
+     stock.** The cache render is real: `front.loadPortal` with
+     `updateFrontSources` false does
+     `$("#divPortalContainer").html(localStorage["FRONT_SRC_HTML"])` then
+     `loadScriptsAndStyles`, and `asyncFileLoader` + `saveResource` inject
+     every cached resource as `<script>localStorage[path]</script>` /
+     `<style>…</style>` — so a primed cache runs with no network. The cache
+     keys are: `FRONT_SRC_HTML` (the body HTML), and **the raw file path as
+     the key** for each script/css (e.g. `js/nac.min.js` from
+     `utilsPgen.getApi()` = `js/<target>.min.js`, `css/<disp>/<brand>/
+     <theme>.min.css` from `getCss()`, plus the `frontScripts`/`frontCss`/
+     `sharedScripts`/`sharedCss` manifest lists), with flags
+     `FRONT_DOWNLOADED`, `PSA_FRONT_VERSION`, and `PSA_NAC_COUNTRY`
+     (stored as `__NONE__` until a country is chosen).
+
+     **But the boot sequence gates it twice, and stock can't pass both:**
+     `initGenericPortalSecondPart` → `Device.GetInternetStatus()`:
+     - **false (offline):** `displayError("connectivityError")` and renders
+       nothing. So no stick-free offline boot from cache.
+     - **true (online):** `front.updatePortalURLAndServicesPath(check…)` does
+       an **XHR to `PORTAL_BASE_URL+UPDATE_PATH`** (default
+       `https://appsportal.p3cs.com`, overridable via localStorage
+       `PSA_PORTAL_BASE_URL`/`PSA_UPDATE_PATH`). Only on XHR **success** does
+       it proceed to `loadPortal`; the error branch calls
+       `errorOccuredDisplay()` and stops (it just avoids forcing a
+       re-download when `PSA_FRONT_VERSION`+`FRONT_DOWNLOADED` are set).
+       And if the XHR reaches the **real** PSA server, the returned
+       `frontversion` won't match our cache → `updateFrontSources=true` →
+       it re-downloads the real front, wiping our cache.
+
+     So to render our cached app the update XHR must hit an endpoint **we**
+     control that returns our `frontversion`, reachable under stock rules:
+     `https` (needs a cert the NAC trusts — only PSA's chain; ours fails,
+     proven), plain `http` (blocked by `enabledOnlyProtocols`), or `file:`
+     (needs a file at a path → stick or a dropped file). The bridge can't
+     MITM `appsportal.p3cs.com` either (no PSA private key). Bench check
+     (2026-11-18): `Device.GetInternetStatus()` = **true**, country
+     `__NONE__` — so a connected car passes the first gate but hits the
+     update-XHR wall; an offline car fails the first gate. Same two walls as
+     the direct-https route.
+
+   **Overall conclusion (2026-11-18).** There is no stock, non-root way to
+   boot our own app on the NAC without the stick:
+   - the browser runs a script page only from a real file with a script
+     extension (`.html/.htm/.xhtml/.xml/.svg/.xsl`), and no stock,
+     non-root mechanism writes such a file to a fixed internal path we can
+     target (profile-picture import gets closest — fixed writable internal
+     path — but renames to no extension and re-encodes);
+   - every network route to our own content needs `http` (blocked) or a
+     NAC-trusted `https` cert (only PSA's; ours fails), so neither the
+     direct load nor the stock-portal update check can reach us;
+   - the NAC's own persistent store the app could live in (the shared
+     `file:` localStorage/WebSQL, ~5 MB) can only be entered from a `file:`
+     page, which again needs the stick or a dropped file.
+
+   **What this leaves:**
+   - **Rooted NAC (one-time):** drop a ~1 KB entry `.html` at a fixed
+     internal path and point `URL_PSA` at it. Thereafter stickless and
+     rootless: the app payload lives in `file:` storage (up to ~5 MB),
+     updated over `ws://` from the bridge; the bridge serves only its API.
+     Cleanest if any root access is available once.
+   - **Non-rooted NAC, `System.Settings` launcher (proven, see
+     `C:\GIT\NAC_RE_codex_prompt`):** the `data:` origin has no localStorage,
+     but `System.Settings` (the native QSettings bridge) IS accessible and
+     holds **≥64 KiB per value**, persists across reboot (confirmed EXP-0090).
+     The working chain:
+     `URL_PSA` (100-byte `data:` bootstrap, e.g. 71 bytes:
+     `data:text/html,<body onload=document.write(System.Settings.Value('L'))>`)
+     → loader in key `L` (can hold the full app HTML/JS) → boots offline.
+     For online update: the bootstrap carries a host
+     (`H='0xc0a86403:80/a/';eval(System.Settings.Value('L'))`, 82 bytes),
+     the loader in `L` shows "Loading…" and connects `ws://<H>`, the server
+     delivers the real app via `eval`. Seeding is done over the existing
+     WebSocket command channel (`SetValue('L',…)+Save()`). **End-to-end
+     user-confirmed** (EXP-0046 through EXP-0094). Limit: `URL_PSA` itself
+     still needs a one-time diagnostic write (not yet browser-writable).
+     The whole-file INI cap (~20 KiB for ALL keys) limits the app to
+     ~16–18 KiB (a pre-loader, not the full app); the full app still comes
+     from the bridge or from `file:` localStorage (5 MB) on rooted units.
+   - **Non-rooted NAC, browser exploit path:** the WebKit
+     memory-corruption / ROP / localhost-httpd research has moved to
+     [`nac_src/BROWSER_SECURITY_RESEARCH.md`](nac_src/BROWSER_SECURITY_RESEARCH.md).
+     It's a dead end for app delivery; the clean non-root path is the
+     `System.Settings` launcher above.
+   - **Non-rooted NAC, bridge-serves model (fallback):** if the above
+     routes don't apply, the bridge serves the app each boot over `ws://`.
+     The size problem stays on the bridge (see flash budget below).
+   - Also ruled out: a `data:` page navigating or framing `file:` URLs
+     (blocked, so a `data:` loader can't reach file: storage either — the
+     loader must itself be a file: page); browser downloads (only the media
+     plugin's `CResourceDownloader`; no "save file"); the Testing JS plugin
+     (only runs code sent over D-Bus from outside, no listener wired:
+     EXP-0100, re-confirmed 2026-11-17 from HTTP page — `executeCode` is
+     a no-op in page context).
+
+   **The bridge's flash budget (measured 2026-11-18).** Chip: **4 MiB**
+   (`CONFIG_ESPTOOLPY_FLASHSIZE_4MB`, esp32-c6-devkitm-1). Partitions
+   (`partitions.csv`): `app0` 1.25 MiB + `app1` 1.25 MiB (the two OTA slots)
+   + `littlefs` 1.375 MiB + nvs/otadata/coredump. Firmware (with the web
+   assets compiled in via `gzipped_webpage_data.h`) is ~1.24 MiB, i.e. ~67
+   KiB free in a 1.25 MiB app slot. The whole web bundle is only **~83 KiB
+   gzipped** (`app.js` 206 KiB → 64.5 KiB gz; css/html the rest). So it's
+   not the web app eating the flash — it's the firmware code, and the app's
+   growth is choked because it shares the nearly-full app slot (and is
+   duplicated into both OTA slots).
+
+   **Firmware vs littlefs is NOT the same free space** (the point that
+   matters): compiled in, the app competes for the ~67 KiB left in the app
+   partition and is copied into both OTA slots; on `littlefs` it has the
+   whole 1.375 MiB data partition (holds only `settings.json` today),
+   stored once, not per OTA slot. So moving it lifts the app's growth room
+   from ~67 KiB to ~1.3 MiB gzipped — roughly **4–5 MiB uncompressed**,
+   ~15–20× today's bundle. Not cosmetic.
+
+   **But 4 MiB is the hard ceiling** (the user's real objection): on this
+   chip the app can't exceed ~1.3 MiB gzipped no matter where it sits,
+   because firmware + OTA already claim 2.5 MiB. To lift the ceiling itself:
+   - **Bigger flash chip** — an 8 or 16 MiB ESP32-C6 module (e.g.
+     C6-WROOM-1 in an 8 MiB variant) is a near drop-in: bump
+     `CONFIG_ESPTOOLPY_FLASHSIZE`, grow `littlefs` in `partitions.csv`
+     (upload already uses `--flash_size keep`). ~1–2 € of BOM for 4–12 MiB
+     of app space. The clean fix if the app must grow large.
+   - **Single app partition (drop A/B OTA)** — frees 1.25 MiB to give to
+     `littlefs` (→ ~2.6 MiB) on the existing 4 MiB chip, at the cost of
+     safe/rollback OTA. A software-only option if a bigger chip isn't wanted.
+   - **Stream from the internet via the bridge** — if the bridge has its
+     own uplink, it fetches the app from a URL and relays it over `ws://`
+     to the NAC, storing nothing on flash. Needs the bridge online; more
+     moving parts.
+   - **Rooted NAC** — app lives in the NAC's `file:` storage (~5 MiB), off
+     the ESP32 entirely; bridge serves only the API (see the stickless note
+     above). Only for rooted units.
+
+   Regardless of the ceiling, **move the bundle to `littlefs` now**: the
+   firmware keeps the bootloader/pre-loader and the transfer code and serves
+   the bundle from `/littlefs`; the app updates on its own (uploaded from
+   Setup on a phone/PC, or fetched by the bridge). Gzipped + lazy-loaded
+   modules keep it within the NAC's 256 KiB per-resource limit. Same app
+   for the bridgeless (rooted-NAC) mode, served by the NAC agent.
 3. **NAC → bridge:** navigation, media, phone data from the WebPortal JS
    APIs (or the agent) to the bridge, for the old car's displays.
 4. **Bridge → NAC actions** through the agent: old-car buttons as NAC keys

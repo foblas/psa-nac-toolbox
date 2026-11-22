@@ -16,10 +16,12 @@ CFLAGS     ?= -O2 -std=gnu99 -Wall -Wextra -Werror
 NAC_CFLAGS := $(CFLAGS) $(ARCH_FLAGS) -static -DVERSION=\"$(VERSION)\"
 
 OUT := out
-PROGRAMS := $(OUT)/nac-topswipe $(OUT)/nac-hello $(OUT)/nac-vucspy $(OUT)/nac-dbusmon
+PROGRAMS := $(OUT)/nac-topswipe $(OUT)/nac-hello $(OUT)/nac-vucspy $(OUT)/nac-dbusmon $(OUT)/nac-liveview
 
 TOPSWIPE_SRC := topswipe/topswipe.c topswipe/gesture.c
 TOPSWIPE_HDR := topswipe/gesture.h
+LIVEVIEW_SRC := liveview/liveview.c liveview/deflate.c
+LIVEVIEW_HDR := liveview/deflate.h
 
 .PHONY: all test clean
 
@@ -44,12 +46,23 @@ $(OUT)/nac-dbusmon: dbusmon/dbusmon.c | $(OUT)
 	$(CC) $(NAC_CFLAGS) -o $@ $<
 	$(STRIP) $@
 
+$(OUT)/nac-liveview: $(LIVEVIEW_SRC) $(LIVEVIEW_HDR) | $(OUT)
+	$(CC) $(NAC_CFLAGS) -pthread -o $@ $(LIVEVIEW_SRC)
+	$(STRIP) $@
+
 # Unit tests: the device-independent parts, built for the build machine itself
 $(OUT)/test_topswipe: topswipe/test_topswipe.c topswipe/gesture.c $(TOPSWIPE_HDR) | $(OUT)
 	$(HOSTCC) $(CFLAGS) -Itopswipe -o $@ topswipe/test_topswipe.c topswipe/gesture.c
 
-test: $(OUT)/test_topswipe
+$(OUT)/test_deflate: liveview/test_deflate.c liveview/deflate.c $(LIVEVIEW_HDR) | $(OUT)
+	$(HOSTCC) $(CFLAGS) -o $@ liveview/test_deflate.c liveview/deflate.c
+
+$(OUT)/liveview-host: $(LIVEVIEW_SRC) $(LIVEVIEW_HDR) | $(OUT)
+	$(HOSTCC) $(CFLAGS) -pthread -o $@ $(LIVEVIEW_SRC)
+
+test: $(OUT)/test_topswipe $(OUT)/test_deflate $(OUT)/liveview-host
 	$(OUT)/test_topswipe
+	python3 liveview/test_liveview.py $(OUT)
 
 clean:
 	rm -rf $(OUT)

@@ -1,0 +1,9 @@
+# HTML5 Application Cache manifest
+AddType text/cache-manifest .appcache
+
+# Prevent Apache or proxies from caching the manifest
+<FilesMatch "\.appcache$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
+</FilesMatch>

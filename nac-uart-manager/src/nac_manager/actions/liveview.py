@@ -31,6 +31,8 @@ class LiveView(Action):
         ActionParam("fb", "Framebuffer (0 = main display, with touch)", type="int", required=False, default=0),
         ActionParam("web_port", "Web page port on this PC", type="int", required=False, default=8765),
         ActionParam("open_browser", "Open it in the browser", type="bool", required=False, default=True),
+        ActionParam("full_colour", "Start in full colour (about 3.5x more data than 5-bit colour; "
+                    "also a switch on the page)", type="bool", required=False, default=False),
     ]
 
     def check(self, **kwargs: Any) -> list[str]:
@@ -50,8 +52,8 @@ class LiveView(Action):
         web_port = int(kwargs.get("web_port", 8765))
         return ActionPlan(
             nac_commands=[
-                "liveview_agent.sh over one SSH session:",
-                f"  each round: md5 of 24 bands of /dev/fb{fb}; gzip -1 only the bands that changed",
+                "nac-liveview (copied to /Data/mnt-wt/custom/bin if missing or changed), over one SSH session:",
+                f"  sends the 128x48 tiles of /dev/fb{fb} that changed, compressed (5-bit colour by default)",
                 f"  touches: input events written to {TOUCH_DEVICE}" if fb == 0 else "  (no touch on this display)",
             ],
             host_commands=[
@@ -74,7 +76,8 @@ class LiveView(Action):
         try:
             ssh = NacSsh(validate_ip(kwargs["nac_ip"]), int(kwargs.get("ssh_port", DEFAULT_PORT)))
             log(f"Live view at http://127.0.0.1:{web_port}/  - press Stop to end it")
-            serve(ssh, fb, web_port, bool(kwargs.get("open_browser", True)), cancel, status=status)
+            serve(ssh, fb, web_port, bool(kwargs.get("open_browser", True)), cancel, status=status,
+                  full_colour=bool(kwargs.get("full_colour", False)))
             journal.after_state = {"live view": f"http://127.0.0.1:{web_port}/ (ended)",
                                    "minutes": round((time.time() - start) / 60, 1)}
             journal.status = ActionStatus.VERIFIED

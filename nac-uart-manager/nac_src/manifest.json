@@ -1,8 +1,8 @@
 {
-  "source_sha256": "44a1648b005bffdd8b61afde39daede3c40fd3c200684860e6cbde0579fbc386",
-  "version": "f5e56e9-dirty",
+  "source_sha256": "9ef9b1638d1709f7af823d9a615a3d85d3b9595b59ec41bf2ba34d0e7d79945b",
+  "version": "9ab9a5c-dirty",
   "compiler": "arm-linux-gnueabihf-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
-  "built": "2026-11-16T18:34:32Z",
+  "built": "2026-11-20T11:13:12Z",
   "programs": {
     "nac-topswipe": {
       "sha256": "17aedb345795b26ac68785f351be5c71d3abb6b050215a5ac61bba260f6c523e",
@@ -13,6 +13,11 @@
       "sha256": "58a4f3904782b0ebf4cb6b90aa0790c0ad3e263beb5868488de55bb8cbb7acd2",
       "size": 398452,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-vucspy"
+    },
+    "nac-liveview": {
+      "sha256": "aa5f5bbc58f279d975e7fe92e7bfc6f4f0bab5f5c40051e7868266206d121eee",
+      "size": 464112,
+      "installed_as": "/Data/mnt-wt/custom/bin/nac-liveview"
     }
   }
 }

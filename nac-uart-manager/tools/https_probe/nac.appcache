@@ -1,0 +1,8 @@
+CACHE MANIFEST
+# NAC https probe v1 (change this line to make browsers fetch the page again)
+
+CACHE:
+index.html
+
+NETWORK:
+*

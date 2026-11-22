@@ -12,6 +12,7 @@ build/
 .eggs/
 screenshots/
 backups/
+42.01.72.32_NAC-r0_extracted/
 
 # per-machine settings (COM port, build VM address and user)
 nac-uart-manager/config.toml
