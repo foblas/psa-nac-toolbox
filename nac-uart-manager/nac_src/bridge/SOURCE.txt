@@ -1,0 +1,112 @@
+Copied from the PSA VAN/CAN bridge repo (PSAVanCanBridgeNext) by
+tools/update_bridge_src.py, for nac_src/appserver/carstate.cpp. Don't edit
+these files here: change them in the bridge repo and copy them again.
+
+bridge commit: ad3fbcc (with uncommitted changes in these files)
+copied: 2026-11-22T22:29:32Z
+
+files:
+  src/BoardConfig.h
+  src/Helpers/AirConditionerState.h
+  src/Helpers/AlertHistory1.h
+  src/Helpers/AlertHistory2.h
+  src/Helpers/AlertHistory3.h
+  src/Helpers/AvailableOptions_2010.h
+  src/Helpers/CaptureInjection.hpp
+  src/Helpers/CarIndicatorLights.h
+  src/Helpers/CarLedStates.h
+  src/Helpers/CarRadioRemote.h
+  src/Helpers/CarSettings.h
+  src/Helpers/CarSignalLights.h
+  src/Helpers/CarState.hpp
+  src/Helpers/CarStateFields.hpp
+  src/Helpers/CarSteeringWheelRemote.h
+  src/Helpers/DisplayMessage.h
+  src/Helpers/DoorStatus.h
+  src/Helpers/IntUnions.h
+  src/Helpers/MessageHandlerTupleTemplates.hpp
+  src/Helpers/MultimediaControl.hpp
+  src/Helpers/MultimediaState.hpp
+  src/Helpers/OdometerStates.h
+  src/Helpers/ParkingAidStatus.h
+  src/Helpers/RadioRemoteVolumeControl.hpp
+  src/Helpers/RemoteButtonControl.hpp
+  src/Platform/PlatformMutex.hpp
+  src/Protocol/AEE2004/Structs/CAN_120_2004.h
+  src/Protocol/AEE2010/Handlers/AAS/MessageHandler_0E1_2010.cpp
+  src/Protocol/AEE2010/Handlers/AAS/MessageHandler_0E1_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_036_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_0B6_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_0E6_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_0F6_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_10B_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_120_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_126_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_128_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_161_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_168_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_1A1_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_221_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_227_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_228_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_236_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_261_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_276_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_2A1_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_2B6_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_2E1_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_336_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_350_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_3B6_2010.hpp
+  src/Protocol/AEE2010/Handlers/BSI/MessageHandler_3E7_2010.hpp
+  src/Protocol/AEE2010/Structs/CAN_036_2010.h
+  src/Protocol/AEE2010/Structs/CAN_0E1_2010.h
+  src/Protocol/AEE2010/Structs/CAN_0E6_2010.h
+  src/Protocol/AEE2010/Structs/CAN_0F6_2010.h
+  src/Protocol/AEE2010/Structs/CAN_10B_2010.h
+  src/Protocol/AEE2010/Structs/CAN_126_2010.h
+  src/Protocol/AEE2010/Structs/CAN_128_2010.h
+  src/Protocol/AEE2010/Structs/CAN_161_2010.h
+  src/Protocol/AEE2010/Structs/CAN_168_2010.h
+  src/Protocol/AEE2010/Structs/CAN_221_2010.h
+  src/Protocol/AEE2010/Structs/CAN_228_2010.h
+  src/Protocol/AEE2010/Structs/CAN_236_2010.h
+  src/Protocol/AEE2010/Structs/CAN_276_2010.h
+  src/Protocol/AEE2010/Structs/CAN_2E1_2010.h
+  src/Protocol/AEE2010/Structs/CAN_350_2010.h
+  src/Protocol/AEE2010/Structs/CAN_3E7_2010.h
+  src/Protocol/AEE2010/Structs/CanDisplayStructs.h
+  src/Protocol/BusMessage.hpp
+  src/Protocol/IMessageHandler.hpp
+  src/Protocol/ITransportLayer.hpp
+  src/Protocol/MessageScheduler.hpp
+  src/Protocol/ProtocolType.hpp
+
+uncommitted in the bridge repo at the time:
+  M src/Helpers/CarState.hpp
+   M src/Protocol/AEE2010/Handlers/AAS/MessageHandler_0E1_2010.cpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_036_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_0B6_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_0E6_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_0F6_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_10B_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_120_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_126_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_128_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_161_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_168_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_1A1_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_221_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_227_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_228_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_236_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_261_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_276_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_2A1_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_2B6_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_2E1_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_336_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_350_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_3B6_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_3E7_2010.hpp
+  ?? src/Helpers/CarStateFields.hpp

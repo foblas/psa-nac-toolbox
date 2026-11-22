@@ -14,6 +14,8 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <time.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "hash.h"
@@ -210,7 +212,7 @@ static int connect_to(const char *host, int port, const char *path, struct wsc *
  * The next message (continuation frames joined) appended to *out (grown with
  * realloc up to max). Returns its length, 0 for a close, -1 on an error.
  */
-static long read_message(struct wsc *c, char **out, size_t *len, size_t max)
+long wsc_read_message(struct wsc *c, char **out, size_t *len, size_t max)
 {
     size_t start = *len;
     for (;;) {
@@ -294,23 +296,121 @@ static int write_file(const char *www, const char *name, const char *data, size_
     return 0;
 }
 
+/* --- a broken download is kept and continued ---------------------------------
+ *
+ * The complete messages of a download that broke off are kept as
+ * app-bundle.<bundleId>.part (never served: the service serves only the
+ * complete files). The next download asks the bridge to continue from there
+ * (offset + bundleId, as the browser resumes); the bridge answers with
+ * offset 0 when its app has changed meanwhile, and the part is dropped. */
+
+#define PART_PREFIX "app-bundle."
+#define PART_SUFFIX ".part"
+
+static int is_hex_id(const char *s, size_t n)
+{
+    if (n != 32)
+        return 0;
+    for (size_t i = 0; i < n; i++)
+        if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f')))
+            return 0;
+    return 1;
+}
+
+/* Deletes every kept part except the one for keep_id ("" or NULL: all). */
+static void drop_parts(const char *www, const char *keep_id)
+{
+    DIR *d = opendir(www);
+    if (!d)
+        return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        size_t n = strlen(e->d_name), pre = strlen(PART_PREFIX), suf = strlen(PART_SUFFIX);
+        if (n <= pre + suf || strncmp(e->d_name, PART_PREFIX, pre) != 0 ||
+            strcmp(e->d_name + n - suf, PART_SUFFIX) != 0)
+            continue;
+        if (keep_id && *keep_id && n == pre + 32 + suf && strncmp(e->d_name + pre, keep_id, 32) == 0)
+            continue;
+        char path[600];
+        snprintf(path, sizeof path, "%s/%s", www, e->d_name);
+        unlink(path);
+    }
+    closedir(d);
+}
+
+/* The kept part (malloc'd) and its bundle ID, or NULL. */
+static char *load_part(const char *www, char id[33], size_t *len)
+{
+    DIR *d = opendir(www);
+    char *data = NULL;
+    *len = 0;
+    id[0] = '\0';
+    if (!d)
+        return NULL;
+    struct dirent *e;
+    while (!data && (e = readdir(d))) {
+        size_t n = strlen(e->d_name), pre = strlen(PART_PREFIX), suf = strlen(PART_SUFFIX);
+        if (n != pre + 32 + suf || strncmp(e->d_name, PART_PREFIX, pre) != 0 ||
+            strcmp(e->d_name + n - suf, PART_SUFFIX) != 0 || !is_hex_id(e->d_name + pre, 32))
+            continue;
+        char path[600];
+        snprintf(path, sizeof path, "%s/%s", www, e->d_name);
+        FILE *f = fopen(path, "rb");
+        if (!f)
+            continue;
+        struct stat st;
+        if (fstat(fileno(f), &st) == 0 && st.st_size > 0 && st.st_size <= MAX_ENVELOPE) {
+            data = malloc((size_t)st.st_size + 1);
+            if (data && fread(data, 1, (size_t)st.st_size, f) == (size_t)st.st_size) {
+                *len = (size_t)st.st_size;
+                memcpy(id, e->d_name + pre, 32);
+                id[32] = '\0';
+            } else {
+                free(data);
+                data = NULL;
+            }
+        }
+        fclose(f);
+    }
+    closedir(d);
+    return data;
+}
+
+static void save_part(const char *www, const char *id, const char *data, size_t len)
+{
+    char name[64];
+    snprintf(name, sizeof name, PART_PREFIX "%.32s" PART_SUFFIX, id);
+    drop_parts(www, id);
+    if (len > 0)
+        write_file(www, name, data, len);
+}
+
 int fetch_app(const char *host, int port, const char *www, const char *current_id, struct fetch_result *r)
 {
     memset(r, 0, sizeof *r);
     struct wsc c;
     char *meta = NULL, *bundle = NULL, *boot = NULL;
-    size_t meta_len = 0, bundle_len = 0, boot_len = 0;
+    size_t meta_len = 0, bundle_len = 0, boot_len = 0, complete = 0;
     int result = -1;
 
-    const char *path = "/?resource=app-bundle&transfer=chunks-v1";
+    char part_id[33], path[160];
+    size_t part_len;
+    char *part = load_part(www, part_id, &part_len);
+    if (part)
+        snprintf(path, sizeof path, "/?resource=app-bundle&transfer=chunks-v1&offset=%zu&bundleId=%s",
+                 part_len, part_id);
+    else
+        snprintf(path, sizeof path, "/?resource=app-bundle&transfer=chunks-v1");
+    memset(&c, 0, sizeof c);
+    c.fd = -1;
     if (connect_to(host, port, path, &c, r) < 0)
         goto out;
-    if (read_message(&c, &meta, &meta_len, 4096) <= 0) {
+    if (wsc_read_message(&c, &meta, &meta_len, 4096) <= 0) {
         fail(r, "no transfer metadata from %s", host);
         goto out;
     }
     const char *ok = json_field(meta, "ok"), *total = json_field(meta, "totalBytes");
-    const char *id = json_field(meta, "bundleId");
+    const char *id = json_field(meta, "bundleId"), *off = json_field(meta, "offset");
     if (!ok || strncmp(ok, "true", 4) != 0 || !total) {
         fail(r, "unexpected transfer metadata: %.120s", meta);
         goto out;
@@ -321,6 +421,7 @@ int fetch_app(const char *host, int port, const char *www, const char *current_i
         fail(r, "bad totalBytes in %.120s", meta);
         goto out;
     }
+    unsigned long offset = off ? strtoul(off, NULL, 10) : 0;
     if (id && *id == '"') {
         size_t n = strcspn(id + 1, "\"");
         if (n > 32)
@@ -330,21 +431,42 @@ int fetch_app(const char *host, int port, const char *www, const char *current_i
     }
     r->size = expected;
     if (r->id[0] && current_id && strcmp(r->id, current_id) == 0) {
+        drop_parts(www, NULL);
         result = 0;  /* the same app as ours */
         goto out;
     }
+    if (offset > 0) {
+        /* The bridge continues our part only for the same bundle, from where it ends. */
+        if (!part || offset != part_len || strcmp(r->id, part_id) != 0 || offset >= expected) {
+            fail(r, "the bridge offered to continue at %lu, but we hold %zu bytes of %s", offset, part_len,
+                 part ? part_id : "nothing");
+            drop_parts(www, NULL);
+            goto out;
+        }
+        bundle = part;
+        part = NULL;
+        bundle_len = complete = part_len;
+        r->resumed = part_len;
+    } else {
+        drop_parts(www, NULL);  /* another app, or we had nothing */
+    }
     for (;;) {
-        long n = read_message(&c, &bundle, &bundle_len, expected);
+        long n = wsc_read_message(&c, &bundle, &bundle_len, expected);
         if (n == 0)
             break;
         if (n < 0) {
-            fail(r, "the app transfer broke off at %zu of %lu bytes", bundle_len, expected);
+            fail(r, "the app transfer broke off at %zu of %lu bytes", complete, expected);
+            if (r->id[0])
+                save_part(www, r->id, bundle, complete);
             goto out;
         }
+        complete = bundle_len;
     }
     finish(&c);
     if (bundle_len != expected) {
         fail(r, "got %zu bytes of the app, the bridge announced %lu", bundle_len, expected);
+        if (r->id[0] && bundle_len < expected)
+            save_part(www, r->id, bundle, bundle_len);
         goto out;
     }
     uint8_t digest[32];
@@ -353,13 +475,14 @@ int fetch_app(const char *host, int port, const char *www, const char *current_i
     hex(digest, 16, got);
     if (r->id[0] && strcmp(got, r->id) != 0) {
         fail(r, "the app's bundle ID is %s, the bridge announced %s", got, r->id);
+        drop_parts(www, NULL);
         goto out;
     }
     memcpy(r->id, got, sizeof got);
 
     if (connect_to(host, port, "/", &c, r) < 0)
         goto out;
-    if (read_message(&c, &boot, &boot_len, MAX_BOOTLOADER) <= 0) {
+    if (wsc_read_message(&c, &boot, &boot_len, MAX_BOOTLOADER) <= 0) {
         fail(r, "no bootloader from %s", host);
         goto out;
     }
@@ -370,10 +493,12 @@ int fetch_app(const char *host, int port, const char *www, const char *current_i
         fail(r, "can't write to %s: %s", www, strerror(errno));
         goto out;
     }
+    drop_parts(www, NULL);
     r->changed = 1;
     result = 0;
 out:
     finish(&c);
+    free(part);
     free(meta);
     free(bundle);
     free(boot);

@@ -43,7 +43,7 @@ def source_files() -> list[Path]:
     it runs (not the docs, the outputs or the manifest)."""
     return sorted(p for p in SRC.rglob("*")
                   if p.is_file() and "out" not in p.relative_to(SRC).parts
-                  and (p.suffix in (".c", ".h", ".py") or p.name == "Makefile"))
+                  and (p.suffix in (".c", ".h", ".cpp", ".hpp", ".py") or p.name in ("Makefile", "SOURCE.txt")))
 
 
 def source_hash() -> str:

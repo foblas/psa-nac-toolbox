@@ -47,10 +47,14 @@ espflasher (`C:\GIT\Web\espflasher`).
      when the bridge can't be reached;
    - it decodes car data itself from the CAN frames the NAC receives, so the
      dashboard keeps working when Wi-Fi drops.
-7. **Car data from CAN uses the bridge's own decoders.** All 49 AEE2010
-   handlers in the bridge have `Parse()` as well as `Generate()`. Cross-compiled
-   with `CarState` and `CarStateJson`, they give the same `carstate` JSON. The
-   same code covers factory NACs in cars with native CAN.
+7. **Car data from CAN should reuse the bridge's frame layouts.** Corrected
+   2026-11-22: the 49 AEE2010 handlers all *have* a `Parse()`, but only 16
+   decode anything, and those are frames from the NAC/radio side
+   (multimedia, settings, clock). The car frames the NAC receives (`0x036`,
+   `0x0B6`, `0x0E6`, `0x0F6`, `0x120`, `0x128`, `0x161`, `0x168`, `0x276`)
+   have empty `Parse()` bodies: the bridge only generates them. Decoding them
+   needs new code, either `Parse()` bodies in the bridge (the inverse of each
+   `Generate()`) or decoders in the service. See Phase 6.
 
 ## Rules every step keeps
 
@@ -321,8 +325,13 @@ the bridge are passed through.
   Dashboard, opened with a tap through the live view, showed live values
   every 2 s (speed, engine speed, fuel, temperatures, odometer). Restored
   afterwards as before.
-- To do: resume a broken download with `offset` + `bundleId`, as the bridge
-  allows, instead of starting over.
+- **Done (2026-11-22): a broken download is continued.** The complete
+  messages are kept as `app-bundle.<bundleId>.part` (never served); the next
+  check asks the bridge for the rest with `offset` + `bundleId`, the way the
+  browser resumes, and logs "continued at N". If the bridge's app changed in
+  the meantime it answers from offset 0 and the part is dropped. VM tests
+  cover both; on the bench a 100 KB part was continued by the real bridge and
+  the result matched a full download byte for byte.
 
 **Bench test (2026-11-22):** service installed and started at boot (46 s
 after power-up), app copied from the bridge (bootloader 13,366 bytes, app
@@ -381,16 +390,55 @@ port 80 at all** in the 8 s watched. Afterwards the factory page, the original
    (F11) gets it from the service instead of running nac-vucspy.
 2. Cross-compile `AEE2010ComfortBus`, the AEE2010 handlers, `CarState` and
    `CarStateJson` from the bridge repo at a pinned commit (C++17, the VM's
-   `arm-linux-gnueabihf-g++`).
-3. Track which IDs have been received and report only those fields. The VUC
-   passes on only about 9 IDs (`0x036`, `0x0B6`, `0x0E6`, `0x0F6`, `0x120`,
-   `0x128`, `0x161`, `0x168`, `0x276`), and `CarState` starts with zeros that
-   must not be shown as real values.
+   `arm-linux-gnueabihf-g++`). **Blocked as planned (2026-11-22):** the
+   AEE2010 handlers for these car frames have empty `Parse()` bodies (see
+   "The design in short", point 7), and `CarStateJson` needs cJSON, which
+   isn't in the bridge repo (it comes with ESP-IDF).
+   **The frames (corrected 2026-11-22):** the VUC forwards most IDs only when
+   their data changes, plus once at its start (`CAN.md`); with the simulated
+   BSI changing values, 26 IDs came through: periodic `0x0E6`, `0x0F6`,
+   `0x120`; on change `0x036`, `0x0B6`, `0x0E1`, `0x10B`, `0x126`, `0x128`,
+   `0x161`, `0x168`, `0x1A1`, `0x221`, `0x227`, `0x228`, `0x236`, `0x260`,
+   `0x261`, `0x276`, `0x2A1`, `0x2B6`, `0x2E1`, `0x336`, `0x350`, `0x3B6`,
+   `0x3E7`. Consequences for the service: it starts after the VUC's start
+   burst, so values unchanged since boot stay unknown locally until they
+   change (seed them from the last bridge `carstate` it relayed); and only
+   the three periodic IDs can be aged out.
+   **`Parse()` written in the bridge (2026-11-22, not committed there):** 25
+   of the 26 (all but `0x260`, the car's settings menu, which maps into the
+   bridge's own configuration and isn't used by the dashboard), each the
+   exact inverse of its `Generate()`. `0x0F6` also sets `Ignition` from the
+   key position, as the AEE2004 `0x0F6` does, since the dashboard shows many
+   values only with the ignition on. Bridge test `test/aee2010_parse`: random
+   frames → `Parse()` → `Generate()` must give back every bit `Generate()`
+   takes from the car state (2000 frames per handler; `0x120`'s three blocks
+   in their turn; the doors pop-up of `0x1A1`). It passes, and a deliberately
+   broken `Parse()` fails it.
+   **Service side done (2026-11-22):** the field list moved out of
+   `CarStateJson.cpp` into the bridge's `src/Helpers/CarStateFields.hpp`
+   (names, getters, setters; no cJSON), so the service writes the same JSON
+   as the bridge. The handlers, `CarState` and the field list are copied into
+   `nac_src/bridge/` by `tools/update_bridge_src.py` (only the files
+   `g++ -MM` reports) and built into nac-appserver (`appserver/carstate.cpp`,
+   `spy.c`). Item 1 with it: the service is `vuc_spy`'s reader and passes
+   every copy on over `/tmp/nac-appserver.spy`; nac-vucspy reads that socket
+   when the service runs, so the VUC tab keeps working unchanged. (Needed: the
+   driver hands each copy to only one reader; two readers each got part.)
+   Bench test: all 30 `0x0E6` frames in 3 s through the socket; with no bridge
+   named, `carstate.json` answered from CAN (27 fields from the bench's
+   frames); with the bridge named, its reply passed on; 0.1 % CPU, 408 kB.
+3. Track which IDs have been received and report only those fields. **Done:**
+   each field's writer IDs are found at start by parsing test frames; a field
+   is reported once one of them has arrived (or a bridge value seeded it).
 4. Age values out when their frames stop arriving (CAN unplugged, ignition
-   off).
+   off). **Done for the periodic IDs** (`0x0E6`, `0x0F6`, `0x120`: after 5 s);
+   the others arrive only on change, so their silence means nothing.
 5. Merge with the bridge's `carstate` per field: the local value for what both
    decode (it's 20–60 ms fresher), the bridge's for fields only it knows. When
-   Wi-Fi drops, grey out only the bridge-only fields.
+   Wi-Fi drops, grey out only the bridge-only fields. **Partly:** while the
+   bridge answers, its reply is passed on as it is and seeds the local state;
+   when it can't be reached (or with `-L`), the local state answers, CAN
+   values first. Left: per-field merging while both are there.
 6. The dashboard learns an "unavailable" state per value.
 
 ### Later

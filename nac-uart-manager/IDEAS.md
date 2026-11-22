@@ -372,10 +372,11 @@ from an older car and serves a web app into Connected Apps over WebSocket.
 
    **Bridgeless mode:** the browser's start page points at the agent, which
    serves core + extensions and answers `carstate.json` itself. The CAN →
-   car state decoding is reused from the bridge repo, not rewritten: its C++
-   handlers (`Parse()`, `CarState`, `CarStateJson`) already build natively
-   on the PC (`PSAVanCanBridgeNative.vcxproj`), so cross-compile them for the
-   NAC and feed them from `vuc_can` / `vuc_spy`.
+   car state decoding was meant to be reused from the bridge repo: its C++
+   handlers (`Parse()`, `CarState`, `CarStateJson`) build natively on the PC
+   (`PSAVanCanBridgeNative.vcxproj`). But (checked 2026-11-22) the AEE2010
+   handlers for the car frames the NAC receives have empty `Parse()` bodies;
+   the bridge only generates them. See WEBAPP_ROADMAP.md, Phase 6.
 
    **Bridge + agent:** the core page talks to both: car data from the
    bridge, NAC actions from the agent (items 3 and 4).

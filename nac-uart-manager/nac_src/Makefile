@@ -5,8 +5,10 @@
 
 CROSS     ?= arm-linux-gnueabihf-
 CC        := $(CROSS)gcc
+CXX       := $(CROSS)g++
 STRIP     := $(CROSS)strip
 HOSTCC    ?= gcc
+HOSTCXX   ?= g++
 VERSION   ?= dev
 
 # The NAC: i.MX6 (ARMv7, VFPv3, hard-float). Static, because its glibc (2.18)
@@ -22,8 +24,16 @@ TOPSWIPE_SRC := topswipe/topswipe.c topswipe/gesture.c
 TOPSWIPE_HDR := topswipe/gesture.h
 LIVEVIEW_SRC := liveview/liveview.c liveview/deflate.c
 LIVEVIEW_HDR := liveview/deflate.h
-APPSERVER_SRC := appserver/appserver.c appserver/hash.c appserver/fetch.c
-APPSERVER_HDR := appserver/hash.h appserver/fetch.h
+APPSERVER_C   := appserver/appserver.c appserver/hash.c appserver/fetch.c appserver/spy.c
+# The car state: the bridge's own AEE2010 handlers, copied into bridge/ by
+# tools/update_bridge_src.py (bridge/SOURCE.txt says from which commit).
+APPSERVER_CXX := appserver/carstate.cpp bridge/src/Protocol/AEE2010/Handlers/AAS/MessageHandler_0E1_2010.cpp
+APPSERVER_HDR := appserver/hash.h appserver/fetch.h appserver/spy.h appserver/carstate.h bridge/SOURCE.txt
+# C++ for the bridge's code: its headers warn (unused static functions...), so no -Werror
+CXXFLAGS_BRIDGE := -O2 -std=gnu++17 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \
+                   -Wno-missing-field-initializers -DPLATFORM_NATIVE -Ibridge/src
+APPSERVER_ARM_OBJ  := $(patsubst %,$(OUT)/arm/%.o,$(APPSERVER_C) $(APPSERVER_CXX))
+APPSERVER_HOST_OBJ := $(patsubst %,$(OUT)/host/%.o,$(APPSERVER_C) $(APPSERVER_CXX))
 URLPSA_SRC := urlpsa/urlpsa.c urlpsa/parse.c
 URLPSA_HDR := urlpsa/parse.h
 
@@ -54,8 +64,16 @@ $(OUT)/nac-liveview: $(LIVEVIEW_SRC) $(LIVEVIEW_HDR) | $(OUT)
 	$(CC) $(NAC_CFLAGS) -pthread -o $@ $(LIVEVIEW_SRC)
 	$(STRIP) $@
 
-$(OUT)/nac-appserver: $(APPSERVER_SRC) $(APPSERVER_HDR) | $(OUT)
-	$(CC) $(NAC_CFLAGS) -pthread -o $@ $(APPSERVER_SRC)
+$(OUT)/arm/%.c.o: %.c $(APPSERVER_HDR)
+	mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(ARCH_FLAGS) -DVERSION=\"$(VERSION)\" -pthread -c -o $@ $<
+
+$(OUT)/arm/%.cpp.o: %.cpp $(APPSERVER_HDR)
+	mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS_BRIDGE) $(ARCH_FLAGS) -c -o $@ $<
+
+$(OUT)/nac-appserver: $(APPSERVER_ARM_OBJ) | $(OUT)
+	$(CXX) $(ARCH_FLAGS) -static -pthread -o $@ $(APPSERVER_ARM_OBJ)
 	$(STRIP) $@
 
 # nac-urlpsa is the exception: dynamically linked against the NAC's own
@@ -82,13 +100,24 @@ $(OUT)/test_deflate: liveview/test_deflate.c liveview/deflate.c $(LIVEVIEW_HDR) 
 $(OUT)/liveview-host: $(LIVEVIEW_SRC) $(LIVEVIEW_HDR) | $(OUT)
 	$(HOSTCC) $(CFLAGS) -pthread -o $@ $(LIVEVIEW_SRC)
 
-$(OUT)/appserver-host: $(APPSERVER_SRC) $(APPSERVER_HDR) | $(OUT)
-	$(HOSTCC) $(CFLAGS) -pthread -o $@ $(APPSERVER_SRC)
+$(OUT)/host/%.c.o: %.c $(APPSERVER_HDR)
+	mkdir -p $(dir $@)
+	$(HOSTCC) $(CFLAGS) -pthread -c -o $@ $<
+
+$(OUT)/host/%.cpp.o: %.cpp $(APPSERVER_HDR)
+	mkdir -p $(dir $@)
+	$(HOSTCXX) $(CXXFLAGS_BRIDGE) -c -o $@ $<
+
+$(OUT)/appserver-host: $(APPSERVER_HOST_OBJ) | $(OUT)
+	$(HOSTCXX) -pthread -o $@ $(APPSERVER_HOST_OBJ)
+
+$(OUT)/vucspy-host: vucspy/vucspy.c | $(OUT)
+	$(HOSTCC) $(CFLAGS) -o $@ $<
 
 $(OUT)/test_urlpsa: urlpsa/test_urlpsa.c urlpsa/parse.c $(URLPSA_HDR) | $(OUT)
 	$(HOSTCC) $(CFLAGS) -o $@ urlpsa/test_urlpsa.c urlpsa/parse.c
 
-test: $(OUT)/test_topswipe $(OUT)/test_deflate $(OUT)/liveview-host $(OUT)/appserver-host $(OUT)/test_urlpsa
+test: $(OUT)/test_topswipe $(OUT)/test_deflate $(OUT)/liveview-host $(OUT)/appserver-host $(OUT)/vucspy-host $(OUT)/test_urlpsa
 	$(OUT)/test_topswipe
 	python3 liveview/test_liveview.py $(OUT)
 	python3 appserver/test_appserver.py $(OUT)

@@ -275,6 +275,9 @@ class FakeBridge:
         self.meta_override = {}
         self.cut = None  # stop sending after this many bytes of the bundle
         self.requests = []
+        self.api_requests = []
+        # as the bridge writes it (CarStateJson): values above 2^53 as decimal strings
+        self.carstate = {"Trip1Speed": 42, "Speed": 9999, "AlertHistory1": str(2 ** 60)}
         self.srv = socket.socket()
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.srv.bind(("127.0.0.1", 0))
@@ -339,8 +342,12 @@ class FakeBridge:
                               key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest()) + b"\r\n\r\n")
                 if path.startswith("/?api=1"):
                     op, request = self.recv_frame(c, rest)
-                    reply = {"ok": True, "data": {"echo": json.loads(request)}}
-                    c.sendall(self.frame(1, json.dumps(reply).encode()))
+                    self.api_requests.append(request)
+                    if b'"carstate.json"' in request:
+                        reply = {"ok": True, "data": self.carstate}
+                    else:
+                        reply = {"ok": True, "data": {"echo": json.loads(request)}}
+                    c.sendall(self.frame(1, json.dumps(reply, separators=(",", ":")).encode()))  # compact, like cJSON
                 elif path.startswith("/ws"):
                     pending = rest
                     while True:  # echo until the client closes
@@ -354,17 +361,24 @@ class FakeBridge:
                 elif path == "/":
                     c.sendall(self.frame(1, self.boot))
                 else:
+                    # resume like the bridge: only for the same bundle and an offset inside it
+                    query = dict(kv.split("=", 1) for kv in path.split("?", 1)[1].split("&") if "=" in kv)
+                    offset = int(query.get("offset", "0") or 0)
+                    if query.get("bundleId") != bundle_id(self.bundle) or not 0 < offset < len(self.bundle):
+                        offset = 0
                     meta = {"ok": True, "id": "app-bundle", "type": "js", "transfer": "chunks-v1",
-                            "totalBytes": len(self.bundle), "offset": 0, "bundleId": bundle_id(self.bundle)}
+                            "totalBytes": len(self.bundle), "offset": offset, "bundleId": bundle_id(self.bundle)}
                     meta.update(self.meta_override)
                     c.sendall(self.frame(1, json.dumps(meta).encode()))
-                    data = self.bundle if self.cut is None else self.bundle[:self.cut]
+                    data = self.bundle[offset:]
+                    if self.cut is not None:
+                        data = data[:self.cut]
                     for i in range(0, len(data), 8192):
                         c.sendall(self.frame(1, data[i:i + 8192]))
                 c.sendall(self.frame(8, struct.pack(">H", 1000)))
                 time.sleep(0.05)
-            except OSError:
-                pass
+            except (OSError, EOFError, ValueError, IndexError):
+                pass  # a client that went away early
             finally:
                 c.close()
 
@@ -497,6 +511,43 @@ def test_keeping_the_copy():
         bridge.close()
 
 
+def parts(www):
+    return sorted(n for n in os.listdir(www) if n.endswith(".part"))
+
+
+def test_resume():
+    """A broken download is kept and continued; a changed app starts over."""
+    app_a, app_b = envelope(40000, seed=11), envelope(30000, seed=12)
+    bridge = FakeBridge(b"boot", app_a)
+    try:
+        with tempfile.TemporaryDirectory() as www:
+            page = start_page(www, loader_page(bridge.port))
+            bridge.cut = 20000  # three complete messages: 8192 + 8192 + 3616
+            rc, out = check_once(www, page)
+            check(rc == 1 and parts(www) == [f"app-bundle.{bundle_id(app_a)}.part"],
+                  f"broken download kept: {rc} {out} {parts(www)}")
+            check(files(www)["app-bundle.json"] is None, "a part isn't served")
+            check(open(os.path.join(www, parts(www)[0]), "rb").read() == app_a[:20000], "the part's bytes")
+
+            bridge.cut, bridge.requests[:] = None, []
+            rc, out = check_once(www, page)
+            check(rc == 0 and "continued at 20000" in out, f"continued: {out}")
+            check(any(f"offset=20000&bundleId={bundle_id(app_a)}" in r for r in bridge.requests),
+                  f"resume request: {bridge.requests}")
+            check(files(www)["app-bundle.json"] == app_a and parts(www) == [], "complete app, part gone")
+
+            # broken again, then the bridge gets another app: start over from 0
+            bridge.bundle, bridge.cut = app_b, 10000
+            rc, out = check_once(www, page)
+            check(rc == 1 and parts(www) == [f"app-bundle.{bundle_id(app_b)}.part"], f"part of B: {parts(www)}")
+            bridge.bundle, bridge.cut = envelope(25000, seed=13), None
+            rc, out = check_once(www, page)
+            check(rc == 0 and "continued" not in out and parts(www) == [] and
+                  files(www)["app-bundle.json"] == bridge.bundle, f"changed app starts over: {out}")
+    finally:
+        bridge.close()
+
+
 # --- step 3: API calls and the diagnostic socket go through to the bridge --------
 
 def test_relay():
@@ -509,7 +560,7 @@ def test_relay():
                     time.sleep(0.1)
                     if os.path.exists(os.path.join(www, "app-bundle.json")):
                         break
-                request = {"method": "GET", "path": "carstate.json", "data": None}
+                request = {"method": "GET", "path": "time", "data": None}
                 ws = Ws(port, "/?api=1")
                 ws.send(0x1, json.dumps(request).encode())
                 msgs = ws.all()
@@ -574,8 +625,138 @@ def test_large_relay():
         bridge.close()
 
 
+# --- step 4: car data from the NAC's own CAN frames (vuc_spy) --------------------
+
+def spy_copy(can_id, data, kind=0x03, from_vuc=1, channel=0x02):
+    """One vuc_spy copy, as the driver writes it: an 8-byte header, then the link
+    frame aa aa <seq> <len> <channel> <message> <checksum>."""
+    if kind in (0x03, 0x04):
+        message = bytes([kind]) + (1234).to_bytes(4, "big") + can_id.to_bytes(2, "big") + bytes([len(data)]) + data
+    elif kind == 0x01:
+        message = bytes([kind]) + can_id.to_bytes(2, "big") + bytes([len(data)]) + data
+    else:
+        message = bytes([kind]) + data  # a status message
+    payload = bytes([channel]) + message
+    link = b"\xaa\xaa\x11" + bytes([len(payload)]) + payload + b"\x00"
+    return bytes([from_vuc, 1, 0, 0]) + (5000).to_bytes(4, "little") + link
+
+
+def api(port, path):
+    ws = Ws(port, "/?api=1")
+    ws.send(0x1, json.dumps({"method": "GET", "path": path, "data": None}).encode())
+    msgs = ws.all()
+    return json.loads(msgs[0]) if msgs else None
+
+
+def wait_for(cond, seconds=5.0):
+    end = time.time() + seconds
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return cond()
+
+
+def test_car_data():
+    bridge = FakeBridge(b"boot", envelope(100))
+    try:
+        with tempfile.TemporaryDirectory() as www:
+            fifo = os.path.join(www, "spy")
+            sock = os.path.join(www, "spy.sock")
+            os.mkfifo(fifo)
+            page = start_page(www, "URLPSA_KIND=loader\nURLPSA_HOST=127.0.0.1\nURLPSA_PORT=1\nURLPSA_URL=x\n")
+            p, port = start(www, "-u", page, "-i", "0", "-s", fifo, "-S", sock)
+            try:
+                check(wait_for(lambda: os.path.exists(sock)), "spy socket created")
+                listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+                listener.connect(sock)
+                listener.settimeout(5)
+                time.sleep(0.2)
+
+                # nothing received yet, bridge unreachable: nothing to say
+                check(api(port, "carstate.json") == {"ok": False, "error": "bridge-offline"}, "no data yet")
+
+                frames = [
+                    spy_copy(0x0B6, bytes([0x0C, 0x80, 0x1F, 0x40, 0, 0, 0, 0xD0])),        # 3200 rpm, 80.00 km/h
+                    spy_copy(0x0F6, bytes([0x08, 0x50, 0x01, 0x02, 0x03, 0x60, 0x60, 0x00])),  # key on, coolant, odometer
+                    spy_copy(0x161, bytes([0, 0, 0x55, 33, 0x64, 0, 0x40]), kind=0x01),     # fuel 33 %
+                    spy_copy(0x0E6, bytes(8), kind=0x06),                                  # a status message: ignored
+                    spy_copy(0x0B6, bytes(8), from_vuc=0),                                 # to the VUC: ignored
+                ]
+                with open(fifo, "wb") as f:
+                    for frame in frames:
+                        f.write(len(frame).to_bytes(2, "little") + frame)
+                got = [listener.recv(4096) for _ in frames]
+                check(got == frames, "every copy is passed on, unchanged")
+
+                # nac-vucspy reads the service's socket instead of the device, same output
+                spy = subprocess.Popen([os.path.join(OUT, "vucspy-host"), "-t", "2", "-S", sock],
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                time.sleep(0.5)
+                with open(fifo, "wb") as f:
+                    f.write(len(frames[0]).to_bytes(2, "little") + frames[0])
+                out, _ = spy.communicate(timeout=10)
+                listener.recv(4096)
+                check(out.startswith("# copies from nac-appserver") and
+                      " ".join(f"{b:02x}" for b in frames[0]) in out, f"nac-vucspy via the socket: {out[:120]!r}")
+                reply = api(port, "carstate.json")
+                data = (reply or {}).get("data", {})
+                check(reply and reply.get("ok") and data.get("Rpm") == 0x0C80 and data.get("Speed") == 0x1F40,
+                      f"0B6 decoded: {data.get('Rpm')} {data.get('Speed')}")
+                check(data.get("Ignition") == 1 and data.get("CoolantTemperature") == 0x50 and
+                      data.get("Odometer") == 0x010203 and data.get("ExternalTemperature") == 0x60,
+                      f"0F6 decoded: {[(k, data.get(k)) for k in ('Ignition', 'CoolantTemperature', 'Odometer')]}")
+                check(data.get("FuelLevel") == 33 and data.get("EngineOilTemperature") == 0x55, "161 decoded (01 format)")
+                check("Trip1Speed" not in data and "AlertHistory1" not in data and "DoorStatus" not in data,
+                      "fields of IDs not received are left out")
+                check(bridge.api_requests == [], "the bridge wasn't asked (unreachable)")
+                other = api(port, "time")
+                check(other == {"ok": False, "error": "bridge-offline"}, f"other calls: bridge-offline, {other}")
+
+                # the bridge becomes reachable: its reply is passed on and seeds what CAN hasn't given
+                start_page(www, loader_page(bridge.port))
+                Ws(port, "/?refresh=1").all()
+                check(wait_for(lambda: os.path.exists(os.path.join(www, "app-bundle.json"))), "bridge found")
+                reply = api(port, "carstate.json")
+                check(reply == {"ok": True, "data": bridge.carstate}, f"bridge reply passed on: {reply}")
+
+                # and gone again: local data, seeded where CAN gave nothing, CAN where it did
+                start_page(www, "URLPSA_KIND=loader\nURLPSA_HOST=127.0.0.1\nURLPSA_PORT=1\nURLPSA_URL=x\n")
+                Ws(port, "/?refresh=1").all()
+                time.sleep(1)
+                data = (api(port, "carstate.json") or {}).get("data", {})
+                check(data.get("Trip1Speed") == 42, f"seeded from the bridge: {data.get('Trip1Speed')}")
+                check(data.get("Speed") == 0x1F40, f"CAN wins over the seed: {data.get('Speed')}")
+                check(data.get("AlertHistory1") == str(2 ** 60), f"above 2^53 as a string: {data.get('AlertHistory1')!r}")
+                listener.close()
+            finally:
+                p.terminate()
+                p.wait(5)
+
+            # -L: local car data although the bridge answers
+            p, port = start(www, "-u", start_page(www, loader_page(bridge.port)), "-i", "0", "-s", fifo,
+                            "-S", sock, "-L")
+            try:
+                time.sleep(0.3)
+                with open(fifo, "wb") as f:
+                    frame = spy_copy(0x0B6, bytes([0x01, 0x00, 0x02, 0x00, 0, 0, 0, 0xD0]))
+                    f.write(len(frame).to_bytes(2, "little") + frame)
+                check(wait_for(lambda: ((api(port, "carstate.json") or {}).get("data") or {}).get("Rpm") == 0x100),
+                      "-L answers locally")
+                before = len(bridge.api_requests)
+                api(port, "carstate.json")
+                check(len(bridge.api_requests) == before, "-L doesn't ask the bridge for carstate.json")
+            finally:
+                p.terminate()
+                p.wait(5)
+    finally:
+        bridge.close()
+
+
 main()
 test_keeping_the_copy()
+test_car_data()
+test_resume()
 test_relay()
 test_large_relay()
 if failures:

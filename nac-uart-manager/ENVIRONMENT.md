@@ -104,7 +104,8 @@ Small static ARM binaries built on the VM and installed to
 - Programs: `nac-topswipe` (gesture → volume knob), `nac-dbusmon`,
   `nac-vucspy` (the VUC link spy, below), `nac-liveview` (the live view's
   screen sender), `nac-appserver` (serves the bridge's web app from a local
-  copy on `ws://127.0.0.1:18300`, see WEBAPP_ROADMAP.md), `nac-urlpsa` (prints
+  copy on `ws://127.0.0.1:18300`, and car data decoded from `vuc_spy`, see
+  WEBAPP_ROADMAP.md), `nac-urlpsa` (prints
   the NAC's start page URL_PSA; the one dynamically linked program, see
   BUILD.md), `hello` (template).
 
@@ -118,7 +119,11 @@ its `ntw.ko` driver exposes `/dev/vuc_*` nodes. Full detail:
   `nac-vucspy` (`/Data/mnt-wt/custom/bin/nac-vucspy`) streams it as hex; the
   VUC tab (F11) and `canmon.py` parse it (`STREAM_COMMAND =
   "killall nac-vucspy; exec … -t 0 -k"`). Channel 2 = CAN (`vuc_can`),
-  5 = keys (`vuc_key`), 7 = text log.
+  5 = keys (`vuc_key`), 7 = text log. The driver hands each copy to only
+  **one** of its readers (two readers each get part), so `nac-appserver`, when
+  installed, is the reader (it decodes the car data) and passes every copy on
+  over `/tmp/nac-appserver.spy`; `nac-vucspy` with no device named reads that
+  socket when it exists.
 - **`/dev/vuc_sim`** — inject a message *into the NAC* as if from the VUC
   (receive-only; nothing reaches the car). Used for key presses: the VUC tab's
   Keys view and `nac_manager.vuckeys` write `05 01 <key> <state>` here.

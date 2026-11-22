@@ -8,10 +8,24 @@ cross-compiled on a Linux build machine and installed by nac-uart-manager.
 | `topswipe/` | `nac-topswipe` | Change the volume by dragging along the top bar of the screen, with the head unit's own volume pop-up as feedback. Settings: `/Data/mnt-wt/custom/etc/topswipe.conf` |
 | `hello/` | `nac-hello` | Toolchain check: prints the kernel it runs on |
 | `dbusmon/` | `nac-dbusmon` | Prints D-Bus signals on the system bus (the NAC has no dbus-monitor). A tool for research; not in the Makefile or `manifest.json` yet, see below |
-| `vucspy/` | `nac-vucspy` | Reads a `/dev/vuc_*` device (default `vuc_spy`) for N seconds and prints each message as hex. A tool for research; built by hand like `nac-dbusmon`: `nac-vucspy [-t seconds] [device]` |
-| `appserver/` | `nac-appserver` | The NAC app service, steps 1–3 (`WEBAPP_ROADMAP.md`): serves the bridge's web app to the NAC browser from `/Data/mnt-wt/custom/www` (`bootloader.js`, `app-bundle.json`) on `ws://127.0.0.1:18300`, with the bridge's own protocol (startup socket, `chunks-v1` with resume by `bundleId`); `?api=1` and `/ws` (Telecoding) are relayed frame by frame to the bridge, or answered `bridge-offline` (API) / closed with 1011 (`/ws`) when it can't be reached. Only `Origin: null` may connect. It keeps the copy itself (`fetch.c`): at start, every 5 minutes, on `?refresh=1` and on SIGUSR1 it reads the start page with `nac-urlpsa` and downloads the app from the bridge named there when its `bundleId` differs; failed checks are retried after 15 s, doubling. `-c` checks once and exits. Started by `start.d/60-appserver.sh`; installed and removed by Tasks → Custom → App service (`tools/appserver_copy.py` copies the app from the PC by hand). `make test` runs `appserver/test_appserver.py` (with a fake bridge and start page) |
+| `vucspy/` | `nac-vucspy` | Reads a `/dev/vuc_*` device (default `vuc_spy`) for N seconds and prints each message as hex: `nac-vucspy [-t seconds] [-k] [-S socket] [device]`. Streamed by the CAN tab (which copies it to the NAC). The driver hands each `vuc_spy` copy to only one reader, so while nac-appserver runs (it is the reader), nac-vucspy with no device named reads the copies from nac-appserver's socket (`/tmp/nac-appserver.spy`, printed as a `# copies from nac-appserver` first line) instead |
+| `appserver/` | `nac-appserver` | The NAC app service, steps 1–4 (`WEBAPP_ROADMAP.md`): serves the bridge's web app to the NAC browser from `/Data/mnt-wt/custom/www` (`bootloader.js`, `app-bundle.json`) on `ws://127.0.0.1:18300`, with the bridge's own protocol (startup socket, `chunks-v1` with resume by `bundleId`); `?api=1` and `/ws` (Telecoding) are relayed frame by frame to the bridge, or answered `bridge-offline` (API) / closed with 1011 (`/ws`) when it can't be reached. Only `Origin: null` may connect. It keeps the copy itself (`fetch.c`): at start, every 5 minutes, on `?refresh=1` and on SIGUSR1 it reads the start page with `nac-urlpsa` and downloads the app from the bridge named there when its `bundleId` differs; failed checks are retried after 15 s, doubling. `-c` checks once and exits. Car data (step 4): it reads `/dev/vuc_spy` (`spy.c`), decodes the CAN frames the VUC forwards with the bridge's own `Parse()` code (`carstate.cpp`, the C++ part, with the bridge sources in `bridge/`) and passes every copy on over `/tmp/nac-appserver.spy` for nac-vucspy. `carstate.json` is asked of the bridge while it answers (its reply seeds the local state); when it can't be reached, or with `-L`, the service answers from CAN, with the bridge's last values for fields no received frame has given (the VUC forwards most frames only when they change). Started by `start.d/60-appserver.sh`; installed and removed by Tasks → Custom → App service (`tools/appserver_copy.py` copies the app from the PC by hand). `make test` runs `appserver/test_appserver.py` (with a fake bridge and start page) |
 | `urlpsa/` | `nac-urlpsa` | Prints the NAC's start page (coding value URL_PSA) and the bridge it points at (`URLPSA_KIND=`, `_HOST=`, `_PORT=`, `_URL=`). The one dynamically linked program: URL_PSA is in the NAC's "secure" persistence store, readable only through the NAC's own `libpersistence_client_library.so.7`. It uses no libc (its own `_start`, `write`/`exit` system calls) and links against a stub with the same soname (`pcl_stub.c`), so the build needs nothing from the firmware; on the NAC, ld.so loads the real library. Run it with `DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket`. Run by nac-appserver to find the bridge; installed next to it by Tasks → App service: install. `make test` runs the URL parser's tests (`urlpsa/test_urlpsa.c`) |
 | `liveview/` | `nac-liveview` | The NAC side of the live view (`nac_manager.liveview`): sends the changed tiles of a framebuffer, deflate-compressed by its own encoder (`deflate.c`; the NAC has no zlib to link), and writes touches. Copied to the NAC by the live view itself. `make test` checks it with Python's zlib (`liveview/test_liveview.py`, needs `python3` on the build machine) |
+
+### The bridge's code in `bridge/`
+
+`bridge/src/` is a copy of the files from the bridge repository that
+`appserver/carstate.cpp` needs (the AEE2010 handlers, `CarState.hpp`,
+`CarStateFields.hpp`, and what they include); `bridge/SOURCE.txt` names the
+bridge commit. Refresh it with
+
+```bash
+python tools/update_bridge_src.py [--bridge-repo PATH]   # default: [build] bridge_repo in config.toml
+```
+
+It asks the build machine's `g++ -MM` which files are used and copies just
+those. Then rebuild.
 
 ### nac-dbusmon (not in the build yet)
 
@@ -54,14 +68,15 @@ address in `config.toml`.
 - The distribution's ARM cross-compiler, binutils and make:
 
   ```bash
-  sudo apt install gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf make gcc openssh-server
+  sudo apt install gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf binutils-arm-linux-gnueabihf make gcc g++ openssh-server
   ```
 
-  `gcc-arm-linux-gnueabihf` is the cross-compiler; `binutils-arm-linux-gnueabihf`
-  gives `arm-linux-gnueabihf-objdump` / `-readelf`, used for reverse
-  engineering the firmware too. Tested with
-  `arm-linux-gnueabihf-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0`.
-- `gcc` (native) is only for the unit tests (`make test`).
+  `gcc-arm-linux-gnueabihf` is the cross-compiler; `g++-arm-linux-gnueabihf`
+  is needed for nac-appserver's car state (`appserver/carstate.cpp` and the
+  bridge's C++ in `bridge/`); `binutils-arm-linux-gnueabihf` gives
+  `arm-linux-gnueabihf-objdump` / `-readelf`, used for reverse engineering the
+  firmware too. Tested with `arm-linux-gnueabihf-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0`.
+- `gcc` and `g++` (native) are only for the unit tests (`make test`).
 
 Keep it a **Debian/Ubuntu `arm-linux-gnueabihf`** toolchain (not musl/Alpine):
 that is what the static builds here are tested against, so the output stays

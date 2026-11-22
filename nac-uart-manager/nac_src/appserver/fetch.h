@@ -23,6 +23,11 @@ int wsc_connect(struct wsc *c, const char *host, int port, const char *path, int
 /* Exactly len bytes (the read-ahead first); 0 or -1. */
 int wsc_read_exact(struct wsc *c, void *out, size_t len);
 
+/* The next message (continuation frames joined), appended to *out (malloc'd,
+ * NUL-terminated, grown up to max bytes). Answers pings. Returns its length,
+ * 0 for a close, -1 on an error or timeout. */
+long wsc_read_message(struct wsc *c, char **out, size_t *len, size_t max);
+
 /* Sends one frame, masked as a client must. b0 is the first header byte
  * (FIN and opcode). 0 or -1. */
 int wsc_send(int fd, int b0, const void *data, size_t len);
@@ -34,6 +39,7 @@ struct fetch_result {
     int changed;          /* 1: a new copy was written */
     char id[33];          /* the bridge's bundle ID (also when unchanged) */
     size_t size;          /* the envelope's size */
+    size_t resumed;       /* > 0: continued a broken download from this byte */
     char error[200];      /* set when the download failed */
 };
 
@@ -42,7 +48,9 @@ struct fetch_result {
  * bundle ID equals current_id. The envelope is checked against the transfer
  * metadata (size, bundle ID = first 32 hex digits of its SHA-256); both files
  * are written under temporary names and renamed only when complete, the
- * bundle last. Returns 0 on success (changed or not), -1 on an error.
+ * bundle last. A download that breaks off is kept as
+ * app-bundle.<bundleId>.part and continued by the next call (offset +
+ * bundleId). Returns 0 on success (changed or not), -1 on an error.
  */
 int fetch_app(const char *host, int port, const char *www, const char *current_id, struct fetch_result *r);
 
