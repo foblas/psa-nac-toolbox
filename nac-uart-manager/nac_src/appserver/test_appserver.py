@@ -1,0 +1,463 @@
+"""Tests for nac-appserver, run on the build machine by `make test` against the
+native build (out/appserver-host): the WebSocket handshake, the bootloader and
+bundle transfers with the bridge's rules (chunks-v1, resume by bundleId), the
+api=1 placeholder answer and the Origin check.
+
+    python3 test_appserver.py OUT_DIR
+"""
+
+import base64
+import hashlib
+import json
+import os
+import random
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+OUT = sys.argv[1] if len(sys.argv) > 1 else "out"
+SERVER = os.path.join(OUT, "appserver-host")
+failures = []
+
+
+def check(cond, what):
+    if not cond:
+        failures.append(what)
+        print("FAIL:", what)
+
+
+class Ws:
+    """A minimal client: handshake, masked sends, messages and the close code."""
+
+    def __init__(self, port, path="/", origin="null", key=None):
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.key = key or base64.b64encode(os.urandom(16)).decode()
+        head = f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        head += f"Sec-WebSocket-Key: {self.key}\r\nSec-WebSocket-Version: 13\r\n"
+        if origin is not None:
+            head += f"Origin: {origin}\r\n"
+        self.sock.sendall((head + "\r\n").encode())
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        status, _, self.buf = data.partition(b"\r\n\r\n")
+        self.status = status.split(b"\r\n")[0].decode()
+        self.headers = {}
+        for line in status.split(b"\r\n")[1:]:
+            name, _, value = line.decode().partition(":")
+            self.headers[name.strip().lower()] = value.strip()
+        self.close_code = None
+
+    def read(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise EOFError
+            self.buf += chunk
+        data, self.buf = self.buf[:n], self.buf[n:]
+        return data
+
+    def send(self, opcode, payload=b""):
+        mask = os.urandom(4)
+        n = len(payload)
+        head = bytes([0x80 | opcode])
+        if n < 126:
+            head += bytes([0x80 | n])
+        else:
+            head += bytes([0x80 | 126]) + struct.pack(">H", n)
+        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+    def message(self):
+        """The next text message, or None after a close frame (close_code set)."""
+        b0, b1 = self.read(2)
+        n = b1 & 0x7F
+        if n == 126:
+            n = struct.unpack(">H", self.read(2))[0]
+        elif n == 127:
+            n = struct.unpack(">Q", self.read(8))[0]
+        check(not b1 & 0x80, "server frames are not masked")
+        check(b0 & 0x80, "server frames are not fragmented")
+        payload = self.read(n)
+        if b0 & 0x0F == 0x8:
+            self.close_code = struct.unpack(">H", payload[:2])[0] if len(payload) >= 2 else None
+            self.send(0x8, payload[:2])
+            return None
+        check(b0 & 0x0F == 0x1, f"text frame, got opcode {b0 & 0x0F}")
+        return payload
+
+    def all(self):
+        out = []
+        while True:
+            m = self.message()
+            if m is None:
+                return out
+            out.append(m)
+
+    def close(self):
+        self.sock.close()
+
+
+def accept_of(key):
+    return base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+
+
+def bundle_id(data):
+    return hashlib.sha256(data).hexdigest()[:32]
+
+
+def envelope(size, seed=1):
+    rnd = random.Random(seed)
+    body = "".join(rnd.choice("abcdefghij =;(){}") for _ in range(size))
+    return json.dumps({"ok": True, "id": "app-bundle", "type": "js", "content": body}).encode()
+
+
+def start(www, *extra):
+    port = 20000 + os.getpid() % 20000
+    if "-u" not in extra:  # no start page: the keeper finds nothing to fetch
+        extra = ("-u", os.path.join(www, "no-urlpsa"), "-i", "0", *extra)
+    p = subprocess.Popen([SERVER, "-P", str(port), "-w", www, "-p", os.path.join(www, "pid"), *extra],
+                         stderr=subprocess.DEVNULL)
+    for _ in range(50):
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            return p, port
+        except OSError:
+            time.sleep(0.05)
+    raise RuntimeError("server did not start")
+
+
+def write(www, name, data):
+    with open(os.path.join(www, name), "wb") as f:
+        f.write(data)
+
+
+def test_without_copy(port):
+    ws = Ws(port)
+    check(ws.status.endswith("101 Switching Protocols"), f"handshake: {ws.status}")
+    check(ws.headers.get("sec-websocket-accept") == accept_of(ws.key), "Sec-WebSocket-Accept")
+    check(ws.all() == [] and ws.close_code == 1011, f"no copy: startup closes 1011, got {ws.close_code}")
+    ws = Ws(port, "/?resource=app-bundle&transfer=chunks-v1")
+    check(ws.all() == [] and ws.close_code == 1011, "no copy: bundle closes 1011")
+
+
+def test_transfers(port, www):
+    boot = b"(function (startupSocket) { /* bootloader */ }(this));"
+    app = envelope(30000)
+    write(www, "bootloader.js", boot)
+    check(Ws(port).all() == [], "bootloader alone is not served without the bundle")
+    write(www, "app-bundle.json", app)
+
+    ws = Ws(port)
+    msgs = ws.all()
+    check(msgs == [boot] and ws.close_code == 1000, f"startup socket: {len(msgs)} messages, close {ws.close_code}")
+
+    ws = Ws(port, "/?resource=app-bundle&transfer=chunks-v1")
+    msgs = ws.all()
+    meta = json.loads(msgs[0])
+    check(meta == {"ok": True, "id": "app-bundle", "type": "js", "transfer": "chunks-v1",
+                   "totalBytes": len(app), "offset": 0, "bundleId": bundle_id(app)}, f"metadata {meta}")
+    check(all(len(m) <= 8192 for m in msgs[1:]), "chunks at most 8192 bytes")
+    check(b"".join(msgs[1:]) == app and ws.close_code == 1000, "chunks join to the envelope")
+
+    for offset in (1, 8192, 20000, len(app) - 1):
+        ws = Ws(port, f"/?resource=app-bundle&transfer=chunks-v1&offset={offset}&bundleId={bundle_id(app)}")
+        msgs = ws.all()
+        meta = json.loads(msgs[0])
+        check(meta["offset"] == offset and b"".join(msgs[1:]) == app[offset:], f"resume at {offset}")
+
+    for query, why in ((f"offset=100&bundleId={'0' * 32}", "other bundle"),
+                       (f"offset={len(app)}&bundleId={bundle_id(app)}", "offset at the end"),
+                       (f"offset={len(app) + 5}&bundleId={bundle_id(app)}", "offset past the end")):
+        msgs = Ws(port, "/?resource=app-bundle&transfer=chunks-v1&" + query).all()
+        check(json.loads(msgs[0])["offset"] == 0 and b"".join(msgs[1:]) == app, f"restart from 0: {why}")
+
+    for query in ("offset=100", "offset=&bundleId=x", "offset=1x&bundleId=x", "offset=-1&bundleId=x"):
+        msgs = Ws(port, "/?resource=app-bundle&transfer=chunks-v1&" + query).all()
+        check(msgs == [b'{"ok":false,"error":"Invalid app resume request."}'], f"invalid resume {query}: {msgs[:1]}")
+
+    msgs = Ws(port, "/?resource=app-bundle").all()
+    check(msgs == [app], "legacy transfer: one message")
+
+    msgs = Ws(port, "/?resource=other").all()
+    check(msgs == [b'{"ok":false,"id":null,"error":"Unknown app resource."}'], f"unknown resource {msgs}")
+
+    # A new copy is served at once.
+    app2 = envelope(5000, seed=2)
+    write(www, "app-bundle.json", app2)
+    msgs = Ws(port, "/?resource=app-bundle&transfer=chunks-v1").all()
+    check(json.loads(msgs[0])["bundleId"] == bundle_id(app2) and b"".join(msgs[1:]) == app2, "new copy")
+
+
+def test_api(port):
+    ws = Ws(port, "/?api=1")
+    ws.send(0x9, b"hi")
+    b0, b1 = ws.read(2)
+    check(b0 & 0x0F == 0xA and ws.read(b1 & 0x7F) == b"hi", "ping answered with pong")
+    ws.send(0x1, json.dumps({"method": "GET", "path": "carstate.json", "data": {}}).encode())
+    msgs = ws.all()
+    check(msgs == [b'{"ok":false,"error":"bridge-offline"}'] and ws.close_code == 1000, f"api: {msgs}")
+
+
+def test_refusals(port):
+    for origin in ("http://example.com", "file://", None):
+        ws = Ws(port, origin=origin)
+        check(ws.status.split()[1] == "403", f"origin {origin}: {ws.status}")
+    s = socket.create_connection(("127.0.0.1", port), timeout=5)
+    s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+    check(b" 400 " in s.recv(1024).split(b"\r\n")[0], "plain HTTP refused")
+    s.close()
+    check(Ws(port, "/other").status.split()[1] == "400", "other paths refused")
+    check(Ws(port, "/?report=1").status.split()[1] == "400", "report=1 refused")
+
+
+def test_slow_client_does_not_block(port):
+    silent = socket.create_connection(("127.0.0.1", port), timeout=5)
+    t0 = time.time()
+    check(len(Ws(port).all()) == 1, "served next to a silent connection")
+    check(time.time() - t0 < 1, "no wait behind a silent connection")
+    silent.close()
+
+
+def test_hashes(port, www):
+    """SHA-256 padding edges, through the bundle ID."""
+    for size in (0, 1, 55, 56, 57, 63, 64, 65, 119, 120, 128, 1000):
+        data = os.urandom(size) if size else b""
+        write(www, "app-bundle.json", data or b"x")
+        data = data or b"x"
+        meta = json.loads(Ws(port, "/?resource=app-bundle&transfer=chunks-v1").all()[0])
+        check(meta["bundleId"] == bundle_id(data), f"sha256 of {len(data)} bytes")
+    for key in ("dGhlIHNhbXBsZSBub25jZQ==", "x", "a" * 24, "0123456789abcdef0123456789abcdef0123456789"):
+        ws = Ws(port, key=key)
+        check(ws.headers.get("sec-websocket-accept") == accept_of(key), f"sha1/base64 for key {key!r}")
+        ws.close()
+
+
+def main():
+    with tempfile.TemporaryDirectory() as www:
+        p, port = start(www)
+        try:
+            test_without_copy(port)
+            test_transfers(port, www)
+            test_api(port)
+            test_refusals(port)
+            test_slow_client_does_not_block(port)
+            test_hashes(port, www)
+        finally:
+            p.terminate()
+            p.wait(5)
+        check(not os.path.exists(os.path.join(www, "pid")), "pidfile removed on exit")
+    with tempfile.TemporaryDirectory() as www:
+        p, port = start(www, "-o")
+        try:
+            check(Ws(port, origin="http://example.com").status.split()[1] == "101", "-o accepts any origin")
+        finally:
+            p.terminate()
+            p.wait(5)
+
+
+# --- step 2: the service keeps its copy from the bridge on the start page -------
+
+class FakeBridge:
+    """The bridge's two app resources: the startup socket and chunks-v1."""
+
+    def __init__(self, boot, bundle):
+        self.boot, self.bundle = boot, bundle
+        self.meta_override = {}
+        self.cut = None  # stop sending after this many bytes of the bundle
+        self.requests = []
+        self.srv = socket.socket()
+        self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.srv.bind(("127.0.0.1", 0))
+        self.srv.listen(8)
+        self.port = self.srv.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    @staticmethod
+    def frame(opcode, payload):
+        n = len(payload)
+        head = bytes([0x80 | opcode])
+        if n < 126:
+            head += bytes([n])
+        elif n < 65536:
+            head += bytes([126]) + struct.pack(">H", n)
+        else:
+            head += bytes([127]) + struct.pack(">Q", n)
+        return head + payload
+
+    def serve(self):
+        while True:
+            try:
+                c, _ = self.srv.accept()
+            except OSError:
+                return
+            try:
+                req = b""
+                while b"\r\n\r\n" not in req:
+                    req += c.recv(4096)
+                path = req.split(b" ")[1].decode()
+                self.requests.append(path)
+                key = [line.split(b":", 1)[1].strip() for line in req.split(b"\r\n")
+                       if line.lower().startswith(b"sec-websocket-key")][0]
+                c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                          b"Sec-WebSocket-Accept: " + base64.b64encode(hashlib.sha1(
+                              key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest()) + b"\r\n\r\n")
+                if path == "/":
+                    c.sendall(self.frame(1, self.boot))
+                else:
+                    meta = {"ok": True, "id": "app-bundle", "type": "js", "transfer": "chunks-v1",
+                            "totalBytes": len(self.bundle), "offset": 0, "bundleId": bundle_id(self.bundle)}
+                    meta.update(self.meta_override)
+                    c.sendall(self.frame(1, json.dumps(meta).encode()))
+                    data = self.bundle if self.cut is None else self.bundle[:self.cut]
+                    for i in range(0, len(data), 8192):
+                        c.sendall(self.frame(1, data[i:i + 8192]))
+                c.sendall(self.frame(8, struct.pack(">H", 1000)))
+                time.sleep(0.05)
+            except OSError:
+                pass
+            finally:
+                c.close()
+
+    def close(self):
+        self.srv.close()
+
+
+def start_page(www, text):
+    """A stand-in for nac-urlpsa printing text."""
+    with open(os.path.join(www, "urlpsa.out"), "w") as f:
+        f.write(text)
+    script = os.path.join(www, "fake-urlpsa")
+    with open(script, "w") as f:
+        f.write(f"#!/bin/sh\ncat '{os.path.join(www, 'urlpsa.out')}'\n")
+    os.chmod(script, 0o755)
+    return script
+
+
+def loader_page(port):
+    return f"URLPSA_KIND=loader\nURLPSA_HOST=127.0.0.1\nURLPSA_PORT={port}\nURLPSA_URL=data:text/html,x\n"
+
+
+def check_once(www, script, *extra):
+    p = subprocess.run([SERVER, "-c", "-w", www, "-u", script, *extra], capture_output=True, text=True, timeout=60)
+    return p.returncode, p.stdout.strip()
+
+
+def files(www):
+    out = {}
+    for name in ("bootloader.js", "app-bundle.json"):
+        path = os.path.join(www, name)
+        out[name] = open(path, "rb").read() if os.path.exists(path) else None
+    return out
+
+
+def test_keeping_the_copy():
+    boot, app = b"(function (s) { /* bootloader */ }(this));", envelope(40000, seed=3)
+    bridge = FakeBridge(boot, app)
+    try:
+        with tempfile.TemporaryDirectory() as www:
+            factory = start_page(www, "URLPSA_KIND=factory\nURLPSA_URL=file:///usr/share/brw/local/index.html\n")
+            rc, out = check_once(www, factory)
+            check(rc == 0 and "no bridge to follow" in out and files(www)["app-bundle.json"] is None,
+                  f"factory page: nothing fetched ({rc} {out})")
+            check(bridge.requests == [], "factory page: the bridge isn't contacted")
+
+            page = start_page(www, loader_page(bridge.port))
+            rc, out = check_once(www, page)
+            check(rc == 0 and "downloaded app " + bundle_id(app) in out, f"loader page: download ({rc} {out})")
+            check(files(www) == {"bootloader.js": boot, "app-bundle.json": app}, "downloaded files")
+            check(not [n for n in os.listdir(www) if n.endswith(".new")], "no temporary files left")
+
+            bridge.requests.clear()
+            rc, out = check_once(www, page)
+            check(rc == 0 and "up to date" in out, f"same app again: {out}")
+            check(bridge.requests == ["/?resource=app-bundle&transfer=chunks-v1"],
+                  f"same app: only the metadata is read, {bridge.requests}")
+
+            # a new app on the bridge replaces the copy
+            app2 = envelope(9000, seed=4)
+            bridge.bundle = app2
+            rc, out = check_once(www, page)
+            check(rc == 0 and files(www)["app-bundle.json"] == app2, f"new app: {out}")
+
+            # broken transfers leave the copy alone
+            for override, cut, what in (({"bundleId": "0" * 32}, None, "bundle ID"),
+                                        ({}, 5000, "got 5000 bytes"),
+                                        ({"totalBytes": len(app2) - 10}, None, "")):
+                bridge.bundle, bridge.meta_override, bridge.cut = envelope(7000, seed=5), override, cut
+                rc, out = check_once(www, page)
+                check(rc == 1 and what in out and files(www)["app-bundle.json"] == app2,
+                      f"broken transfer ({what or 'too long'}) keeps the copy: {rc} {out}")
+            bridge.meta_override, bridge.cut, bridge.bundle = {}, None, app2
+
+            rc, out = check_once(www, start_page(www, "URLPSA_ERROR=pclInitLibrary failed: -36\n"))
+            check(rc == 1 and "start page not read" in out and "-36" in out, f"urlpsa error: {out}")
+            rc, out = check_once(www, os.path.join(www, "missing-urlpsa"))
+            check(rc == 1 and "start page not read" in out, f"no nac-urlpsa: {out}")
+            rc, out = check_once(www, page, "-B", f"10.255.255.1:{bridge.port}")
+            check(rc == 1 and "download failed" in out, f"-B overrides the start page: {out}")
+            rc, out = check_once(www, start_page(www, "URLPSA_KIND=loader\nURLPSA_HOST=127.0.0.1\n"
+                                                      "URLPSA_PORT=1\nURLPSA_URL=x\n"))
+            check(rc == 1 and "can't connect" in out, f"unreachable bridge: {out}")
+            check(files(www)["app-bundle.json"] == app2, "failed checks keep the copy")
+
+        # the running service: no copy at first, the start page changes, a refresh fetches
+        with tempfile.TemporaryDirectory() as www:
+            page = start_page(www, "URLPSA_KIND=factory\nURLPSA_URL=file:///x\n")
+            p, port = start(www, "-u", page, "-i", "0")
+            try:
+                time.sleep(0.5)
+                check(Ws(port).all() == [], "service: no copy while the start page is the factory page")
+                start_page(www, loader_page(bridge.port))
+                check(Ws(port, "/?refresh=1").all() == [b'{"ok":true}'], "refresh answer")
+                got = []
+                for _ in range(50):
+                    time.sleep(0.1)
+                    got = Ws(port).all()
+                    if got:
+                        break
+                check(got == [boot], f"service: the copy appears after a refresh ({got[:1]})")
+                bridge.bundle = app
+                p.send_signal(signal.SIGUSR1)
+                for _ in range(50):
+                    time.sleep(0.1)
+                    if files(www)["app-bundle.json"] == app:
+                        break
+                check(files(www)["app-bundle.json"] == app, "SIGUSR1 checks again")
+            finally:
+                p.terminate()
+                p.wait(5)
+
+        # a failed check (at boot: no Wi-Fi yet) is retried after 15 s, without a refresh
+        with tempfile.TemporaryDirectory() as www:
+            page = start_page(www, "URLPSA_KIND=loader\nURLPSA_HOST=127.0.0.1\nURLPSA_PORT=1\nURLPSA_URL=x\n")
+            p, port = start(www, "-u", page, "-i", "0")
+            try:
+                time.sleep(1)
+                check(files(www)["app-bundle.json"] is None, "retry: the first check failed")
+                start_page(www, loader_page(bridge.port))
+                for _ in range(200):
+                    time.sleep(0.1)
+                    if files(www)["app-bundle.json"] is not None:
+                        break
+                check(files(www)["app-bundle.json"] == bridge.bundle, "retry: fetched within 20 s")
+            finally:
+                p.terminate()
+                p.wait(5)
+    finally:
+        bridge.close()
+
+
+main()
+test_keeping_the_copy()
+if failures:
+    print(f"{len(failures)} appserver test(s) failed")
+    sys.exit(1)
+print("appserver tests passed")

@@ -31,7 +31,9 @@ MANIFEST = SRC / "manifest.json"
 # nac-dbusmon a research tool copied by hand)
 INSTALL = {"nac-topswipe": "/Data/mnt-wt/custom/bin/nac-topswipe",
            "nac-vucspy": "/Data/mnt-wt/custom/bin/nac-vucspy",
-           "nac-liveview": "/Data/mnt-wt/custom/bin/nac-liveview"}
+           "nac-liveview": "/Data/mnt-wt/custom/bin/nac-liveview",
+           "nac-appserver": "/Data/mnt-wt/custom/bin/nac-appserver",
+           "nac-urlpsa": "/Data/mnt-wt/custom/bin/nac-urlpsa"}
 
 sys.path.insert(0, str(ROOT / "src"))
 

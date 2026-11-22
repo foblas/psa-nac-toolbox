@@ -9,6 +9,8 @@ cross-compiled on a Linux build machine and installed by nac-uart-manager.
 | `hello/` | `nac-hello` | Toolchain check: prints the kernel it runs on |
 | `dbusmon/` | `nac-dbusmon` | Prints D-Bus signals on the system bus (the NAC has no dbus-monitor). A tool for research; not in the Makefile or `manifest.json` yet, see below |
 | `vucspy/` | `nac-vucspy` | Reads a `/dev/vuc_*` device (default `vuc_spy`) for N seconds and prints each message as hex. A tool for research; built by hand like `nac-dbusmon`: `nac-vucspy [-t seconds] [device]` |
+| `appserver/` | `nac-appserver` | The NAC app service, steps 1 and 2 (`WEBAPP_ROADMAP.md`): serves the bridge's web app to the NAC browser from `/Data/mnt-wt/custom/www` (`bootloader.js`, `app-bundle.json`) on `ws://127.0.0.1:18300`, with the bridge's own protocol (startup socket, `chunks-v1` with resume by `bundleId`); `?api=1` answers `bridge-offline` for now. Only `Origin: null` may connect. It keeps the copy itself (`fetch.c`): at start, every 5 minutes, on `?refresh=1` and on SIGUSR1 it reads the start page with `nac-urlpsa` and downloads the app from the bridge named there when its `bundleId` differs; failed checks are retried after 15 s, doubling. `-c` checks once and exits. Started by `start.d/60-appserver.sh`; installed and removed by Tasks → Custom → App service (`tools/appserver_copy.py` copies the app from the PC by hand). `make test` runs `appserver/test_appserver.py` (with a fake bridge and start page) |
+| `urlpsa/` | `nac-urlpsa` | Prints the NAC's start page (coding value URL_PSA) and the bridge it points at (`URLPSA_KIND=`, `_HOST=`, `_PORT=`, `_URL=`). The one dynamically linked program: URL_PSA is in the NAC's "secure" persistence store, readable only through the NAC's own `libpersistence_client_library.so.7`. It uses no libc (its own `_start`, `write`/`exit` system calls) and links against a stub with the same soname (`pcl_stub.c`), so the build needs nothing from the firmware; on the NAC, ld.so loads the real library. Run it with `DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket`. Run by nac-appserver to find the bridge; installed next to it by Tasks → App service: install. `make test` runs the URL parser's tests (`urlpsa/test_urlpsa.c`) |
 | `liveview/` | `nac-liveview` | The NAC side of the live view (`nac_manager.liveview`): sends the changed tiles of a framebuffer, deflate-compressed by its own encoder (`deflate.c`; the NAC has no zlib to link), and writes touches. Copied to the NAC by the live view itself. `make test` checks it with Python's zlib (`liveview/test_liveview.py`, needs `python3` on the build machine) |
 
 ### nac-dbusmon (not in the build yet)
@@ -164,6 +166,13 @@ copies the program and its start-up script to the NAC, writes the default
 settings file if there is none, and starts it. **Swipe volume: settings**
 changes the settings file and makes the running program re-read it
 (`SIGHUP`). **Swipe volume: remove** stops and deletes it.
+
+**App service: install** copies `nac-appserver`, `nac-urlpsa` and the
+start-up script, starts the service and reports its first check (from its
+log). It asks nothing about the bridge: the service follows the bridge named
+in the NAC's start page, so it can be installed before or after the bridge's
+Setup writes it. **App service: remove** stops it and deletes both programs,
+the script and the app copy (optionally keeping the copy).
 
 Programs go to `/Data/mnt-wt/custom/bin/`. Each one has a start-up script in
 `/Data/mnt-wt/custom/start.d/`, run at every boot by the boot hook (see

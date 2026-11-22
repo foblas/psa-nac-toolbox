@@ -18,6 +18,8 @@ from nac_manager.actions.base import ActionParam, ActionPlan
 from nac_manager.actions.registry import get_action, get_action_class
 from nac_manager.actions.backup import GROUP_PARAM_INFO, OUT_PARAM, USB_PARAM
 from nac_manager.actions.topswipe import SETTING_PARAMS, load_settings_values
+from nac_manager.actions.appserver import INSTALL_PARAMS as APPSERVER_INSTALL_PARAMS
+from nac_manager.actions.appserver import REMOVE_PARAMS as APPSERVER_REMOVE_PARAMS
 from nac_manager.browser import check_url
 from nac_manager.actions.screenshot import DEFAULT_SCREENSHOT_DIR
 from nac_manager.models import DangerLevel, DeviceInfo
@@ -371,6 +373,36 @@ TASKS: list[Task] = [
                             default=True)],
         steps=[TaskStep("topswipe_remove", "Stop and delete",
                         params=lambda v: {"keep_settings": v.get("keep_settings", True)})],
+    ),
+    Task(
+        id="appserver_install",
+        name="App service: install",
+        category="Custom",
+        description=(
+            "Serve the bridge's web app from the NAC itself, so Connected Apps starts without "
+            "waiting for Wi-Fi. Copies nac-appserver and nac-urlpsa (built from nac_src, see "
+            "nac_src/BUILD.md) and the start-up script to the NAC and starts the service on "
+            "ws://127.0.0.1:18300. The service keeps its own copy of the app: it reads the NAC's start "
+            "page (URL_PSA) at start, every 5 minutes and when asked, and downloads the app from the "
+            "bridge named there. Nothing about the bridge is stored, so it can be installed before or "
+            "after the bridge's Setup writes the start page, and follows later changes. The browser "
+            "uses it only with loader v4 (NACL v4 in System.Settings key L), which tries it before the "
+            "bridge; API calls still answer 'bridge-offline' for now. It starts at every boot once the "
+            "boot hook is installed (Enable SSH access with 'Keep after reboot'). Needs SSH."
+        ),
+        params=list(APPSERVER_INSTALL_PARAMS),
+        steps=[TaskStep("appserver_install", "Install and start",
+                        params=lambda v: {p.name: v[p.name] for p in APPSERVER_INSTALL_PARAMS})],
+    ),
+    Task(
+        id="appserver_remove",
+        name="App service: remove",
+        category="Custom",
+        description=("Stop nac-appserver and delete it, its start-up script and the app copy from the "
+                     "NAC. The browser then loads the app from the bridge again."),
+        params=list(APPSERVER_REMOVE_PARAMS),
+        steps=[TaskStep("appserver_remove", "Stop and delete",
+                        params=lambda v: {"keep_copy": v.get("keep_copy", False)})],
     ),
     Task(
         id="browser_open_url",

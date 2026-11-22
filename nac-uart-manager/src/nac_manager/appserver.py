@@ -1,0 +1,145 @@
+"""NAC app service (nac-appserver): serves the bridge's web app to the NAC
+browser from a local copy, on ws://127.0.0.1:18300. The program is
+nac_src/appserver/ (C, runs on the NAC); this module knows its files, how to
+start and stop it, and how to fetch the app from the bridge. See
+WEBAPP_ROADMAP.md.
+
+On the NAC:
+    /Data/mnt-wt/custom/bin/nac-appserver          the program
+    /Data/mnt-wt/custom/bin/nac-urlpsa             prints the NAC's start page
+                                                    (URL_PSA) and the bridge in it
+    /Data/mnt-wt/custom/start.d/60-appserver.sh    starts it at every boot
+    /Data/mnt-wt/custom/www/bootloader.js           the local copy of the app:
+    /Data/mnt-wt/custom/www/app-bundle.json         served only when both exist
+    /tmp/nac-appserver.pid                          pid of the running program
+    /tmp/nac-custom/60-appserver.log                its log (after a boot)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+from nac_manager.shell.quoting import shell_quote
+
+BIN = "/Data/mnt-wt/custom/bin/nac-appserver"
+URLPSA_BIN = "/Data/mnt-wt/custom/bin/nac-urlpsa"  # reads the NAC's start page (URL_PSA)
+START = "/Data/mnt-wt/custom/start.d/60-appserver.sh"
+WWW = "/Data/mnt-wt/custom/www"
+BOOTLOADER = WWW + "/bootloader.js"
+BUNDLE = WWW + "/app-bundle.json"
+PIDFILE = "/tmp/nac-appserver.pid"
+LOG = "/tmp/nac-custom/60-appserver.log"
+PORT = 18300
+
+
+@dataclass
+class AppCopy:
+    bootloader: bytes
+    bundle: bytes
+    bundle_id: str
+
+
+def fetch_app(host: str, timeout: float = 15.0) -> AppCopy:
+    """The bridge's bootloader and app envelope, fetched the way the NAC browser
+    does (the startup socket, then resource=app-bundle with chunks-v1), checked
+    against the transfer metadata. Raises BridgeError/OSError/ValueError."""
+    from nac_manager import bridge
+    name, _, port = host.partition(":")
+    port_no = int(port) if port else 80
+    ws = bridge.WebSocket(name, "/", port=port_no, timeout=timeout)
+    try:
+        boot = ws.recv()
+    finally:
+        ws.close()
+    if not boot:
+        raise ValueError("the bridge sent no bootloader")
+    ws = bridge.WebSocket(name, "/?resource=app-bundle&transfer=chunks-v1", port=port_no, timeout=timeout)
+    try:
+        meta = json.loads(ws.recv() or "{}")
+        parts = []
+        while (part := ws.recv()) is not None:
+            parts.append(part)
+    finally:
+        ws.close()
+    if not meta.get("ok") or meta.get("transfer") != "chunks-v1":
+        raise ValueError(f"unexpected transfer metadata: {meta}")
+    envelope = "".join(parts).encode("ascii")
+    bundle_id = hashlib.sha256(envelope).hexdigest()[:32]
+    if len(envelope) != meta.get("totalBytes"):
+        raise ValueError(f"got {len(envelope)} bytes of the app, the bridge announced {meta.get('totalBytes')}")
+    if meta.get("bundleId") and bundle_id != meta["bundleId"]:
+        raise ValueError(f"bundle ID {bundle_id} doesn't match the bridge's {meta['bundleId']}")
+    return AppCopy(boot.encode(), envelope, bundle_id)
+
+
+def default_bridge_host() -> str:
+    """[bridge] host from config.toml in the current folder, or the bridge's
+    access point address."""
+    from nac_manager.config import load_config
+    path = Path("config.toml")
+    try:
+        host = load_config(path if path.exists() else None).bridge.host
+    except Exception:  # a broken config must not stop the task
+        host = ""
+    return host or "192.168.100.1"
+
+
+# --- commands run on the NAC ---------------------------------------------------------
+
+def status_command() -> str:
+    """Prints AS_INSTALLED if the program is there, AS_RUNNING=<pid> or
+    AS_STOPPED, AS_LISTENING if the port is open, AS_COPY if both app files are
+    there."""
+    p = shell_quote(PIDFILE)
+    return (f"[ -x {shell_quote(BIN)} ] && echo AS_INSTALLED; "
+            f"pid=$(cat {p} 2>/dev/null); "
+            'if [ -n "$pid" ] && grep -q nac-appserver /proc/$pid/cmdline 2>/dev/null; '
+            'then echo "AS_RUNNING=$pid"; else echo AS_STOPPED; fi; '
+            f"netstat -lnt 2>/dev/null | grep -q ':{PORT} ' && echo AS_LISTENING; "
+            f"[ -s {shell_quote(BOOTLOADER)} ] && [ -s {shell_quote(BUNDLE)} ] && echo AS_COPY; true")
+
+
+def start_command() -> str:
+    """Start it now the way the boot does (detached, output to the boot log)."""
+    return (f"mkdir -p /tmp/nac-custom && setsid sh {shell_quote(START)} > {shell_quote(LOG)} 2>&1 "
+            "< /dev/null & sleep 1; " + status_command())
+
+
+def stop_command() -> str:
+    p = shell_quote(PIDFILE)
+    return (f"pid=$(cat {p} 2>/dev/null); "
+            'if [ -n "$pid" ] && grep -q nac-appserver /proc/$pid/cmdline 2>/dev/null; '
+            'then kill $pid; sleep 1; echo "AS_STOPPED_PID=$pid"; fi; '
+            f"rm -f {p}")
+
+
+def remove_command(keep_copy: bool = False) -> str:
+    files = " ".join(shell_quote(f) for f in (BIN, URLPSA_BIN, START, START + ".bak"))
+    www = "" if keep_copy else f"rm -rf {shell_quote(WWW)}; "
+    return f"rm -f {files}; {www}echo AS_REMOVED"
+
+
+@dataclass
+class Status:
+    installed: bool = False
+    running: str = ""
+    listening: bool = False
+    copy: bool = False
+
+
+def parse_status(output: str) -> Status:
+    s = Status()
+    for line in output.splitlines():
+        line = line.strip()
+        if line == "AS_INSTALLED":
+            s.installed = True
+        elif line.startswith("AS_RUNNING="):
+            s.running = line.split("=", 1)[1]
+        elif line == "AS_LISTENING":
+            s.listening = True
+        elif line == "AS_COPY":
+            s.copy = True
+    return s

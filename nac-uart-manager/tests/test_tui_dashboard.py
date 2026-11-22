@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import textwrap
+
 from nac_manager.config import AppConfig
 from nac_manager.permanent_ssh import PermanentSshStatus
 from nac_manager.tasks import get_task
@@ -34,6 +36,47 @@ async def test_dashboard_has_ssh_connect_and_tasks_follow_permanent_ssh(tmp_path
         await pilot.pause()
         assert "Not available" in str(app.query_one("#task-plan", Static).render())
         assert app.query_one("#btn-task-run", Button).disabled
+
+
+async def test_task_form_labels_are_shown_in_full(tmp_path):
+    """Labels are plain text ("[bridge]" isn't markup) and are neither cut off
+    nor squeezed: the column fits the longest label, a very long one wraps."""
+    from nac_manager.tasks import TASKS
+    from nac_manager.tui.app import NACManagerApp
+    from nac_manager.tui.tasks import LABEL_MAX
+    from textual.widgets import Label, TabbedContent
+
+    cfg = AppConfig()
+    cfg.journal.path = str(tmp_path / "j.db")
+    app = NACManagerApp(cfg)
+    async with app.run_test(size=(160, 50)) as pilot:
+        app.query_one(TabbedContent).active = "tasks"  # laid out only when visible
+        await pilot.pause()
+        tasks = app.query_one("TasksScreen")
+        for task in TASKS:
+            if not task.params:
+                continue
+            await tasks._show_task(task)
+            await pilot.pause(0.1)
+            labels = list(app.query_one("#task-form").query(Label))
+            assert len(labels) == len(task.params), task.id
+            for p, label in zip(task.params, labels):
+                text = str(label.render())
+                assert text.startswith(p.description), (task.id, text)
+                width, height = label.size
+                assert 0 < width <= LABEL_MAX, (task.id, p.name, width)
+                # size is the content area (without the padding): it must hold the whole text
+                lines = textwrap.wrap(text, width) or [""]
+                assert height >= len(lines), (task.id, p.name, text, label.size)
+        from nac_manager.actions.base import ActionParam
+        from nac_manager.tasks import Task
+        brackets = Task(id="t", name="t", category="Custom", description="",
+                        params=[ActionParam("x", "Address (empty: [bridge] host in config.toml)", required=False)],
+                        steps=[])
+        await tasks._show_task(brackets)
+        await pilot.pause()
+        text = " ".join(str(label.render()) for label in app.query_one("#task-form").query(Label))
+        assert "[bridge] host in config.toml" in text
 
 
 class _FakeNac:

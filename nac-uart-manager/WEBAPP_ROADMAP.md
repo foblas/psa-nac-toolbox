@@ -1,0 +1,387 @@
+# Bridge web app: littlefs, a NAC copy, local car data
+
+A summary of the design discussed on 2026-11-22, and the steps to get there.
+It extends IDEAS.md idea 18. Two other projects are involved: the bridge
+firmware (`C:\GIT\espidf\PSAVanCanBridgeNext_github_build`) and, later,
+espflasher (`C:\GIT\Web\espflasher`).
+
+## Where it stands today
+
+- The bridge's web app (`app.js`, `bootloader.js`, `wsloader.html`) is
+  compiled into `firmware.bin` through `gzipped_webpage_data.h`. The bundle is
+  about 83 KiB gzipped. Only about 67 KiB is free in the 1.25 MiB app slot, and
+  the bundle is copied into both OTA slots.
+- `littlefs` (1.375 MiB) holds only `settings.json`.
+- The NAC starts the app through the loader in `System.Settings` key `L`
+  (NACL v3). The loader connects to `ws://` + `H`. The bridge sends
+  `bootloader.js`, which then downloads the bundle with `chunks-v1`. The
+  bootloader takes its address from that first socket, so the app's API calls
+  (`?api=1`) go to the same host.
+- OTA is `POST /api/update` with a raw `firmware.bin`. Release zips (one per
+  board) are made by `scripts/package_firmware.py` and hold `FLASHING.txt` and
+  the images.
+
+## The design in short
+
+1. **Web app on littlefs.** The firmware keeps only `bootloader.js`, a small
+   update page and the transfer code. The bundle lives in `/www/` on littlefs:
+   stored once, room to grow to about 1.3 MiB gzipped.
+2. **Firmware updates never depend on the web app.** The update page is
+   compiled into the firmware and always works, even with littlefs empty or
+   broken. A plain `firmware.bin` upload stays available.
+3. **One zip updates both.** The update page takes the release zip, extracts
+   `firmware.bin` and the web app in the browser, updates the firmware, waits
+   for the restart, then uploads the web app to the new firmware.
+4. **A missing web app is reported, not a failure.** The NAC shows "Web app not
+   installed: open http://<bridge>/update on a phone or PC", instead of
+   retrying forever.
+5. **The same loader on every NAC.** Loader v4 tries `ws://127.0.0.1:<port>`
+   first, then the bridge. On a stock NAC the local attempt is refused at once,
+   so nothing changes for the user, who never needs to know whether the NAC is
+   rooted.
+6. **A native service on rooted NACs** (`nac-appserver`) speaks the bridge's
+   protocol on `127.0.0.1`:
+   - it delivers the app (`bootloader.js` and `chunks-v1`) from its own copy;
+   - it gets that copy from the bridge itself and keeps it up to date;
+   - it passes API calls to the bridge over Wi-Fi, and answers "bridge offline"
+     when the bridge can't be reached;
+   - it decodes car data itself from the CAN frames the NAC receives, so the
+     dashboard keeps working when Wi-Fi drops.
+7. **Car data from CAN uses the bridge's own decoders.** All 49 AEE2010
+   handlers in the bridge have `Parse()` as well as `Generate()`. Cross-compiled
+   with `CarState` and `CarStateJson`, they give the same `carstate` JSON. The
+   same code covers factory NACs in cars with native CAN.
+
+## Rules every step keeps
+
+- **The NAC service follows only the bridge named in URL_PSA.** Neither the
+  bridge nor the service has a login, and any page in the NAC browser can open
+  `ws://127.0.0.1:18300`. So the service never accepts an uploaded app: it
+  downloads only from the bridge address in the NAC's start-up URL (URL_PSA),
+  which only CAN diagnostics can write (the bridge's `nacUrl` action), never a
+  web page. A request from the app only says "check the bridge now", with no
+  address. The NAC then trusts exactly what it trusts today: the bridge that
+  wrote its start-up URL. Reading URL_PSA works (Phase 0, item 5).
+- **No signing for now.** It adds nothing while the bridge takes unsigned
+  firmware over `POST /api/update`. Add it if bridge firmware updates become
+  signed, if the service ever accepts bundles from another source, or if the
+  service gains powerful NAC controls (keys, HMI screens).
+- **Check on upload, not while serving.** Unpack while receiving, compare
+  SHA-256 and size with the manifest, write to a temporary folder, rename only
+  when everything matches. A power cut leaves the old copy working.
+- **Versions are explicit.** Each bundle has a manifest: version, API version
+  it needs, SHA-256 of the envelope (its `bundleId`), unpacked size. It can be
+  a small header in the bundle file instead of a separate file.
+  The firmware and the NAC service report their API version. Mismatches are
+  shown, never guessed.
+- **On the NAC, read `vuc_spy`, never `vuc_can`.** A second reader on
+  `vuc_can` takes frames away from SensorFramework (`nac_src/VUC_SIM.md`).
+  Never write to `vuc_sys`, `vuc_pers`, `vuc_dia` or `vuc_lcevent`.
+
+## Roadmap
+
+Phases 1 and 2 don't depend on each other. Phase 3 needs phase 2 to be
+reachable, phase 4 needs the manifest from phase 1, and phases 5 and 6 build
+on phase 3.
+
+### Phase 0: decisions and groundwork
+
+1. Define the manifest: version, API version, SHA-256, unpacked size, as a
+   header in the bundle file or a `webapp.json` next to it.
+2. **Done (2026-11-22): port 18300.** Checked on the bench NAC:
+   - Nothing listens on it (`netstat -lntu`), and no text config in the
+     firmware extract mentions it.
+   - It's below the kernel's ephemeral range (`32768 61000`), so an outgoing
+     connection can't be holding it when the service starts, and it isn't on
+     WebKit's list of blocked ports.
+   - The firewall accepts everything on `lo` in both directions, and a closed
+     local port is refused at once (`nc 127.0.0.1 18300`: "Connection
+     refused").
+   - Ports in use: 1883, 2222, 2737, 3000, 3001, 3011, 3024, 3400, 3434,
+     3490, 4100, 5888, 7000, 19000, 19001, 19016, 40010 (and 8888 when the
+     research httpd runs). Check again with CarPlay/Android Auto connected.
+   - **The firewall's OUTPUT chain drops everything off `lo` except
+     destination ports 80 and 443** (and DNS, DHCP, 8883). The bridge must keep
+     serving on port 80, and the service's own connection to the bridge must
+     use port 80 too.
+3. **`/dev/vuc_canspy` (0x27) is taken (2026-11-22):** `sem_dm_server` holds
+   it open, so reading it would take frames away from that process. Use
+   `vuc_spy` (0x26), which nobody had open on the bench. (`vuc_dia` is read
+   by `diagMgrProcess`.)
+4. Check whether SensorFramework (over D-Bus, with `nac-dbusmon`) or the
+   WebPortal JS APIs already offer decoded vehicle values.
+5. **Done (2026-11-22): reading URL_PSA on the NAC.**
+   - **Where it lives:** the resource table
+     (`/Data/mnt-wt/shared/public/resource-table-cfg.itz`, an SQLite
+     `LocalDB`) lists `ERG_OVIP_URL_PSA` as owned by
+     `ovip-core-ssw-diag-calibration`, storage type `secure`, custom ID
+     `0x0100b281`, 100 bytes. It isn't in the plain `wt.itz`/`cached.itz`
+     stores; the `secure` PCL plugin (`/usr/lib/pcl-plugin-secured.so`) asks
+     the daemon `ssw_pers_pccl_secured_svc` over message queues
+     (`/ssw_pccl_secured_*`). The `default-data.itz` copies hold only the
+     factory value.
+   - **No D-Bus getter:** the calibration service
+     (`com.contiautomotive.diagnostic.service.calibration`) offers only an
+     opaque `DiagsvcFunction(v)`, and the browser services have nothing for it.
+   - **What works:** the NAC's own persistence client library.
+     `pclInitLibrary("ovip-sys-brw-webbrowser", 0)` then
+     `pclKeyReadData(0 /* public */, "ERG_OVIP_URL_PSA", 0, 0, buf, …)` returns
+     the 100-byte value, padded with spaces. Tested with a small reader
+     linked against the NAC's `libc-2.18.so` and
+     `libpersistence_client_library.so.7` from the firmware extract (own
+     `_start`, since the VM's start files need a newer glibc; only
+     `GLIBC_2.4` symbols).
+   - **It follows the bridge at once:** after the bridge's `nacUrl` set action
+     the read gave `data:text/html,<body onload=H='0xc0a8640f';eval(...)>`,
+     and after "restore" the factory URL again, both without a restart.
+   - **Conditions:**
+     - `DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket` must be
+       set (an SSH shell lacks it; without it `pclInitLibrary` returns -36).
+     - The application name must have a resource table: our own name gives
+       "Not RCT available" (-6). The browser's name works, and the browser
+       ran on undisturbed while both were registered.
+     - Shutdown mode 0 registers no lifecycle client; deinit unregisters from
+       the persistence admin service cleanly.
+   - **For the service:** the PCL library can't be linked statically, so a
+     small dynamically linked helper (like the test reader) reads URL_PSA and
+     the static service runs it at start and when asked to check the bridge.
+     `pclKeyRegisterNotifyOnChange` exists too, if a long-running helper
+     should follow changes. The helper parses `H='0x…'` (loader mode) or the
+     address in a Direct URL; the factory URL means "no bridge".
+
+### Phase 1: bridge web app on littlefs (bridge repo)
+
+1. **Build:** produce the bundle as the `app-bundle` envelope, gzipped with an
+   8 KiB window, plus the manifest.
+   `package_firmware.py` adds them to the release zip, stored uncompressed so a
+   small page can read the zip. `FLASHING.txt` names the web app on its own
+   line (for example `Web app: webapp.json.gz`), not under `Flash layout`, so
+   flash tools don't write it to an offset.
+2. **Firmware, serving:** the bundle transfer reads `/www/` on littlefs instead
+   of the compiled-in array. The `bundleId` comes from the stored manifest.
+   `bootloader.js` and the update page stay compiled in.
+3. **Firmware, missing app:** with no valid bundle, the transfer answers with
+   its own error (a distinct close code or `{ok:false, error:"app-missing"}`).
+   `/` redirects to `/update`.
+4. **Firmware, upload:** `POST /api/webapp` unpacks while receiving, checks
+   SHA-256 and size, writes `/www.new/`, renames it over `/www/`.
+   `GET /api/version` reports firmware version, API version, chip and the web
+   app's state.
+5. **`bootloader.js`:** show the "not installed" message with the bridge's
+   address and stop retrying. Show an "app too old / too new for this firmware"
+   message on an API mismatch.
+6. **Update page (`/update`):** read the zip (stored entries directly,
+   compressed ones with `DecompressionStream('deflate-raw')` where available),
+   check the chip, upload the firmware, wait for `GET /api/version` to answer
+   again, upload the web app. Keep a plain `firmware.bin` upload as a fallback.
+   Stop before the web app if the firmware is refused.
+7. **Migration:** bridges on today's firmware update with `firmware.bin` from
+   the old page. The new firmware then has no web app, and its update page asks
+   for the zip. Document this in the release notes and the wiki.
+8. **Tests:** the PC test server (`http-sys-websocket-app-server.ps1`) learns
+   the missing-app answer and the upload. Native tests for the upload checks:
+   wrong SHA-256, wrong size, cut-off upload, power loss between write and
+   rename.
+
+### Phase 2: loader v4 (bridge repo, web app)
+
+1. **Written and tried on the bench NAC (2026-11-22), not committed:**
+   `webapp/app/src/setup/loader.js` in the bridge repo. It tries
+   `ws://127.0.0.1:18300` first (2 s limit), then `ws://` + `H` at once
+   (10 s limit), and starts a new round 2 s after both fail. If the local
+   service answers but has no bundle, it closes the startup socket so the
+   loader moves on to the bridge. The tests in `webapp/app/app.test.cjs`
+   cover the order, the limits, a missing `H` and a throwing bootloader.
+2. **Bench test (2026-11-22), all passed.** Loader v4 written into `L` over
+   SSH, the start-up URL set to loader mode with the bridge's `nacUrl` action,
+   and the start page re-run with the browser's D-Bus `load` of the same
+   `data:` URL. Times are from the `load` call, read from `netstat` every
+   100 ms:
+
+   | Port 18300 | What happened | Bridge connection |
+   |---|---|---|
+   | Nothing listening | refused, straight on to the bridge | 0.34 s |
+   | Listener that closes at once | local connect at 0.34 s, closed at 0.36 s | 0.50 s |
+   | Listener that stays silent | local connect at 0.04 s, given up at 2 s | 2.34 s |
+
+   In every case the app then loaded from the bridge in full. Also seen:
+   - The browser's handshake to the local port carries `Origin: null` and
+     `Host: 127.0.0.1:18300`, as the service's origin check expects.
+   - The current app (v3 loader) leaves a stored v4 alone; it replaces only
+     older versions.
+   - The loader is 1.7 KB in `WebBrowser.ini`, far below the file's limit
+     (about 20 KiB for all keys).
+
+   Afterwards the factory start page and the original `WebBrowser.ini` were
+   put back, and the NAC restarted so the browser couldn't save v4 again from
+   memory.
+3. The app installs v4 through its existing Installed/Outdated check
+   (`/* NACL vN */` marker). `URL_PSA` and `H` don't change.
+
+### Phase 3: minimal NAC service (this repo)
+
+**The order chosen (2026-11-22):** the local-service phases don't need
+phase 1. The bridge already serves the app as a `chunks-v1` bundle from its
+firmware, so the service downloads exactly that. A minimal service, built in
+four steps, validates the approach before the littlefs move:
+
+1. WebSocket server serving the bootloader and bundle from a local copy.
+   **Done, see below.**
+2. The service downloads the copy itself from the bridge named in URL_PSA
+   (PCL helper, port 80), comparing `bundleId`. **Done, see below.**
+3. `?api=1` relayed to the bridge; `bridge-offline` at once when it can't be
+   reached.
+4. Car data from `vuc_spy` with the bridge's AEE2010 decoders, answering
+   `carstate.json` when the bridge is offline, only with fields actually
+   received (the dashboard model already shows missing fields as
+   "Unavailable"), plus a switch that forces local car data for comparison.
+
+**Step 1 done (2026-11-22), not committed:** `nac_src/appserver/`
+(`appserver.c`, `hash.c`), C, static, one thread per connection (at most 16).
+- Serves `www/bootloader.js` and `www/app-bundle.json` with the bridge's
+  rules: the startup socket sends the bootloader and closes (1000); the
+  bundle as `chunks-v1` metadata plus text messages of at most 8192 bytes,
+  resume by `offset` + `bundleId` (the first 32 hex digits of SHA-256 of the
+  envelope, computed by the service); the legacy single message;
+  `{"ok":false,...}` for bad resume requests and unknown resources.
+- Without both files it closes with 1011, so loader v4 moves on to the bridge.
+- `?api=1` reads the request and answers `{"ok":false,"error":"bridge-offline"}`.
+- Only `Origin: null` may connect (`-o` for tests).
+- `make test` runs `appserver/test_appserver.py` on the build VM: handshake,
+  transfers, resume cases, refusals, a silent client next to a normal one,
+  SHA-256 padding edges and SHA-1/base64 against Python. All pass.
+- `start.d/60-appserver.sh` starts it at boot. Tasks → Custom → **App
+  service: install / remove** (`actions/appserver.py`, `appserver.py`) install
+  and remove it; both tried on the bench NAC.
+- Found while trying the Task: uploads over SSH had a fixed 10 s limit, too
+  short for a 460 KB program when the Wi-Fi drops to a few KB/s, and a
+  timed-out upload left its `cat` running on the NAC, holding the file the
+  next copy was renamed over ("Text file busy"). `HybridRunner.upload` now
+  allows 10 s plus 8 KB/s and writes to a temporary name of its own, renamed
+  only when complete.
+
+**Step 2 done (2026-11-22), not committed:** the service keeps its copy
+itself; no bridge address is entered or stored anywhere.
+- `nac_src/urlpsa/` → `nac-urlpsa` prints the NAC's start page (URL_PSA) and
+  the bridge in it (see BUILD.md: dynamically linked against the NAC's
+  persistence library, no libc of its own). Tried in loader mode, Direct mode
+  and on the factory page.
+- The service (`appserver.c` keeper thread, `fetch.c`) runs it at start,
+  every 5 minutes (`-i`), on `/?refresh=1` (for the app, later) and on
+  SIGUSR1. When the start page names a bridge (loader or Direct), it reads
+  the bundle metadata from it on port 80; a different `bundleId` means a
+  download: size and SHA-256 checked, both files written under temporary
+  names and renamed, the bundle last. A factory page means nothing to fetch;
+  a failed check (at boot the Wi-Fi is often not up yet) is retried after
+  15 s, doubling up to the interval. Only changes are logged.
+- `-c` checks once and exits; `-B` replaces the start page (tests).
+- The install Task has no fields any more: it copies `nac-appserver`,
+  `nac-urlpsa` and the script, starts the service and reports its first check
+  from the log. It works before or after the bridge's Setup writes the start
+  page, and the service follows later changes.
+- VM tests (`test_appserver.py`, a fake bridge and a fake `nac-urlpsa`):
+  factory page (bridge not contacted), download, up to date (metadata only),
+  a new app, a wrong bundle ID, a cut-off and an over-long transfer (copy
+  kept), start-page errors, an unreachable bridge, refresh, SIGUSR1 and the
+  retry. All pass.
+- **Bench test, in the order asked about:** installed with the NAC on the
+  factory page ("no bridge to follow", no copy, install verified). Then loader
+  v4 into `L`, the start page to loader mode with the bridge's `nacUrl`, NAC
+  restarted: the service started at 46.8 s and had downloaded the app (bundle
+  `e55623ed…`, matching the bridge's) at 101.3 s, unasked. Its first check is
+  slow this early, apparently waiting for the persistence services; an earlier
+  boot instead failed at 48 s with "Network is unreachable", which led to the
+  retry. A reload of the start page then got the whole app from the service,
+  with no connection to the bridge's port 80. Afterwards: App service:
+  remove, factory page, original `WebBrowser.ini`, restart.
+
+**Bench test (2026-11-22):** service installed and started at boot (46 s
+after power-up), app copied from the bridge (bootloader 13,366 bytes, app
+218,361 bytes, bundle `e55623ed18cf4c99d01347e303b7bd2b`, matching the
+bridge's), loader v4 in `L`, URL_PSA in loader mode. After a D-Bus `load` of
+the start page: bootloader sent at 0.28 s, bundle at 0.31 s, the app running
+and making its first API call at 0.6 s, and **no connection to the bridge's
+port 80 at all** in the 8 s watched. Afterwards the factory page, the original
+`WebBrowser.ini` and a service-free NAC were restored, and the NAC restarted.
+
+**The original plan for this phase:**
+
+1. `nac_src/appserver/`: a static ARMv7 program like nac-liveview, listening
+   on `127.0.0.1` only. A small WebSocket server (handshake with SHA-1 and
+   base64, framing, several connections), written to be shared with
+   nac-serialws (IDEAS idea 6).
+2. Serves `bootloader.js` and the bundle with `chunks-v1`, including resume by
+   `bundleId` and `offset`, from `/Data/mnt-wt/custom/www/`. The bundle is
+   stored unpacked, so the NAC needs no inflate.
+3. Accepts only WebSocket connections whose `Origin` is `null` (the `data:`
+   start page). This only narrows who can ask; what the service accepts is
+   limited by the URL_PSA rule.
+4. Start-up script in `custom/start.d/`, entries in `manifest.json`,
+   `build_nac.py` and the Makefile. A nac-uart-manager Task to install and
+   remove it; removing it brings the NAC back to loading from the bridge.
+5. Tests on the build VM: the same transfer checks as the bridge's, run against
+   both implementations so they can't drift. `docs/WEBSOCKET-APP.md` in the
+   bridge repo is the contract.
+
+### Phase 4: the NAC copy installs and updates itself
+
+1. When the app is loaded from the bridge, it checks for the local service and
+   asks it to check the bridge now. The request carries no address.
+2. The service reads the bridge's address from URL_PSA (Phase 0, item 5),
+   downloads the bundle from it as a `chunks-v1` client on port 80, and
+   checks SHA-256 and size before storing it.
+3. At every start the service checks the bridge for a different bundle in the
+   background. It never replaces a newer bundle with an older one, unless the
+   bridge's firmware needs that older API version.
+4. Optional: the service tells the running app that a new bundle is there, and
+   the bootloader swaps it in without reloading the page.
+
+### Phase 5: API through the NAC service
+
+1. `?api=1` and the `/ws` monitor go through the service to the bridge, one
+   upstream connection per client connection.
+2. With the bridge unreachable, answer at once with
+   `{ok:false, error:"bridge-offline"}`.
+3. The app gets a "bridge not connected" state and greys out features that
+   need the bridge. Features using the NAC's own data keep working.
+
+### Phase 6: car data from the NAC's CAN
+
+1. The service owns `vuc_spy`: it reads the link frames, takes the CAN frames
+   (channel `02`) and passes a copy of the raw stream on, so the PC's VUC tab
+   (F11) gets it from the service instead of running nac-vucspy.
+2. Cross-compile `AEE2010ComfortBus`, the AEE2010 handlers, `CarState` and
+   `CarStateJson` from the bridge repo at a pinned commit (C++17, the VM's
+   `arm-linux-gnueabihf-g++`).
+3. Track which IDs have been received and report only those fields. The VUC
+   passes on only about 9 IDs (`0x036`, `0x0B6`, `0x0E6`, `0x0F6`, `0x120`,
+   `0x128`, `0x161`, `0x168`, `0x276`), and `CarState` starts with zeros that
+   must not be shown as real values.
+4. Age values out when their frames stop arriving (CAN unplugged, ignition
+   off).
+5. Merge with the bridge's `carstate` per field: the local value for what both
+   decode (it's 20–60 ms fresher), the bridge's for fields only it knows. When
+   Wi-Fi drops, grey out only the bridge-only fields.
+6. The dashboard learns an "unavailable" state per value.
+
+### Later
+
+- **espflasher:** first tell the user to finish with the bridge's `/update`
+  page after flashing (no firmware change). Then a serial upload of the web app
+  to the new firmware for a single-step USB install. A littlefs image only for
+  a clean install, since writing one erases `settings.json`.
+- **NAC extensions bundle** (IDEAS idea 18 item 2): NAC-only pages served by
+  the service, using what the core bundle exposes.
+- **Factory NACs without a bridge:** phases 3 to 6 already cover them; it needs
+  testing in such a car.
+- **More room:** an 8 or 16 MiB flash chip, if the web app ever outgrows
+  littlefs.
+
+## Open questions
+
+- Is `vuc_canspy` a fuller CAN copy than `vuc_can`?
+- Which dashboard values are missing on the NAC side, and does that make the
+  local dashboard useful enough on its own?
+- Does reading URL_PSA under the browser's application name stay harmless
+  over many reads, and does it work the same on other NAC firmware versions?
+- When should signing come back (see "No signing for now")?

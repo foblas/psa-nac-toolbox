@@ -136,12 +136,14 @@ class NACManagerApp(App):
         height: auto;
     }
     .form-row {
-        height: 1;
+        height: auto;
         margin-bottom: 1;
     }
+    /* The width is set per form (tui/tasks.py: the longest label); a longer
+       label wraps onto more lines rather than being cut off. */
     .form-row > Label {
         width: 36;
-        height: 1;
+        height: auto;
         padding: 0 1 0 0;
         color: $text-muted;
     }

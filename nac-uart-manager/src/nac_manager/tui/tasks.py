@@ -28,6 +28,8 @@ _DANGER_STYLE = {
     DangerLevel.CRITICAL: "bold red",
 }
 _NEEDS_CONFIRM = (DangerLevel.MEDIUM, DangerLevel.HIGH, DangerLevel.CRITICAL)
+# Width of the form's label column, in characters: its longest label, within these.
+LABEL_MIN, LABEL_MAX = 20, 60
 _OK_STATUSES = (ActionStatus.VERIFIED, ActionStatus.PARTIALLY_APPLIED)
 
 
@@ -160,16 +162,22 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         saved = self._raw.setdefault(task.id, {})
         ctx = context_defaults(self.manager.device_info)
         rows = []
+        texts = {p.name: p.description + (" *" if p.required and p.type != "bool" else "") for p in task.params}
+        # One label column per form, as wide as its longest label (within limits);
+        # a longer label wraps instead of being cut off.
+        width = min(max((len(t) for t in texts.values()), default=0) + 2, LABEL_MAX)
+        width = max(width, LABEL_MIN)
         for p in task.params:
             wid = f"tp-{self._form_gen}-{p.name}"
             if p.type == "bool":
                 value = saved.get(p.name, p.default)
                 field = Checkbox("", value=bool(value), id=wid)
-                label = Label(p.description, classes="form-label")
             else:
                 value = saved.get(p.name) or ctx.get(p.name) or ("" if p.default is None else str(p.default))
                 field = Input(value=str(value), placeholder=p.description, id=wid)
-                label = Label(f"{p.description}{' *' if p.required else ''}", classes="form-label")
+            # escape(): descriptions like "[bridge] host" are text, not Rich markup
+            label = Label(escape(texts[p.name]), classes="form-label")
+            label.styles.width = width
             field.param_name = p.name  # type: ignore[attr-defined]
             saved[p.name] = value
             rows.append(Horizontal(label, field, Static("", classes="form-error", id=f"te-{wid}"),

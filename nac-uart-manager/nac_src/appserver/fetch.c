@@ -1,0 +1,367 @@
+#define _GNU_SOURCE
+#include "fetch.h"
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "hash.h"
+
+#define CONNECT_MS 5000
+#define IO_MS 15000
+#define MAX_ENVELOPE (16 * 1024 * 1024)
+#define MAX_BOOTLOADER (1024 * 1024)
+
+struct client {
+    int fd;
+    char buf[8192];
+    size_t have, used;
+};
+
+static void fail(struct fetch_result *r, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(r->error, sizeof r->error, fmt, ap);
+    va_end(ap);
+}
+
+static int send_all(int fd, const void *data, size_t len)
+{
+    const char *p = data;
+    while (len > 0) {
+        ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return -1;
+        p += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+static int read_some(struct client *c)
+{
+    if (c->used == c->have)
+        c->used = c->have = 0;
+    if (c->have == sizeof c->buf) {
+        memmove(c->buf, c->buf + c->used, c->have - c->used);
+        c->have -= c->used;
+        c->used = 0;
+    }
+    for (;;) {
+        ssize_t n = recv(c->fd, c->buf + c->have, sizeof c->buf - c->have, 0);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return -1;
+        c->have += (size_t)n;
+        return 0;
+    }
+}
+
+static int read_exact(struct client *c, void *out, size_t len)
+{
+    char *p = out;
+    while (len > 0) {
+        if (c->used == c->have && read_some(c) < 0)
+            return -1;
+        size_t take = c->have - c->used < len ? c->have - c->used : len;
+        memcpy(p, c->buf + c->used, take);
+        c->used += take;
+        p += take;
+        len -= take;
+    }
+    return 0;
+}
+
+/* Client frames are masked (RFC 6455); the mask needn't be secret here. */
+static int send_frame(int fd, int opcode, const void *data, size_t len)
+{
+    uint8_t head[8];
+    size_t n = 0;
+    uint32_t m = (uint32_t)time(NULL) * 2654435761u ^ (uint32_t)getpid();
+    uint8_t mask[4] = {(uint8_t)m, (uint8_t)(m >> 8), (uint8_t)(m >> 16), (uint8_t)(m >> 24)};
+    head[n++] = (uint8_t)(0x80 | opcode);
+    if (len < 126) {
+        head[n++] = (uint8_t)(0x80 | len);
+    } else {
+        head[n++] = 0x80 | 126;
+        head[n++] = (uint8_t)(len >> 8);
+        head[n++] = (uint8_t)len;
+    }
+    uint8_t body[128];
+    if (len > sizeof body)
+        return -1;
+    for (size_t i = 0; i < len; i++)
+        body[i] = ((const uint8_t *)data)[i] ^ mask[i & 3];
+    if (send_all(fd, head, n) < 0 || send_all(fd, mask, 4) < 0)
+        return -1;
+    return send_all(fd, body, len);
+}
+
+static int connect_to(const char *host, int port, const char *path, struct client *c, struct fetch_result *r)
+{
+    memset(c, 0, sizeof *c);
+    c->fd = -1;
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof sin);
+    sin.sin_family = AF_INET;
+    sin.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, host, &sin.sin_addr) != 1) {
+        fail(r, "not an IPv4 address: %s", host);
+        return -1;
+    }
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        fail(r, "socket: %s", strerror(errno));
+        return -1;
+    }
+    int flags = fcntl(fd, F_GETFL);
+    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    int rc = connect(fd, (struct sockaddr *)&sin, sizeof sin);
+    if (rc < 0 && errno == EINPROGRESS) {
+        struct pollfd p = {fd, POLLOUT, 0};
+        int err = 0;
+        socklen_t len = sizeof err;
+        if (poll(&p, 1, CONNECT_MS) == 1 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0)
+            rc = 0;
+        else
+            errno = err ? err : ETIMEDOUT;
+    }
+    if (rc < 0) {
+        fail(r, "can't connect to %s:%d: %s", host, port, strerror(errno));
+        close(fd);
+        return -1;
+    }
+    fcntl(fd, F_SETFL, flags);
+    struct timeval tv = {IO_MS / 1000, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    c->fd = fd;
+
+    uint8_t nonce[16];
+    for (int i = 0; i < 16; i++)
+        nonce[i] = (uint8_t)(rand() >> 7);
+    char key[32], req[512];
+    base64(nonce, sizeof nonce, key);
+    int n = snprintf(req, sizeof req,
+                     "GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                     "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nOrigin: null\r\n\r\n",
+                     path, host, port, key);
+    if (send_all(fd, req, (size_t)n) < 0) {
+        fail(r, "%s: sending the request failed", path);
+        return -1;
+    }
+    for (;;) {
+        if (read_some(c) < 0) {
+            fail(r, "%s: no handshake reply", path);
+            return -1;
+        }
+        char *end = memmem(c->buf, c->have, "\r\n\r\n", 4);
+        if (end) {
+            if (c->have < 13 || memcmp(c->buf + 8, " 101", 4) != 0) {
+                char *eol = memchr(c->buf, '\r', c->have);
+                fail(r, "%s: refused: %.*s", path, (int)(eol ? eol - c->buf : 40), c->buf);
+                return -1;
+            }
+            c->used = (size_t)(end + 4 - c->buf);
+            return 0;
+        }
+        if (c->have == sizeof c->buf) {
+            fail(r, "%s: handshake reply too long", path);
+            return -1;
+        }
+    }
+}
+
+/*
+ * The next message (continuation frames joined) appended to *out (grown with
+ * realloc up to max). Returns its length, 0 for a close, -1 on an error.
+ */
+static long read_message(struct client *c, char **out, size_t *len, size_t max)
+{
+    size_t start = *len;
+    for (;;) {
+        uint8_t h[2];
+        if (read_exact(c, h, 2) < 0)
+            return -1;
+        int opcode = h[0] & 0x0F, fin = h[0] & 0x80;
+        uint64_t n = h[1] & 0x7F;
+        if (n == 126 || n == 127) {
+            uint8_t ext[8];
+            int k = n == 126 ? 2 : 8;
+            if (read_exact(c, ext, (size_t)k) < 0)
+                return -1;
+            n = 0;
+            for (int i = 0; i < k; i++)
+                n = n << 8 | ext[i];
+        }
+        uint8_t mask[4] = {0, 0, 0, 0};
+        if ((h[1] & 0x80) && read_exact(c, mask, 4) < 0)
+            return -1;
+        if (opcode == 0x8 || opcode == 0x9 || opcode == 0xA) {
+            uint8_t ctl[125];
+            if (n > sizeof ctl || read_exact(c, ctl, (size_t)n) < 0)
+                return -1;
+            if (opcode == 0x8)
+                return 0;
+            if (opcode == 0x9)
+                send_frame(c->fd, 0xA, ctl, (size_t)n);
+            continue;
+        }
+        if (*len + n > max)
+            return -1;
+        char *grown = realloc(*out, *len + (size_t)n + 1);
+        if (!grown)
+            return -1;
+        *out = grown;
+        if (read_exact(c, *out + *len, (size_t)n) < 0)
+            return -1;
+        for (uint64_t i = 0; i < n; i++)
+            (*out)[*len + i] ^= mask[i & 3];
+        *len += (size_t)n;
+        (*out)[*len] = '\0';
+        if (fin)
+            return (long)(*len - start);
+    }
+}
+
+static void finish(struct client *c)
+{
+    if (c->fd >= 0) {
+        uint8_t code[2] = {0x03, 0xE8};
+        send_frame(c->fd, 0x8, code, 2);
+        close(c->fd);
+        c->fd = -1;
+    }
+}
+
+/* A number or a string field of a flat JSON object (enough for the metadata). */
+static const char *json_field(const char *json, const char *name)
+{
+    char key[40];
+    snprintf(key, sizeof key, "\"%s\":", name);
+    const char *p = strstr(json, key);
+    if (!p)
+        return NULL;
+    p += strlen(key);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+        p++;
+    return p;
+}
+
+static int write_file(const char *www, const char *name, const char *data, size_t len)
+{
+    char tmp[512], path[512];
+    snprintf(tmp, sizeof tmp, "%s/%s.new", www, name);
+    snprintf(path, sizeof path, "%s/%s", www, name);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0)
+        return -1;
+    int ok = write(fd, data, len) == (ssize_t)len && fsync(fd) == 0;
+    ok = close(fd) == 0 && ok;
+    if (!ok || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+int fetch_app(const char *host, int port, const char *www, const char *current_id, struct fetch_result *r)
+{
+    memset(r, 0, sizeof *r);
+    struct client c;
+    char *meta = NULL, *bundle = NULL, *boot = NULL;
+    size_t meta_len = 0, bundle_len = 0, boot_len = 0;
+    int result = -1;
+
+    const char *path = "/?resource=app-bundle&transfer=chunks-v1";
+    if (connect_to(host, port, path, &c, r) < 0)
+        goto out;
+    if (read_message(&c, &meta, &meta_len, 4096) <= 0) {
+        fail(r, "no transfer metadata from %s", host);
+        goto out;
+    }
+    const char *ok = json_field(meta, "ok"), *total = json_field(meta, "totalBytes");
+    const char *id = json_field(meta, "bundleId");
+    if (!ok || strncmp(ok, "true", 4) != 0 || !total) {
+        fail(r, "unexpected transfer metadata: %.120s", meta);
+        goto out;
+    }
+    char *end;
+    unsigned long expected = strtoul(total, &end, 10);
+    if (end == total || expected == 0 || expected > MAX_ENVELOPE) {
+        fail(r, "bad totalBytes in %.120s", meta);
+        goto out;
+    }
+    if (id && *id == '"') {
+        size_t n = strcspn(id + 1, "\"");
+        if (n > 32)
+            n = 32;
+        memcpy(r->id, id + 1, n);
+        r->id[n] = '\0';
+    }
+    r->size = expected;
+    if (r->id[0] && current_id && strcmp(r->id, current_id) == 0) {
+        result = 0;  /* the same app as ours */
+        goto out;
+    }
+    for (;;) {
+        long n = read_message(&c, &bundle, &bundle_len, expected);
+        if (n == 0)
+            break;
+        if (n < 0) {
+            fail(r, "the app transfer broke off at %zu of %lu bytes", bundle_len, expected);
+            goto out;
+        }
+    }
+    finish(&c);
+    if (bundle_len != expected) {
+        fail(r, "got %zu bytes of the app, the bridge announced %lu", bundle_len, expected);
+        goto out;
+    }
+    uint8_t digest[32];
+    char got[33];
+    sha256(bundle, bundle_len, digest);
+    hex(digest, 16, got);
+    if (r->id[0] && strcmp(got, r->id) != 0) {
+        fail(r, "the app's bundle ID is %s, the bridge announced %s", got, r->id);
+        goto out;
+    }
+    memcpy(r->id, got, sizeof got);
+
+    if (connect_to(host, port, "/", &c, r) < 0)
+        goto out;
+    if (read_message(&c, &boot, &boot_len, MAX_BOOTLOADER) <= 0) {
+        fail(r, "no bootloader from %s", host);
+        goto out;
+    }
+    finish(&c);
+    /* The bundle last: a request sees the new ID only once both files are in place. */
+    if (write_file(www, "bootloader.js", boot, boot_len) < 0 ||
+        write_file(www, "app-bundle.json", bundle, bundle_len) < 0) {
+        fail(r, "can't write to %s: %s", www, strerror(errno));
+        goto out;
+    }
+    r->changed = 1;
+    result = 0;
+out:
+    finish(&c);
+    free(meta);
+    free(bundle);
+    free(boot);
+    return result;
+}

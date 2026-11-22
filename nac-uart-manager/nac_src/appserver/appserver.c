@@ -1,0 +1,832 @@
+/*
+ * nac-appserver: serves the bridge's web app to the NAC browser from a local
+ * copy, speaking the bridge's own WebSocket protocol (step 1 of the NAC app
+ * service, see WEBAPP_ROADMAP.md). Loader v4 in the browser tries
+ * ws://127.0.0.1:18300 first and falls back to the bridge.
+ *
+ *   ws://127.0.0.1:18300/                         the startup socket: sends
+ *       bootloader.js as one text message, then closes (1000). Without a
+ *       complete local copy it closes at once (1011), so the loader moves on
+ *       to the bridge.
+ *   /?resource=app-bundle&transfer=chunks-v1[&offset=N&bundleId=ID]
+ *       transfer metadata, then the app envelope in text messages of at most
+ *       8192 bytes, then close (1000). Resumes at N when ID matches.
+ *   /?resource=app-bundle                         the envelope as one message.
+ *   /?api=1                                       reads one request and
+ *       answers {"ok":false,"error":"bridge-offline"} (no proxy yet).
+ *   /?refresh=1                                   checks the bridge now;
+ *       answers {"ok":true}.
+ *
+ * The local copy is in the www folder (-w):
+ *   bootloader.js     the bridge's bootloader, unchanged
+ *   app-bundle.json   the app envelope {"ok":true,"id":"app-bundle",...}, ASCII
+ * The bundle ID is the first 32 hex digits of SHA-256 of app-bundle.json, the
+ * same as the bridge's. Files are read for every request, so a new copy is
+ * served as soon as it is in place.
+ *
+ * The service keeps the copy itself (step 2): at start, every -i seconds and
+ * on /?refresh=1 or SIGUSR1 it reads the NAC's start page with nac-urlpsa (-u).
+ * When that names a bridge (loader mode or the Direct page), it downloads the
+ * app from there if the bundle ID differs (fetch.c). The address is never
+ * stored: whoever changes the setup rewrites the start page, and the service
+ * follows it. A factory start page means no bridge: nothing is fetched.
+ *
+ * Only connections whose Origin is "null" (the data: start page) are accepted,
+ * unless -o is given (tests).
+ *
+ * Usage: nac-appserver [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa]
+ *                      [-i seconds] [-B host[:port]] [-c] [-o] [-v] [-V]
+ *   -i  seconds between checks (default 300; 0: only at start and on request)
+ *   -B  use this bridge instead of reading the start page (tests)
+ *   -c  check once, print the result and exit (no server)
+ */
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "fetch.h"
+#include "hash.h"
+
+#ifndef VERSION
+#define VERSION "dev"
+#endif
+
+#define DEFAULT_ADDRESS "127.0.0.1"
+#define DEFAULT_PORT 18300
+#define DEFAULT_WWW "/Data/mnt-wt/custom/www"
+#define DEFAULT_PIDFILE "/tmp/nac-appserver.pid"
+#define DEFAULT_URLPSA "/Data/mnt-wt/custom/bin/nac-urlpsa"
+#define DEFAULT_INTERVAL 300
+#define RETRY_FIRST 15
+#define DBUS_ENV "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"
+#define CHUNK 8192
+#define MAX_CLIENTS 16
+#define MAX_REQUEST 4096
+#define MAX_API_MESSAGE 16384
+#define MAX_FILE (16 * 1024 * 1024)
+#define WS_GUID "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+static const char *www = DEFAULT_WWW;
+static const char *urlpsa = DEFAULT_URLPSA;
+static const char *bridge_override;
+static int interval = DEFAULT_INTERVAL;
+static volatile sig_atomic_t refresh_requested;
+static int any_origin;
+static int verbose;
+static int clients;
+static pthread_mutex_t clients_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void say(const char *fmt, ...)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    fprintf(stderr, "[%ld.%03ld] %s\n", (long)ts.tv_sec, ts.tv_nsec / 1000000, line);
+}
+
+#define debug(...) do { if (verbose) say(__VA_ARGS__); } while (0)
+
+/* --- files -------------------------------------------------------------------- */
+
+/* The whole file, or NULL when it is missing, empty or too big. */
+static char *load(const char *name, size_t *size)
+{
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", www, name);
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return NULL;
+    char *data = NULL;
+    struct stat st;
+    if (fstat(fileno(f), &st) == 0 && st.st_size > 0 && st.st_size <= MAX_FILE) {
+        data = malloc((size_t)st.st_size);
+        if (data && fread(data, 1, (size_t)st.st_size, f) != (size_t)st.st_size) {
+            free(data);
+            data = NULL;
+        }
+        *size = (size_t)st.st_size;
+    }
+    fclose(f);
+    return data;
+}
+
+struct copy {
+    char *bootloader, *bundle;
+    size_t bootloader_size, bundle_size;
+    char id[33];
+};
+
+/* Both files, or nothing: a bootloader without its bundle would only fail later. */
+static int load_copy(struct copy *c)
+{
+    memset(c, 0, sizeof *c);
+    c->bootloader = load("bootloader.js", &c->bootloader_size);
+    c->bundle = load("app-bundle.json", &c->bundle_size);
+    if (!c->bootloader || !c->bundle) {
+        free(c->bootloader);
+        free(c->bundle);
+        memset(c, 0, sizeof *c);
+        return 0;
+    }
+    uint8_t digest[32];
+    sha256(c->bundle, c->bundle_size, digest);
+    hex(digest, 16, c->id);
+    return 1;
+}
+
+static void free_copy(struct copy *c)
+{
+    free(c->bootloader);
+    free(c->bundle);
+}
+
+/* --- sockets and frames ------------------------------------------------------- */
+
+struct conn {
+    int fd;
+    char buf[MAX_REQUEST + 1];
+    size_t have;     /* bytes in buf */
+    size_t used;     /* bytes of buf already consumed */
+};
+
+static int send_all(int fd, const void *data, size_t len)
+{
+    const char *p = data;
+    while (len > 0) {
+        ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return -1;
+        p += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+static void set_timeout(int fd, int option, int ms)
+{
+    struct timeval tv = {ms / 1000, (ms % 1000) * 1000};
+    setsockopt(fd, SOL_SOCKET, option, &tv, sizeof tv);
+}
+
+/* Server frames are never masked and never fragmented. */
+static int ws_send(int fd, int opcode, const void *data, size_t len)
+{
+    uint8_t head[10];
+    size_t n = 0;
+    head[n++] = (uint8_t)(0x80 | opcode);
+    if (len < 126) {
+        head[n++] = (uint8_t)len;
+    } else if (len < 65536) {
+        head[n++] = 126;
+        head[n++] = (uint8_t)(len >> 8);
+        head[n++] = (uint8_t)len;
+    } else {
+        head[n++] = 127;
+        for (int i = 7; i >= 0; i--)
+            head[n++] = (uint8_t)((uint64_t)len >> (8 * i));
+    }
+    if (send_all(fd, head, n) < 0)
+        return -1;
+    return len ? send_all(fd, data, len) : 0;
+}
+
+static int ws_text(int fd, const char *text)
+{
+    return ws_send(fd, 0x1, text, strlen(text));
+}
+
+/* Bytes from the connection: first what is left of the request buffer. */
+static int read_exact(struct conn *c, void *out, size_t len)
+{
+    char *p = out;
+    size_t left = c->have - c->used;
+    size_t take = left < len ? left : len;
+    memcpy(p, c->buf + c->used, take);
+    c->used += take;
+    p += take;
+    len -= take;
+    while (len > 0) {
+        ssize_t n = recv(c->fd, p, len, 0);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return -1;
+        p += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+/*
+ * One message from the client (frames are masked). Answers pings. Returns the
+ * message length (out is NUL-terminated, malloc'd), 0 for a close, -1 on an
+ * error or timeout.
+ */
+static long ws_read_message(struct conn *c, char **out, size_t max)
+{
+    char *msg = NULL;
+    size_t len = 0;
+    *out = NULL;
+    for (;;) {
+        uint8_t h[2];
+        if (read_exact(c, h, 2) < 0)
+            goto fail;
+        int opcode = h[0] & 0x0F, fin = h[0] & 0x80;
+        uint64_t n = h[1] & 0x7F;
+        if (n == 126 || n == 127) {
+            uint8_t ext[8];
+            int k = n == 126 ? 2 : 8;
+            if (read_exact(c, ext, (size_t)k) < 0)
+                goto fail;
+            n = 0;
+            for (int i = 0; i < k; i++)
+                n = n << 8 | ext[i];
+        }
+        uint8_t mask[4] = {0, 0, 0, 0};
+        if ((h[1] & 0x80) && read_exact(c, mask, 4) < 0)
+            goto fail;
+        if (n > max || len + n > max)
+            goto fail;
+        char *payload = malloc((size_t)n + 1);
+        if (!payload || read_exact(c, payload, (size_t)n) < 0) {
+            free(payload);
+            goto fail;
+        }
+        for (uint64_t i = 0; i < n; i++)
+            payload[i] ^= mask[i & 3];
+        if (opcode == 0x8) {
+            free(payload);
+            free(msg);
+            return 0;
+        }
+        if (opcode == 0x9) {
+            ws_send(c->fd, 0xA, payload, (size_t)n);
+            free(payload);
+            continue;
+        }
+        if (opcode == 0xA) {
+            free(payload);
+            continue;
+        }
+        char *grown = realloc(msg, len + (size_t)n + 1);
+        if (!grown) {
+            free(payload);
+            goto fail;
+        }
+        msg = grown;
+        memcpy(msg + len, payload, (size_t)n);
+        len += (size_t)n;
+        msg[len] = '\0';
+        free(payload);
+        if (fin) {
+            *out = msg;
+            return (long)len;
+        }
+    }
+fail:
+    free(msg);
+    return -1;
+}
+
+/* Sends a close frame, then waits up to a second for the client's own close. */
+static void ws_close(struct conn *c, int code, const char *reason)
+{
+    uint8_t frame[2 + 120];
+    size_t n = reason ? strlen(reason) : 0;
+    if (n > sizeof frame - 2)
+        n = sizeof frame - 2;
+    frame[0] = (uint8_t)(code >> 8);
+    frame[1] = (uint8_t)code;
+    if (n)
+        memcpy(frame + 2, reason, n);
+    if (ws_send(c->fd, 0x8, frame, 2 + n) < 0)
+        return;
+    set_timeout(c->fd, SO_RCVTIMEO, 1000);
+    for (;;) {
+        char *msg;
+        if (ws_read_message(c, &msg, MAX_API_MESSAGE) <= 0)
+            break;
+        free(msg);
+    }
+}
+
+/* --- the HTTP request ---------------------------------------------------------- */
+
+/* The request head (up to the empty line); 0 when complete. */
+static int read_request(struct conn *c)
+{
+    while (c->have < MAX_REQUEST) {
+        ssize_t n = recv(c->fd, c->buf + c->have, MAX_REQUEST - c->have, 0);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return -1;
+        c->have += (size_t)n;
+        c->buf[c->have] = '\0';
+        char *end = strstr(c->buf, "\r\n\r\n");
+        if (end) {
+            c->used = (size_t)(end + 4 - c->buf);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+/* A header's value (case-insensitive name), trimmed; 1 when present. */
+static int header(const char *head, const char *name, char *out, size_t cap)
+{
+    size_t len = strlen(name);
+    const char *line = strstr(head, "\r\n");
+    while (line && line[2] != '\r') {
+        line += 2;
+        if (strncasecmp(line, name, len) == 0 && line[len] == ':') {
+            const char *v = line + len + 1;
+            while (*v == ' ' || *v == '\t')
+                v++;
+            const char *e = strstr(v, "\r\n");
+            size_t n = e ? (size_t)(e - v) : strlen(v);
+            while (n > 0 && (v[n - 1] == ' ' || v[n - 1] == '\t'))
+                n--;
+            if (n >= cap)
+                n = cap - 1;
+            memcpy(out, v, n);
+            out[n] = '\0';
+            return 1;
+        }
+        line = strstr(line, "\r\n");
+    }
+    return 0;
+}
+
+/* A query parameter's raw value; 1 when present (also when empty). */
+static int param(const char *query, const char *key, char *out, size_t cap)
+{
+    size_t len = strlen(key);
+    const char *p = query;
+    while (p && *p) {
+        const char *amp = strchr(p, '&');
+        size_t n = amp ? (size_t)(amp - p) : strlen(p);
+        if (n >= len && strncmp(p, key, len) == 0 && (n == len || p[len] == '=')) {
+            const char *v = n == len ? p + n : p + len + 1;
+            size_t vn = (size_t)(p + n - v);
+            if (vn >= cap)
+                vn = cap - 1;
+            memcpy(out, v, vn);
+            out[vn] = '\0';
+            return 1;
+        }
+        p = amp ? amp + 1 : NULL;
+    }
+    return 0;
+}
+
+static void http_error(int fd, const char *status, const char *text)
+{
+    char reply[512];
+    int n = snprintf(reply, sizeof reply,
+                     "HTTP/1.1 %s\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
+                     status, strlen(text), text);
+    send_all(fd, reply, (size_t)n);
+}
+
+/* --- the resources ------------------------------------------------------------- */
+
+static void serve_bootloader(struct conn *c)
+{
+    struct copy copy;
+    if (!load_copy(&copy)) {
+        debug("startup socket: no local copy, closing");
+        ws_close(c, 1011, "No local app copy");
+        return;
+    }
+    debug("startup socket: bootloader %zu bytes (bundle %s)", copy.bootloader_size, copy.id);
+    if (ws_send(c->fd, 0x1, copy.bootloader, copy.bootloader_size) == 0)
+        ws_close(c, 1000, NULL);
+    free_copy(&copy);
+}
+
+static void serve_bundle(struct conn *c, const char *query)
+{
+    char transfer[16] = "", offset[24] = "", id[40] = "";
+    int chunks = param(query, "transfer", transfer, sizeof transfer) && strcmp(transfer, "chunks-v1") == 0;
+    size_t resume = 0;
+    int has_offset = chunks && param(query, "offset", offset, sizeof offset);
+    if (has_offset) {
+        int valid = offset[0] != '\0' && param(query, "bundleId", id, sizeof id);
+        for (const char *d = offset; valid && *d; d++) {
+            if (*d < '0' || *d > '9' || resume > MAX_FILE)
+                valid = 0;
+            else
+                resume = resume * 10 + (size_t)(*d - '0');
+        }
+        if (!valid) {
+            ws_text(c->fd, "{\"ok\":false,\"error\":\"Invalid app resume request.\"}");
+            ws_close(c, 1000, NULL);
+            return;
+        }
+    }
+    struct copy copy;
+    if (!load_copy(&copy)) {
+        debug("bundle: no local copy, closing");
+        ws_close(c, 1011, "No local app copy");
+        return;
+    }
+    if (!has_offset || strcmp(id, copy.id) != 0 || resume >= copy.bundle_size)
+        resume = 0;
+    int ok = 0;
+    if (chunks) {
+        char meta[256];
+        snprintf(meta, sizeof meta,
+                 "{\"ok\":true,\"id\":\"app-bundle\",\"type\":\"js\",\"transfer\":\"chunks-v1\","
+                 "\"totalBytes\":%zu,\"offset\":%zu,\"bundleId\":\"%s\"}",
+                 copy.bundle_size, resume, copy.id);
+        ok = ws_text(c->fd, meta) == 0;
+        for (size_t at = resume; ok && at < copy.bundle_size; at += CHUNK) {
+            size_t n = copy.bundle_size - at < CHUNK ? copy.bundle_size - at : CHUNK;
+            ok = ws_send(c->fd, 0x1, copy.bundle + at, n) == 0;
+        }
+    } else {
+        ok = ws_send(c->fd, 0x1, copy.bundle, copy.bundle_size) == 0;
+    }
+    debug("bundle %s: %zu bytes from %zu (%s)%s", copy.id, copy.bundle_size, resume,
+          chunks ? "chunks-v1" : "one message", ok ? "" : ", send failed");
+    if (ok)
+        ws_close(c, 1000, NULL);
+    free_copy(&copy);
+}
+
+static void serve_api(struct conn *c)
+{
+    char *request = NULL;
+    set_timeout(c->fd, SO_RCVTIMEO, 5000);
+    long n = ws_read_message(c, &request, MAX_API_MESSAGE);
+    if (n > 0) {
+        debug("api: %.120s", request);
+        ws_text(c->fd, "{\"ok\":false,\"error\":\"bridge-offline\"}");
+    }
+    free(request);
+    ws_close(c, 1000, NULL);
+}
+
+enum resource { BOOTLOADER, BUNDLE, API, REFRESH, UNKNOWN, UNSUPPORTED };
+
+/* The same rules as the bridge's AppWebSocketEndpoint::GetAppResource. */
+static enum resource resource_of(const char *query)
+{
+    char v[32];
+    if (!query || !*query)
+        return BOOTLOADER;
+    if (param(query, "report", v, sizeof v) && strcmp(v, "1") == 0)
+        return UNSUPPORTED;
+    if (param(query, "api", v, sizeof v) && strcmp(v, "1") == 0)
+        return API;
+    if (param(query, "refresh", v, sizeof v) && strcmp(v, "1") == 0)
+        return REFRESH;
+    if (!param(query, "resource", v, sizeof v))
+        return BOOTLOADER;
+    return strcmp(v, "app-bundle") == 0 ? BUNDLE : UNKNOWN;
+}
+
+static void handle(struct conn *c)
+{
+    set_timeout(c->fd, SO_RCVTIMEO, 3000);
+    set_timeout(c->fd, SO_SNDTIMEO, 5000);
+    if (read_request(c) < 0)
+        return;
+
+    char method[8] = "", target[1024] = "";
+    if (sscanf(c->buf, "%7s %1023s", method, target) != 2 || strcmp(method, "GET") != 0) {
+        http_error(c->fd, "405 Method Not Allowed", "nac-appserver: GET only\n");
+        return;
+    }
+    char upgrade[32], key[64], origin[256] = "", version[8] = "";
+    if (!header(c->buf, "Upgrade", upgrade, sizeof upgrade) || strcasecmp(upgrade, "websocket") != 0 ||
+        !header(c->buf, "Sec-WebSocket-Key", key, sizeof key)) {
+        http_error(c->fd, "400 Bad Request", "nac-appserver: WebSocket only\n");
+        return;
+    }
+    header(c->buf, "Sec-WebSocket-Version", version, sizeof version);
+    if (strcmp(version, "13") != 0) {
+        http_error(c->fd, "426 Upgrade Required", "nac-appserver: WebSocket version 13 only\n");
+        return;
+    }
+    header(c->buf, "Origin", origin, sizeof origin);
+    if (!any_origin && strcmp(origin, "null") != 0) {
+        debug("refused origin '%s' for %s", origin, target);
+        http_error(c->fd, "403 Forbidden", "nac-appserver: only the NAC start page may connect\n");
+        return;
+    }
+    char *query = strchr(target, '?');
+    if (query)
+        *query++ = '\0';
+    enum resource what = resource_of(query);
+    if (strcmp(target, "/") != 0 || what == UNSUPPORTED) {
+        http_error(c->fd, "400 Bad Request", "nac-appserver: unsupported request\n");
+        return;
+    }
+
+    char accept_src[64 + sizeof WS_GUID], accept[32];
+    uint8_t digest[20];
+    snprintf(accept_src, sizeof accept_src, "%s%s", key, WS_GUID);
+    sha1(accept_src, strlen(accept_src), digest);
+    base64(digest, sizeof digest, accept);
+    char reply[256];
+    int n = snprintf(reply, sizeof reply,
+                     "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                     "Sec-WebSocket-Accept: %s\r\n\r\n", accept);
+    if (send_all(c->fd, reply, (size_t)n) < 0)
+        return;
+
+    switch (what) {
+    case BOOTLOADER:
+        serve_bootloader(c);
+        break;
+    case BUNDLE:
+        serve_bundle(c, query);
+        break;
+    case API:
+        serve_api(c);
+        break;
+    case REFRESH:
+        refresh_requested = 1;
+        debug("refresh requested");
+        ws_text(c->fd, "{\"ok\":true}");
+        ws_close(c, 1000, NULL);
+        break;
+    default:
+        ws_text(c->fd, "{\"ok\":false,\"id\":null,\"error\":\"Unknown app resource.\"}");
+        ws_close(c, 1000, NULL);
+        break;
+    }
+}
+
+static void *client_thread(void *arg)
+{
+    struct conn *c = arg;
+    handle(c);
+    close(c->fd);
+    free(c);
+    pthread_mutex_lock(&clients_lock);
+    clients--;
+    pthread_mutex_unlock(&clients_lock);
+    return NULL;
+}
+
+/* --- keeping the copy: the start page and the bridge ------------------------- */
+
+static volatile sig_atomic_t stop;
+
+/* Copies src into dst (capacity cap), cut to fit. */
+static void put(char *dst, size_t cap, const char *src)
+{
+    size_t n = strlen(src);
+    if (n >= cap)
+        n = cap - 1;
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+/* The bridge the start page names, as "host" and port; 0 when there is none
+ * (what = why, for the log). */
+static int start_page_bridge(char *host, size_t cap, int *port, char *what, size_t what_cap)
+{
+    if (bridge_override) {
+        put(host, cap, bridge_override);
+        char *colon = strchr(host, ':');
+        *port = colon ? atoi(colon + 1) : 80;
+        if (colon)
+            *colon = '\0';
+        snprintf(what, what_cap, "bridge %.63s:%d (-B)", host, *port);
+        return 1;
+    }
+    char cmd[600], line[256], kind[32] = "", url[160] = "";
+    snprintf(cmd, sizeof cmd, "%s '%s' 2>&1", DBUS_ENV, urlpsa);
+    FILE *f = popen(cmd, "r");
+    if (!f) {
+        snprintf(what, what_cap, "can't run %.200s", urlpsa);
+        return 0;
+    }
+    host[0] = '\0';
+    *port = 80;
+    char error[160] = "";
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (strncmp(line, "URLPSA_KIND=", 12) == 0)
+            put(kind, sizeof kind, line + 12);
+        else if (strncmp(line, "URLPSA_HOST=", 12) == 0)
+            put(host, cap, line + 12);
+        else if (strncmp(line, "URLPSA_PORT=", 12) == 0)
+            *port = atoi(line + 12);
+        else if (strncmp(line, "URLPSA_URL=", 11) == 0)
+            snprintf(url, sizeof url, "%.80s", line + 11);
+        else if (strncmp(line, "URLPSA_ERROR=", 13) == 0 || (!kind[0] && !error[0]))
+            put(error, sizeof error, line);
+    }
+    pclose(f);
+    if (!kind[0]) {
+        snprintf(what, what_cap, "start page not read: %.150s", error[0] ? error : "no answer from nac-urlpsa");
+        return 0;
+    }
+    if ((strcmp(kind, "loader") == 0 || strcmp(kind, "bridge") == 0) && host[0] && *port > 0) {
+        snprintf(what, what_cap, "start page: %.31s, bridge %.63s:%d", kind, host, *port);
+        return 1;
+    }
+    snprintf(what, what_cap, "start page: %.31s (%.80s), no bridge to follow", kind, url);
+    return 0;
+}
+
+/* One check. Logs only what differs from the last check, so a quiet service
+ * stays quiet. Returns 0 when the copy is up to date (or there's no bridge). */
+static int check(int verbose_result)
+{
+    static char last[400];
+    char host[64], what[300], msg[400];
+    int port = 80, rc = 0;
+    if (!start_page_bridge(host, sizeof host, &port, what, sizeof what)) {
+        put(msg, sizeof msg, what);
+        rc = strncmp(what, "start page:", 11) == 0 ? 0 : -1;
+    } else {
+        struct copy copy;
+        char current[33] = "";
+        if (load_copy(&copy)) {
+            memcpy(current, copy.id, sizeof current);
+            free_copy(&copy);
+        }
+        struct fetch_result r;
+        if (fetch_app(host, port, www, current, &r) < 0) {
+            snprintf(msg, sizeof msg, "%.180s: download failed: %.199s", what, r.error);
+            rc = -1;
+        } else if (r.changed) {
+            snprintf(msg, sizeof msg, "%.300s: downloaded app %s (%zu bytes)", what, r.id, r.size);
+            last[0] = '\0';  /* always log a download */
+        } else {
+            snprintf(msg, sizeof msg, "%.300s: app %s is up to date", what, r.id);
+        }
+    }
+    if (verbose_result)
+        printf("%s\n", msg);
+    if (strcmp(msg, last) != 0 || verbose) {
+        say("%s", msg);
+        put(last, sizeof last, msg);
+    }
+    return rc;
+}
+
+static void *keeper_thread(void *arg)
+{
+    (void)arg;
+    /* After a failed check (at boot the Wi-Fi usually isn't up yet), try again
+     * sooner: 15 s, doubling up to the normal interval. */
+    time_t next = 0;
+    int first = 1, retry = RETRY_FIRST, failed = 0;
+    while (!stop) {
+        if (first || refresh_requested || ((interval > 0 || failed) && time(NULL) >= next)) {
+            first = 0;
+            refresh_requested = 0;
+            failed = check(0) != 0;
+            if (failed) {
+                int limit = interval > 0 ? interval : DEFAULT_INTERVAL;
+                next = time(NULL) + (retry < limit ? retry : limit);
+                retry = retry < limit / 2 ? retry * 2 : limit;
+            } else {
+                retry = RETRY_FIRST;
+                next = time(NULL) + interval;
+            }
+        }
+        sleep(1);
+    }
+    return NULL;
+}
+
+/* --- main ---------------------------------------------------------------------- */
+
+static void write_pidfile(const char *path)
+{
+    FILE *f = fopen(path, "w");
+    if (f) {
+        fprintf(f, "%d\n", (int)getpid());
+        fclose(f);
+    }
+}
+
+static void on_signal(int sig) { (void)sig; stop = 1; }
+static void on_refresh(int sig) { (void)sig; refresh_requested = 1; }
+
+int main(int argc, char **argv)
+{
+    const char *address = DEFAULT_ADDRESS, *pidfile = DEFAULT_PIDFILE;
+    int port = DEFAULT_PORT, opt, once = 0;
+    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:covV")) != -1) {
+        switch (opt) {
+        case 'l': address = optarg; break;
+        case 'P': port = atoi(optarg); break;
+        case 'w': www = optarg; break;
+        case 'p': pidfile = optarg; break;
+        case 'u': urlpsa = optarg; break;
+        case 'i': interval = atoi(optarg); break;
+        case 'B': bridge_override = optarg; break;
+        case 'c': once = 1; break;
+        case 'o': any_origin = 1; break;
+        case 'v': verbose = 1; break;
+        case 'V': printf("nac-appserver %s\n", VERSION); return 0;
+        default:
+            fprintf(stderr, "usage: %s [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa] "
+                    "[-i seconds] [-B host[:port]] [-c] [-o] [-v] [-V]\n", argv[0]);
+            return 2;
+        }
+    }
+    srand((unsigned)time(NULL) ^ (unsigned)getpid());
+    signal(SIGPIPE, SIG_IGN);
+    if (once)
+        return check(1) == 0 ? 0 : 1;
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_signal;  /* no SA_RESTART: accept() returns on a signal */
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+    sa.sa_handler = on_refresh;
+    sa.sa_flags = SA_RESTART;
+    sigaction(SIGUSR1, &sa, NULL);
+
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof sin);
+    sin.sin_family = AF_INET;
+    sin.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, address, &sin.sin_addr) != 1) {
+        fprintf(stderr, "bad address %s\n", address);
+        return 2;
+    }
+    if (srv < 0 || bind(srv, (struct sockaddr *)&sin, sizeof sin) < 0 || listen(srv, 16) < 0) {
+        fprintf(stderr, "can't listen on %s:%d: %s\n", address, port, strerror(errno));
+        return 1;
+    }
+    write_pidfile(pidfile);
+    say("nac-appserver %s on %s:%d, www %s", VERSION, address, port, www);
+
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 128 * 1024);
+    pthread_t keeper;
+    if (pthread_create(&keeper, &attr, keeper_thread, NULL) != 0)
+        say("can't start the copy keeper: %s", strerror(errno));
+    while (!stop) {
+        int fd = accept(srv, NULL, NULL);
+        if (fd < 0) {
+            if (errno != EINTR)
+                say("accept: %s", strerror(errno));
+            continue;
+        }
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        pthread_mutex_lock(&clients_lock);
+        int busy = clients >= MAX_CLIENTS;
+        if (!busy)
+            clients++;
+        pthread_mutex_unlock(&clients_lock);
+        struct conn *c = busy ? NULL : calloc(1, sizeof *c);
+        pthread_t t;
+        if (!c) {
+            close(fd);
+            if (!busy) {
+                pthread_mutex_lock(&clients_lock);
+                clients--;
+                pthread_mutex_unlock(&clients_lock);
+            }
+            continue;
+        }
+        c->fd = fd;
+        if (pthread_create(&t, &attr, client_thread, c) != 0) {
+            close(fd);
+            free(c);
+            pthread_mutex_lock(&clients_lock);
+            clients--;
+            pthread_mutex_unlock(&clients_lock);
+        }
+    }
+    unlink(pidfile);
+    return 0;
+}

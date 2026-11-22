@@ -14,6 +14,7 @@ always use the UART.
 
 from __future__ import annotations
 
+import copy
 import logging
 import re
 import threading
@@ -52,6 +53,10 @@ class HybridRunner:
     PROBE_INTERVAL = 30.0  # seconds between attempts while SSH is down
     IDLE_CHECK = 15.0  # check an idle session is still alive before using it
     CONNECT_TIMEOUT = 10.0
+    # Uploads get CONNECT_TIMEOUT plus the time this rate needs: the NAC's Wi-Fi
+    # (about -70 dBm on the bench) can drop to a few KB/s for a while, and a
+    # program is a few hundred KB.
+    UPLOAD_MIN_RATE = 8 * 1024  # bytes per second
 
     def __init__(
         self,
@@ -99,13 +104,22 @@ class HybridRunner:
 
     def upload(self, path: str, data: bytes) -> bool:
         """Write *data* to *path* on the NAC over a separate SSH connection
-        (`cat > path`), if SSH works now. False: not sent, use another way."""
+        (`cat` into a temporary file, renamed to *path* once complete), if SSH
+        works now. False: not sent, use another way.
+
+        The temporary name is new for every upload: when a slow upload times
+        out, the NAC's side of it may stay alive with its file open, and a
+        later copy renamed over that same file couldn't be run ("Text file
+        busy")."""
         with self._lock:
             ssh = self._ssh if self._active() is not None else None
         if ssh is None:
             return False
+        up = copy.copy(ssh)  # the same connection settings, a longer timeout
+        up.timeout = self.CONNECT_TIMEOUT + len(data) / self.UPLOAD_MIN_RATE
         try:
-            ssh.run(f"cat > {shell_quote(path)}", input=data)
+            q = shell_quote(path)
+            up.run(f't={q}.part$$; cat > "$t" && mv -f "$t" {q} || {{ rm -f "$t"; exit 1; }}', input=data)
             return True
         except (SshError, OSError) as e:
             log.info("SSH upload of %s failed: %s", path, e)

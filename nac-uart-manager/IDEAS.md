@@ -662,6 +662,8 @@ from an older car and serves a web app into Connected Apps over WebSocket.
    Setup on a phone/PC, or fetched by the bridge). Gzipped + lazy-loaded
    modules keep it within the NAC's 256 KiB per-resource limit. Same app
    for the bridgeless (rooted-NAC) mode, served by the NAC agent.
+   **Design and roadmap (2026-11-22):** [WEBAPP_ROADMAP.md](WEBAPP_ROADMAP.md)
+   (zip updates, loader v4, the NAC service, car data from the NAC's CAN).
 3. **NAC → bridge:** navigation, media, phone data from the WebPortal JS
    APIs (or the agent) to the bridge, for the old car's displays.
 4. **Bridge → NAC actions** through the agent: old-car buttons as NAC keys
