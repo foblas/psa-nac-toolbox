@@ -230,7 +230,7 @@ four steps, validates the approach before the littlefs move:
 2. The service downloads the copy itself from the bridge named in URL_PSA
    (PCL helper, port 80), comparing `bundleId`. **Done, see below.**
 3. `?api=1` relayed to the bridge; `bridge-offline` at once when it can't be
-   reached.
+   reached. **Done, see below.**
 4. Car data from `vuc_spy` with the bridge's AEE2010 decoders, answering
    `carstate.json` when the bridge is offline, only with fields actually
    received (the dashboard model already shows missing fields as
@@ -294,6 +294,35 @@ itself; no bridge address is entered or stored anywhere.
   retry. A reload of the start page then got the whole app from the service,
   with no connection to the bridge's port 80. Afterwards: App service:
   remove, factory page, original `WebBrowser.ini`, restart.
+
+**Step 3 done (2026-11-22), not committed:** the app's sockets that go to
+the bridge are passed through.
+- Served locally, the app sends everything to `127.0.0.1:18300`: its API
+  calls (`?api=1`, one request and one reply: Dashboard, Setup,
+  Multimedia) and Telecoding's diagnostic socket (`/ws`, long-lived, derived
+  from the app's own address). `?report=1` is refused, as by the bridge.
+- `relay()` in `appserver.c` opens the same path and query on the bridge the
+  last check found (kept in memory only, cleared when the start page names no
+  bridge) and passes frames both ways unchanged (opcode and FIN kept, pings
+  included). The bridge side is `fetch.c`'s client (`wsc_*`).
+- No bridge known or reachable (2 s connect limit): an API call gets
+  `{"ok":false,"error":"bridge-offline"}` at once, `/ws` is closed with 1011
+  "bridge-offline". No bridge known also asks for a new check.
+- Idle limits: 30 s for an API reply, an hour for a Telecoding session.
+- VM tests: an API call and `/ws` messages through a fake bridge, the path
+  and query passed on, a close in both directions, a 70 KB binary message
+  (64-bit lengths), an unreachable bridge (answered within 3 s), `/ws` with no
+  bridge. All pass.
+- **Bench test:** installed on the factory page, then loader v4 and loader
+  mode, NAC restarted. At boot the download broke off twice (172 KB, then
+  131 KB of 218 KB) under boot load; the retries got it at 151 s. A reload
+  of the start page then loaded the app from the service, and its API calls
+  were relayed (`relay /?api=1 to 192.168.100.15:80` in the log). The
+  Dashboard, opened with a tap through the live view, showed live values
+  every 2 s (speed, engine speed, fuel, temperatures, odometer). Restored
+  afterwards as before.
+- To do: resume a broken download with `offset` + `bundleId`, as the bridge
+  allows, instead of starting over.
 
 **Bench test (2026-11-22):** service installed and started at boot (46 s
 after power-up), app copied from the bridge (bootloader 13,366 bytes, app

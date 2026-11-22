@@ -23,12 +23,6 @@
 #define MAX_ENVELOPE (16 * 1024 * 1024)
 #define MAX_BOOTLOADER (1024 * 1024)
 
-struct client {
-    int fd;
-    char buf[8192];
-    size_t have, used;
-};
-
 static void fail(struct fetch_result *r, const char *fmt, ...)
 {
     va_list ap;
@@ -52,7 +46,7 @@ static int send_all(int fd, const void *data, size_t len)
     return 0;
 }
 
-static int read_some(struct client *c)
+static int read_some(struct wsc *c)
 {
     if (c->used == c->have)
         c->used = c->have = 0;
@@ -72,7 +66,7 @@ static int read_some(struct client *c)
     }
 }
 
-static int read_exact(struct client *c, void *out, size_t len)
+int wsc_read_exact(struct wsc *c, void *out, size_t len)
 {
     char *p = out;
     while (len > 0) {
@@ -88,31 +82,42 @@ static int read_exact(struct client *c, void *out, size_t len)
 }
 
 /* Client frames are masked (RFC 6455); the mask needn't be secret here. */
-static int send_frame(int fd, int opcode, const void *data, size_t len)
+int wsc_send(int fd, int b0, const void *data, size_t len)
 {
-    uint8_t head[8];
+    uint8_t head[14];
     size_t n = 0;
-    uint32_t m = (uint32_t)time(NULL) * 2654435761u ^ (uint32_t)getpid();
-    uint8_t mask[4] = {(uint8_t)m, (uint8_t)(m >> 8), (uint8_t)(m >> 16), (uint8_t)(m >> 24)};
-    head[n++] = (uint8_t)(0x80 | opcode);
+    static uint32_t seed;
+    uint32_t m = (seed += 2654435761u) ^ (uint32_t)time(NULL);
+    head[n++] = (uint8_t)b0;
     if (len < 126) {
         head[n++] = (uint8_t)(0x80 | len);
-    } else {
+    } else if (len < 65536) {
         head[n++] = 0x80 | 126;
         head[n++] = (uint8_t)(len >> 8);
         head[n++] = (uint8_t)len;
+    } else {
+        head[n++] = 0x80 | 127;
+        for (int i = 7; i >= 0; i--)
+            head[n++] = (uint8_t)((uint64_t)len >> (8 * i));
     }
-    uint8_t body[128];
-    if (len > sizeof body)
+    for (int i = 0; i < 4; i++)
+        head[n++] = (uint8_t)(m >> (8 * i));
+    const uint8_t *mask = head + n - 4;
+    if (send_all(fd, head, n) < 0)
         return -1;
-    for (size_t i = 0; i < len; i++)
-        body[i] = ((const uint8_t *)data)[i] ^ mask[i & 3];
-    if (send_all(fd, head, n) < 0 || send_all(fd, mask, 4) < 0)
-        return -1;
-    return send_all(fd, body, len);
+    uint8_t body[1024];
+    for (size_t at = 0; at < len; at += sizeof body) {
+        size_t k = len - at < sizeof body ? len - at : sizeof body;
+        for (size_t i = 0; i < k; i++)
+            body[i] = ((const uint8_t *)data)[at + i] ^ mask[(at + i) & 3];
+        if (send_all(fd, body, k) < 0)
+            return -1;
+    }
+    return 0;
 }
 
-static int connect_to(const char *host, int port, const char *path, struct client *c, struct fetch_result *r)
+int wsc_connect(struct wsc *c, const char *host, int port, const char *path, int connect_ms,
+                char *err, size_t errcap)
 {
     memset(c, 0, sizeof *c);
     c->fd = -1;
@@ -121,12 +126,12 @@ static int connect_to(const char *host, int port, const char *path, struct clien
     sin.sin_family = AF_INET;
     sin.sin_port = htons((uint16_t)port);
     if (inet_pton(AF_INET, host, &sin.sin_addr) != 1) {
-        fail(r, "not an IPv4 address: %s", host);
+        snprintf(err, errcap, "not an IPv4 address: %s", host);
         return -1;
     }
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
-        fail(r, "socket: %s", strerror(errno));
+        snprintf(err, errcap, "socket: %s", strerror(errno));
         return -1;
     }
     int flags = fcntl(fd, F_GETFL);
@@ -134,15 +139,15 @@ static int connect_to(const char *host, int port, const char *path, struct clien
     int rc = connect(fd, (struct sockaddr *)&sin, sizeof sin);
     if (rc < 0 && errno == EINPROGRESS) {
         struct pollfd p = {fd, POLLOUT, 0};
-        int err = 0;
-        socklen_t len = sizeof err;
-        if (poll(&p, 1, CONNECT_MS) == 1 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0)
+        int e = 0;
+        socklen_t len = sizeof e;
+        if (poll(&p, 1, connect_ms) == 1 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &len) == 0 && e == 0)
             rc = 0;
         else
-            errno = err ? err : ETIMEDOUT;
+            errno = e ? e : ETIMEDOUT;
     }
     if (rc < 0) {
-        fail(r, "can't connect to %s:%d: %s", host, port, strerror(errno));
+        snprintf(err, errcap, "can't connect to %s:%d: %s", host, port, strerror(errno));
         close(fd);
         return -1;
     }
@@ -155,71 +160,85 @@ static int connect_to(const char *host, int port, const char *path, struct clien
     uint8_t nonce[16];
     for (int i = 0; i < 16; i++)
         nonce[i] = (uint8_t)(rand() >> 7);
-    char key[32], req[512];
+    char key[32], req[1300];
     base64(nonce, sizeof nonce, key);
     int n = snprintf(req, sizeof req,
-                     "GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                     "GET %.1024s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                      "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nOrigin: null\r\n\r\n",
                      path, host, port, key);
     if (send_all(fd, req, (size_t)n) < 0) {
-        fail(r, "%s: sending the request failed", path);
+        snprintf(err, errcap, "%s: sending the request failed", path);
         return -1;
     }
     for (;;) {
         if (read_some(c) < 0) {
-            fail(r, "%s: no handshake reply", path);
+            snprintf(err, errcap, "%s: no handshake reply", path);
             return -1;
         }
         char *end = memmem(c->buf, c->have, "\r\n\r\n", 4);
         if (end) {
             if (c->have < 13 || memcmp(c->buf + 8, " 101", 4) != 0) {
                 char *eol = memchr(c->buf, '\r', c->have);
-                fail(r, "%s: refused: %.*s", path, (int)(eol ? eol - c->buf : 40), c->buf);
+                snprintf(err, errcap, "%s: refused: %.*s", path, (int)(eol ? eol - c->buf : 40), c->buf);
                 return -1;
             }
             c->used = (size_t)(end + 4 - c->buf);
             return 0;
         }
         if (c->have == sizeof c->buf) {
-            fail(r, "%s: handshake reply too long", path);
+            snprintf(err, errcap, "%s: handshake reply too long", path);
             return -1;
         }
     }
 }
 
+void wsc_close(struct wsc *c)
+{
+    if (c->fd >= 0) {
+        uint8_t code[2] = {0x03, 0xE8};
+        wsc_send(c->fd, 0x88, code, 2);
+        close(c->fd);
+        c->fd = -1;
+    }
+}
+
+static int connect_to(const char *host, int port, const char *path, struct wsc *c, struct fetch_result *r)
+{
+    return wsc_connect(c, host, port, path, CONNECT_MS, r->error, sizeof r->error);
+}
 /*
  * The next message (continuation frames joined) appended to *out (grown with
  * realloc up to max). Returns its length, 0 for a close, -1 on an error.
  */
-static long read_message(struct client *c, char **out, size_t *len, size_t max)
+static long read_message(struct wsc *c, char **out, size_t *len, size_t max)
 {
     size_t start = *len;
     for (;;) {
         uint8_t h[2];
-        if (read_exact(c, h, 2) < 0)
+        if (wsc_read_exact(c, h, 2) < 0)
             return -1;
         int opcode = h[0] & 0x0F, fin = h[0] & 0x80;
         uint64_t n = h[1] & 0x7F;
         if (n == 126 || n == 127) {
             uint8_t ext[8];
             int k = n == 126 ? 2 : 8;
-            if (read_exact(c, ext, (size_t)k) < 0)
+            if (wsc_read_exact(c, ext, (size_t)k) < 0)
                 return -1;
             n = 0;
             for (int i = 0; i < k; i++)
                 n = n << 8 | ext[i];
         }
         uint8_t mask[4] = {0, 0, 0, 0};
-        if ((h[1] & 0x80) && read_exact(c, mask, 4) < 0)
+        if ((h[1] & 0x80) && wsc_read_exact(c, mask, 4) < 0)
             return -1;
         if (opcode == 0x8 || opcode == 0x9 || opcode == 0xA) {
             uint8_t ctl[125];
-            if (n > sizeof ctl || read_exact(c, ctl, (size_t)n) < 0)
+            if (n > sizeof ctl || wsc_read_exact(c, ctl, (size_t)n) < 0)
                 return -1;
             if (opcode == 0x8)
                 return 0;
             if (opcode == 0x9)
-                send_frame(c->fd, 0xA, ctl, (size_t)n);
+                wsc_send(c->fd, 0x8A, ctl, (size_t)n);
             continue;
         }
         if (*len + n > max)
@@ -228,7 +247,7 @@ static long read_message(struct client *c, char **out, size_t *len, size_t max)
         if (!grown)
             return -1;
         *out = grown;
-        if (read_exact(c, *out + *len, (size_t)n) < 0)
+        if (wsc_read_exact(c, *out + *len, (size_t)n) < 0)
             return -1;
         for (uint64_t i = 0; i < n; i++)
             (*out)[*len + i] ^= mask[i & 3];
@@ -239,14 +258,9 @@ static long read_message(struct client *c, char **out, size_t *len, size_t max)
     }
 }
 
-static void finish(struct client *c)
+static void finish(struct wsc *c)
 {
-    if (c->fd >= 0) {
-        uint8_t code[2] = {0x03, 0xE8};
-        send_frame(c->fd, 0x8, code, 2);
-        close(c->fd);
-        c->fd = -1;
-    }
+    wsc_close(c);
 }
 
 /* A number or a string field of a flat JSON object (enough for the metadata). */
@@ -283,7 +297,7 @@ static int write_file(const char *www, const char *name, const char *data, size_
 int fetch_app(const char *host, int port, const char *www, const char *current_id, struct fetch_result *r)
 {
     memset(r, 0, sizeof *r);
-    struct client c;
+    struct wsc c;
     char *meta = NULL, *bundle = NULL, *boot = NULL;
     size_t meta_len = 0, bundle_len = 0, boot_len = 0;
     int result = -1;

@@ -12,8 +12,9 @@
  *       transfer metadata, then the app envelope in text messages of at most
  *       8192 bytes, then close (1000). Resumes at N when ID matches.
  *   /?resource=app-bundle                         the envelope as one message.
- *   /?api=1                                       reads one request and
- *       answers {"ok":false,"error":"bridge-offline"} (no proxy yet).
+ *   /?api=1, /ws                                  relayed to the bridge (step 3,
+ *       see relay()); {"ok":false,"error":"bridge-offline"} or a 1011 close
+ *       when it can't be reached.
  *   /?refresh=1                                   checks the bridge now;
  *       answers {"ok":true}.
  *
@@ -45,6 +46,7 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -72,6 +74,10 @@
 #define DEFAULT_URLPSA "/Data/mnt-wt/custom/bin/nac-urlpsa"
 #define DEFAULT_INTERVAL 300
 #define RETRY_FIRST 15
+#define RELAY_CONNECT_MS 2000        /* an unreachable bridge is answered quickly */
+#define RELAY_API_IDLE_MS 30000      /* an API call's reply */
+#define RELAY_IDLE_MS (60 * 60 * 1000) /* an open Telecoding session */
+#define MAX_RELAY_FRAME (4 * 1024 * 1024)
 #define DBUS_ENV "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"
 #define CHUNK 8192
 #define MAX_CLIENTS 16
@@ -188,12 +194,12 @@ static void set_timeout(int fd, int option, int ms)
     setsockopt(fd, SOL_SOCKET, option, &tv, sizeof tv);
 }
 
-/* Server frames are never masked and never fragmented. */
-static int ws_send(int fd, int opcode, const void *data, size_t len)
+/* Server frames are never masked. b0 is the first header byte (FIN and opcode). */
+static int ws_send_b0(int fd, int b0, const void *data, size_t len)
 {
     uint8_t head[10];
     size_t n = 0;
-    head[n++] = (uint8_t)(0x80 | opcode);
+    head[n++] = (uint8_t)b0;
     if (len < 126) {
         head[n++] = (uint8_t)len;
     } else if (len < 65536) {
@@ -208,6 +214,12 @@ static int ws_send(int fd, int opcode, const void *data, size_t len)
     if (send_all(fd, head, n) < 0)
         return -1;
     return len ? send_all(fd, data, len) : 0;
+}
+
+/* An unfragmented frame. */
+static int ws_send(int fd, int opcode, const void *data, size_t len)
+{
+    return ws_send_b0(fd, 0x80 | opcode, data, len);
 }
 
 static int ws_text(int fd, const char *text)
@@ -475,20 +487,158 @@ static void serve_bundle(struct conn *c, const char *query)
     free_copy(&copy);
 }
 
-static void serve_api(struct conn *c)
+/* --- the relay to the bridge (step 3) -------------------------------------------
+ *
+ * The app sends its API calls (?api=1, one request and one reply) and
+ * Telecoding its diagnostic session (/ws) to the address it was loaded from,
+ * which is this service when the app came from here. Both are passed through
+ * to the bridge the last check found in the start page, frame by frame and
+ * unchanged. Without a reachable bridge an API call gets
+ * {"ok":false,"error":"bridge-offline"} at once, and /ws is closed with that
+ * reason. */
+
+static pthread_mutex_t bridge_lock = PTHREAD_MUTEX_INITIALIZER;
+static char known_host[64];  /* from the last check; "" when none (memory only) */
+static int known_port;
+
+static void set_known_bridge(const char *host, int port)
 {
-    char *request = NULL;
-    set_timeout(c->fd, SO_RCVTIMEO, 5000);
-    long n = ws_read_message(c, &request, MAX_API_MESSAGE);
-    if (n > 0) {
-        debug("api: %.120s", request);
-        ws_text(c->fd, "{\"ok\":false,\"error\":\"bridge-offline\"}");
-    }
-    free(request);
-    ws_close(c, 1000, NULL);
+    pthread_mutex_lock(&bridge_lock);
+    snprintf(known_host, sizeof known_host, "%s", host);
+    known_port = port;
+    pthread_mutex_unlock(&bridge_lock);
 }
 
-enum resource { BOOTLOADER, BUNDLE, API, REFRESH, UNKNOWN, UNSUPPORTED };
+static int known_bridge(char *host, size_t cap, int *port)
+{
+    pthread_mutex_lock(&bridge_lock);
+    snprintf(host, cap, "%s", known_host);
+    *port = known_port;
+    pthread_mutex_unlock(&bridge_lock);
+    return host[0] != '\0';
+}
+
+typedef int (*reader_fn)(void *ctx, void *out, size_t len);
+static int read_from_client(void *ctx, void *out, size_t len) { return read_exact(ctx, out, len); }
+static int read_from_bridge(void *ctx, void *out, size_t len) { return wsc_read_exact(ctx, out, len); }
+
+/* One frame: *b0 = FIN and opcode, the payload unmasked (malloc'd, NUL-terminated). */
+static int read_frame(reader_fn rd, void *ctx, int *b0, char **payload, size_t *len)
+{
+    uint8_t h[2];
+    *payload = NULL;
+    if (rd(ctx, h, 2) < 0)
+        return -1;
+    uint64_t n = h[1] & 0x7F;
+    if (n == 126 || n == 127) {
+        uint8_t ext[8];
+        int k = n == 126 ? 2 : 8;
+        if (rd(ctx, ext, (size_t)k) < 0)
+            return -1;
+        n = 0;
+        for (int i = 0; i < k; i++)
+            n = n << 8 | ext[i];
+    }
+    uint8_t mask[4] = {0, 0, 0, 0};
+    if (((h[1] & 0x80) && rd(ctx, mask, 4) < 0) || n > MAX_RELAY_FRAME)
+        return -1;
+    char *data = malloc((size_t)n + 1);
+    if (!data || rd(ctx, data, (size_t)n) < 0) {
+        free(data);
+        return -1;
+    }
+    for (uint64_t i = 0; i < n; i++)
+        data[i] ^= mask[i & 3];
+    data[n] = '\0';
+    *b0 = h[0] & 0x8F;  /* FIN and opcode; no extensions were agreed */
+    *payload = data;
+    *len = (size_t)n;
+    return 0;
+}
+
+static void bridge_offline(struct conn *c, int is_api, const char *why)
+{
+    debug("relay: bridge-offline (%s)", why);
+    if (is_api) {
+        char *request = NULL;
+        set_timeout(c->fd, SO_RCVTIMEO, 5000);
+        if (ws_read_message(c, &request, MAX_API_MESSAGE) > 0)
+            ws_text(c->fd, "{\"ok\":false,\"error\":\"bridge-offline\"}");
+        free(request);
+        ws_close(c, 1000, NULL);
+    } else {
+        ws_close(c, 1011, "bridge-offline");
+    }
+}
+
+static void relay(struct conn *c, const char *path, int is_api)
+{
+    char host[64], err[200] = "no bridge in the start page (yet)";
+    int port = 80;
+    struct wsc b;
+    if (!known_bridge(host, sizeof host, &port)) {
+        refresh_requested = 1;  /* maybe the start page names one by now */
+        bridge_offline(c, is_api, err);
+        return;
+    }
+    if (wsc_connect(&b, host, port, path, RELAY_CONNECT_MS, err, sizeof err) < 0) {
+        bridge_offline(c, is_api, err);
+        return;
+    }
+    debug("relay %s to %s:%d", path, host, port);
+    set_timeout(c->fd, SO_RCVTIMEO, 15000);
+    int bridge_lost = 0;
+    for (;;) {
+        int from_client = c->have > c->used, from_bridge = b.have > b.used;
+        if (!from_client && !from_bridge) {
+            struct pollfd p[2] = {{c->fd, POLLIN, 0}, {b.fd, POLLIN, 0}};
+            if (poll(p, 2, is_api ? RELAY_API_IDLE_MS : RELAY_IDLE_MS) <= 0)
+                break;  /* idle too long: close both */
+            from_client = p[0].revents != 0;
+            from_bridge = p[1].revents != 0;
+        }
+        int b0;
+        char *data;
+        size_t n;
+        if (from_bridge) {
+            if (read_frame(read_from_bridge, &b, &b0, &data, &n) < 0) {
+                bridge_lost = 1;
+                break;
+            }
+            int sent = ws_send_b0(c->fd, b0, data, n);
+            free(data);
+            if ((b0 & 0x0F) == 0x8) {  /* the bridge closed: so does the client */
+                set_timeout(c->fd, SO_RCVTIMEO, 1000);
+                if (read_frame(read_from_client, c, &b0, &data, &n) == 0)
+                    free(data);
+                close(b.fd);
+                return;
+            }
+            if (sent < 0)
+                break;
+        }
+        if (from_client) {
+            if (read_frame(read_from_client, c, &b0, &data, &n) < 0)
+                break;
+            int sent = wsc_send(b.fd, b0, data, n);
+            if ((b0 & 0x0F) == 0x8) {  /* the client closed: echo it, and leave the bridge */
+                ws_send_b0(c->fd, 0x88, data, n >= 2 ? 2 : 0);
+                free(data);
+                close(b.fd);
+                return;
+            }
+            free(data);
+            if (sent < 0) {
+                bridge_lost = 1;
+                break;
+            }
+        }
+    }
+    wsc_close(&b);
+    ws_close(c, bridge_lost ? 1011 : 1000, bridge_lost ? "bridge connection lost" : NULL);
+}
+
+enum resource { BOOTLOADER, BUNDLE, API, DIAG, REFRESH, UNKNOWN, UNSUPPORTED };
 
 /* The same rules as the bridge's AppWebSocketEndpoint::GetAppResource. */
 static enum resource resource_of(const char *query)
@@ -536,11 +686,13 @@ static void handle(struct conn *c)
         http_error(c->fd, "403 Forbidden", "nac-appserver: only the NAC start page may connect\n");
         return;
     }
+    char upstream[1100];  /* the path and query, as the bridge gets them when relayed */
+    snprintf(upstream, sizeof upstream, "%s", target);
     char *query = strchr(target, '?');
     if (query)
         *query++ = '\0';
-    enum resource what = resource_of(query);
-    if (strcmp(target, "/") != 0 || what == UNSUPPORTED) {
+    enum resource what = strcmp(target, "/ws") == 0 ? DIAG : resource_of(query);
+    if ((strcmp(target, "/") != 0 && what != DIAG) || what == UNSUPPORTED) {
         http_error(c->fd, "400 Bad Request", "nac-appserver: unsupported request\n");
         return;
     }
@@ -565,7 +717,10 @@ static void handle(struct conn *c)
         serve_bundle(c, query);
         break;
     case API:
-        serve_api(c);
+        relay(c, upstream, 1);
+        break;
+    case DIAG:
+        relay(c, upstream, 0);
         break;
     case REFRESH:
         refresh_requested = 1;
@@ -665,7 +820,10 @@ static int check(int verbose_result)
     if (!start_page_bridge(host, sizeof host, &port, what, sizeof what)) {
         put(msg, sizeof msg, what);
         rc = strncmp(what, "start page:", 11) == 0 ? 0 : -1;
+        if (rc == 0)
+            set_known_bridge("", 0);  /* the start page names no bridge (any more) */
     } else {
+        set_known_bridge(host, port);
         struct copy copy;
         char current[33] = "";
         if (load_copy(&copy)) {

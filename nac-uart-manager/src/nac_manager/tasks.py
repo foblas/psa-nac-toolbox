@@ -387,7 +387,8 @@ TASKS: list[Task] = [
             "bridge named there. Nothing about the bridge is stored, so it can be installed before or "
             "after the bridge's Setup writes the start page, and follows later changes. The browser "
             "uses it only with loader v4 (NACL v4 in System.Settings key L), which tries it before the "
-            "bridge; API calls still answer 'bridge-offline' for now. It starts at every boot once the "
+            "bridge. The app's API calls and Telecoding's diagnostic socket are passed through to the "
+            "bridge ('bridge-offline' when it can't be reached). It starts at every boot once the "
             "boot hook is installed (Enable SSH access with 'Keep after reboot'). Needs SSH."
         ),
         params=list(APPSERVER_INSTALL_PARAMS),

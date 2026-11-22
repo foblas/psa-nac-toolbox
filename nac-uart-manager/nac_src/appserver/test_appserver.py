@@ -215,6 +215,8 @@ def test_refusals(port):
     check(b" 400 " in s.recv(1024).split(b"\r\n")[0], "plain HTTP refused")
     s.close()
     check(Ws(port, "/other").status.split()[1] == "400", "other paths refused")
+    ws = Ws(port, "/ws")  # no bridge known: the diagnostic socket is closed
+    check(ws.all() == [] and ws.close_code == 1011, f"/ws without a bridge: {ws.close_code}")
     check(Ws(port, "/?report=1").status.split()[1] == "400", "report=1 refused")
 
 
@@ -292,6 +294,31 @@ class FakeBridge:
             head += bytes([127]) + struct.pack(">Q", n)
         return head + payload
 
+    @staticmethod
+    def recv_frame(c, pending=b""):
+        """(opcode, payload) of one client frame (masked)."""
+        buf = bytearray(pending)
+
+        def need(n):
+            while len(buf) < n:
+                chunk = c.recv(65536)
+                if not chunk:
+                    raise EOFError
+                buf.extend(chunk)
+            out = bytes(buf[:n])
+            del buf[:n]
+            return out
+
+        b0, b1 = need(2)
+        n = b1 & 0x7F
+        if n == 126:
+            n = struct.unpack(">H", need(2))[0]
+        elif n == 127:
+            n = struct.unpack(">Q", need(8))[0]
+        mask = need(4) if b1 & 0x80 else b"\0\0\0\0"
+        data = need(n)
+        return b0 & 0x0F, bytes(x ^ mask[i % 4] for i, x in enumerate(data))
+
     def serve(self):
         while True:
             try:
@@ -302,6 +329,7 @@ class FakeBridge:
                 req = b""
                 while b"\r\n\r\n" not in req:
                     req += c.recv(4096)
+                req, _, rest = req.partition(b"\r\n\r\n")
                 path = req.split(b" ")[1].decode()
                 self.requests.append(path)
                 key = [line.split(b":", 1)[1].strip() for line in req.split(b"\r\n")
@@ -309,7 +337,21 @@ class FakeBridge:
                 c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                           b"Sec-WebSocket-Accept: " + base64.b64encode(hashlib.sha1(
                               key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest()) + b"\r\n\r\n")
-                if path == "/":
+                if path.startswith("/?api=1"):
+                    op, request = self.recv_frame(c, rest)
+                    reply = {"ok": True, "data": {"echo": json.loads(request)}}
+                    c.sendall(self.frame(1, json.dumps(reply).encode()))
+                elif path.startswith("/ws"):
+                    pending = rest
+                    while True:  # echo until the client closes
+                        op, msg = self.recv_frame(c, pending)
+                        pending = b""
+                        if op == 8:
+                            c.sendall(self.frame(8, msg[:2]))
+                            break
+                        c.sendall(self.frame(op, b"echo:" + msg))
+                    continue
+                elif path == "/":
                     c.sendall(self.frame(1, self.boot))
                 else:
                     meta = {"ok": True, "id": "app-bundle", "type": "js", "transfer": "chunks-v1",
@@ -455,8 +497,87 @@ def test_keeping_the_copy():
         bridge.close()
 
 
+# --- step 3: API calls and the diagnostic socket go through to the bridge --------
+
+def test_relay():
+    bridge = FakeBridge(b"boot", envelope(100))
+    try:
+        with tempfile.TemporaryDirectory() as www:
+            p, port = start(www, "-u", os.path.join(www, "none"), "-i", "0", "-B", f"127.0.0.1:{bridge.port}")
+            try:
+                for _ in range(50):  # the first check records the bridge
+                    time.sleep(0.1)
+                    if os.path.exists(os.path.join(www, "app-bundle.json")):
+                        break
+                request = {"method": "GET", "path": "carstate.json", "data": None}
+                ws = Ws(port, "/?api=1")
+                ws.send(0x1, json.dumps(request).encode())
+                msgs = ws.all()
+                check(len(msgs) == 1 and json.loads(msgs[0]) == {"ok": True, "data": {"echo": request}}
+                      and ws.close_code == 1000, f"api relayed: {msgs} {ws.close_code}")
+                check("/?api=1" in bridge.requests, "the bridge got the API call")
+
+                ws = Ws(port, "/ws?x=1")
+                ws.send(0x1, b"DIAG 1")
+                check(ws.message() == b"echo:DIAG 1", "/ws: first message")
+                ws.send(0x1, b"second")
+                check(ws.message() == b"echo:second", "/ws: second message")
+                ws.send(0x8, struct.pack(">H", 1000))
+                b0, b1 = ws.read(2)
+                check(b0 & 0x0F == 0x8, "/ws: the close is answered")
+                check("/ws?x=1" in bridge.requests, "the bridge got /ws with its query")
+            finally:
+                p.terminate()
+                p.wait(5)
+
+            # a bridge that doesn't answer: bridge-offline at once, /ws closed with 1011
+            p, port = start(www, "-u", os.path.join(www, "none"), "-i", "0", "-B", "127.0.0.1:1")
+            try:
+                time.sleep(0.5)
+                t0 = time.time()
+                ws = Ws(port, "/?api=1")
+                ws.send(0x1, b'{"method":"GET","path":"time","data":null}')
+                msgs = ws.all()
+                check(msgs == [b'{"ok":false,"error":"bridge-offline"}'] and time.time() - t0 < 3,
+                      f"unreachable bridge: {msgs} after {time.time() - t0:.1f} s")
+                ws = Ws(port, "/ws")
+                check(ws.all() == [] and ws.close_code == 1011, f"unreachable bridge: /ws closes {ws.close_code}")
+            finally:
+                p.terminate()
+                p.wait(5)
+    finally:
+        bridge.close()
+
+
+def test_large_relay():
+    """A message over 64 KiB through /ws (64-bit lengths both ways)."""
+    bridge = FakeBridge(b"boot", envelope(100))
+    try:
+        with tempfile.TemporaryDirectory() as www:
+            p, port = start(www, "-u", os.path.join(www, "none"), "-i", "0", "-B", f"127.0.0.1:{bridge.port}")
+            try:
+                time.sleep(0.5)
+                ws = Ws(port, "/ws")
+                big = bytes(random.Random(7).getrandbits(8) for _ in range(70000))
+                mask = os.urandom(4)
+                ws.sock.sendall(bytes([0x82, 0x80 | 127]) + struct.pack(">Q", len(big)) + mask +
+                                bytes(b ^ mask[i % 4] for i, b in enumerate(big)))
+                b0, b1 = ws.read(2)
+                n = b1 & 0x7F
+                n = struct.unpack(">Q", ws.read(8))[0] if n == 127 else \
+                    struct.unpack(">H", ws.read(2))[0] if n == 126 else n
+                check(b0 == 0x82 and ws.read(n) == b"echo:" + big, "70 KB binary message relayed both ways")
+            finally:
+                p.terminate()
+                p.wait(5)
+    finally:
+        bridge.close()
+
+
 main()
 test_keeping_the_copy()
+test_relay()
+test_large_relay()
 if failures:
     print(f"{len(failures)} appserver test(s) failed")
     sys.exit(1)
