@@ -426,6 +426,11 @@ def test_keeping_the_copy():
             check(bridge.requests == [], "factory page: the bridge isn't contacted")
 
             page = start_page(www, loader_page(bridge.port))
+            rc, out = check_once(www, page, "-n")
+            check(rc == 0 and "not downloading (-n)" in out and files(www)["app-bundle.json"] is None,
+                  f"-n: the bridge is named but nothing is fetched ({rc} {out})")
+            check(bridge.requests == [], "-n: the bridge isn't contacted for the app")
+
             rc, out = check_once(www, page)
             check(rc == 0 and "downloaded app " + bundle_id(app) in out, f"loader page: download ({rc} {out})")
             check(files(www) == {"bootloader.js": boot, "app-bundle.json": app}, "downloaded files")

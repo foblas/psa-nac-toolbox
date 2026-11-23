@@ -49,12 +49,14 @@
  *
  * Usage: nac-appserver [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa]
  *                      [-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket]
- *                      [-C] [-L] [-c] [-o] [-v] [-V]
+ *                      [-C] [-L] [-n] [-c] [-o] [-v] [-V]
  *   -s  the spy device (default /dev/vuc_spy; "" = no car data)
  *   -S  the socket nac-vucspy reads the copies from (default SPY_SOCKET)
  *   -C  answer GET carstate.json from the NAC's CAN frames (C++ decoder) when
  *       the bridge can't be reached (default: bridge-offline, the web app decodes)
  *   -L  the same even with a bridge
+ *   -n  never download the app: serve the copy in www as it is (testing a
+ *       local build); the start page still names the bridge to relay to
  *   -i  seconds between checks (default 300; 0: only at start and on request)
  *   -B  use this bridge instead of reading the start page (tests)
  *   -c  check once, print the result and exit (no server)
@@ -114,6 +116,7 @@ static const char *spy_path = "/dev/vuc_spy";
 static const char *spy_socket = SPY_SOCKET;
 static int local_carstate;  /* 0: never (the web app decodes), 1: -C, 2: -L */
 static int interval = DEFAULT_INTERVAL;
+static int no_download;  /* -n: serve the copy in www as it is (bench tests of a local build) */
 static volatile sig_atomic_t refresh_requested;
 static int any_origin;
 static int verbose;
@@ -927,6 +930,9 @@ static int check(int verbose_result)
         rc = strncmp(what, "start page:", 11) == 0 ? 0 : -1;
         if (rc == 0)
             set_known_bridge("", 0);  /* the start page names no bridge (any more) */
+    } else if (no_download) {
+        set_known_bridge(host, port);
+        snprintf(msg, sizeof msg, "%.300s: not downloading (-n), serving the copy as it is", what);
     } else {
         set_known_bridge(host, port);
         struct copy copy;
@@ -1003,7 +1009,7 @@ int main(int argc, char **argv)
 {
     const char *address = DEFAULT_ADDRESS, *pidfile = DEFAULT_PIDFILE;
     int port = DEFAULT_PORT, opt, once = 0;
-    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:CLcovV")) != -1) {
+    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:CLncovV")) != -1) {
         switch (opt) {
         case 'l': address = optarg; break;
         case 'P': port = atoi(optarg); break;
@@ -1011,6 +1017,7 @@ int main(int argc, char **argv)
         case 'p': pidfile = optarg; break;
         case 'u': urlpsa = optarg; break;
         case 'i': interval = atoi(optarg); break;
+        case 'n': no_download = 1; break;
         case 'B': bridge_override = optarg; break;
         case 's': spy_path = optarg; break;
         case 'S': spy_socket = optarg; break;
@@ -1022,7 +1029,7 @@ int main(int argc, char **argv)
         case 'V': printf("nac-appserver %s\n", VERSION); return 0;
         default:
             fprintf(stderr, "usage: %s [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa] "
-                    "[-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket] [-C] [-L] [-c] [-o] [-v] [-V]\n", argv[0]);
+                    "[-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket] [-C] [-L] [-n] [-c] [-o] [-v] [-V]\n", argv[0]);
             return 2;
         }
     }
