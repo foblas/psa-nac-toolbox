@@ -5,7 +5,7 @@ It extends IDEAS.md idea 18. Two other projects are involved: the bridge
 firmware (`C:\GIT\espidf\PSAVanCanBridgeNext_github_build`) and, later,
 espflasher (`C:\GIT\Web\espflasher`).
 
-## Where it stands today
+## Where it stood (2026-11-22, before these phases)
 
 - The bridge's web app (`app.js`, `bootloader.js`, `wsloader.html`) is
   compiled into `firmware.bin` through `gzipped_webpage_data.h`. The bundle is
@@ -377,13 +377,34 @@ port 80 at all** in the 8 s watched. Afterwards the factory page, the original
 ### Phase 5: API through the NAC service
 
 1. `?api=1` and the `/ws` monitor go through the service to the bridge, one
-   upstream connection per client connection.
+   upstream connection per client connection. **Done (2026-11-22).**
 2. With the bridge unreachable, answer at once with
-   `{ok:false, error:"bridge-offline"}`.
+   `{ok:false, error:"bridge-offline"}`. **Done;** since 2026-11-23 a failed
+   connect is remembered for 4 s, so a silent bridge (Wi-Fi gone) doesn't
+   make every call wait the 2-s connect limit (Dashboard reads stayed at
+   2, 2, 4 s instead of 4 s each).
 3. The app gets a "bridge not connected" state and greys out features that
    need the bridge. Features using the NAC's own data keep working.
+   **Done (2026-11-23, bridge repo):** the app judges the bridge from its own
+   calls' replies (`setup/bridgeStatus.js`); while it can't be reached, Home
+   disables Setup and Telecoding, re-checks every 5 s and once on each return
+   to Home; Dashboard (the NAC's own CAN) and Multimedia (native getters) stay
+   available. Checked on the NAC with the bridge blocked by a firewall rule.
 
 ### Phase 6: car data from the NAC's CAN
+
+**Done (2026-11-23).** Where it ended up, differently from the first plan below:
+nac-appserver decodes nothing. It is `vuc_spy`'s one reader, passes every copy
+on to nac-vucspy, and answers `GET canframes.json` with the NAC's CAN frames
+as they are. The web app decodes them with the AEE2010 table (`can_table/`,
+all 25 frames the bridge parses, cross-checked against the bridge's `Parse()`)
+whenever `carstate.json` comes back `bridge-offline`, so a decoding fix is a
+web app change, never a new NAC binary. While the bridge is reachable the app
+uses its `carstate.json` as before. Tested end to end on the bench NAC with
+the app served by the service and the bridge blocked: the Dashboard kept
+reading from the NAC's CAN, showed the bridge's last slow values grey, and
+Home disabled Setup and Telecoding; all of it came back when the bridge did.
+Items 2–5 below record the C++ route that was built first and then replaced.
 
 1. The service owns `vuc_spy`: it reads the link frames, takes the CAN frames
    (channel `02`) and passes a copy of the raw stream on, so the PC's VUC tab
@@ -427,24 +448,30 @@ port 80 at all** in the 8 s watched. Afterwards the factory page, the original
    Bench test: all 30 `0x0E6` frames in 3 s through the socket; with no bridge
    named, `carstate.json` answered from CAN (27 fields from the bench's
    frames); with the bridge named, its reply passed on; 0.1 % CPU, 408 kB.
-3. Track which IDs have been received and report only those fields. **Done:**
-   each field's writer IDs are found at start by parsing test frames; a field
-   is reported once one of them has arrived (or a bridge value seeded it).
+3. Track which IDs have been received and report only those fields. **Done**
+   (first in the service's C++, now in the web app's decoder: only fields a
+   frame has given are in its reply).
 4. Age values out when their frames stop arriving (CAN unplugged, ignition
-   off). **Done for the periodic IDs** (`0x0E6`, `0x0F6`, `0x120`: after 5 s);
-   the others arrive only on change, so their silence means nothing.
+   off). **Done for the periodic IDs** (`0x0E6`, `0x0F6`, `0x120`: after 5 s;
+   now the table's `staleMs`); the others arrive only on change, so their
+   silence means nothing.
 5. Merge with the bridge's `carstate` per field: the local value for what both
    decode (it's 20–60 ms fresher), the bridge's for fields only it knows. When
    Wi-Fi drops, grey out only the bridge-only fields. **Partly:** while the
    bridge answers, its reply is passed on as it is and seeds the local state;
    when it can't be reached (or with `-L`), the local state answers, CAN
-   values first. **Decided (2026-11-23): no per-field merging.** With the
+   values first (this C++ route was removed on 2026-11-23, item 7).
+   **Decided (2026-11-23): no per-field merging.** With the
    bridge reachable, the web app uses the bridge's `carstate.json` (the bridge
    decodes AEE2001/2004/2010 itself); without it, the NAC's own frames (item 7).
-6. The dashboard learns an "unavailable" state per value.
-   **Home (2026-11-23, bridge repo, not committed):** while the bridge can't
-   be reached, Setup and Telecoding are disabled; Dashboard (the NAC's own
-   CAN) and Multimedia (native getters) stay available.
+6. The dashboard learns an "unavailable" state per value. **Done
+   (2026-11-23, bridge repo):** missing values show "Unavailable", never 0.
+   While the bridge is offline, the bridge's last values of slow fields the
+   NAC hasn't received (odometer, fuel, trips, doors, alerts…) fill in, shown
+   grey, with one status-line note ("Grey: bridge values from 14:27:48") and a
+   grey dot on sections that have any; fast values (speed, rpm, lamps) never
+   carry over, and the old ones are dropped when the NAC's key position
+   changes. Home's handling of an unreachable bridge is Phase 5, item 3.
 7. **Decode in the web app, from a table (started 2026-11-23),** so a decoding
    mistake is fixed with the web app instead of a new nac-appserver.
    `can_table/` has the AEE2010 table for all 25 frames the bridge parses
@@ -452,13 +479,26 @@ port 80 at all** in the 8 s watched. Afterwards the factory page, the original
    the web app, and a cross-check against the bridge's `Parse()` on 20000
    random frames (passes). nac-appserver answers `GET canframes.json` with
    the raw frames (snapshot, then the frames since the last poll). **Wired
-   in (2026-11-23, not committed in the bridge repo):** the web app's
+   in (2026-11-23, bridge repo):** the web app's
    platform bridge (`webapp/app/src/car/nacCarState.js`) decodes them when
    `carstate.json` comes back `bridge-offline`, which nac-appserver now
    replies by default. **C++ decoder removed (2026-11-23):** nac-appserver
    decodes nothing; the bridge code it used moved to `can_table/bridge/`,
    for the table's cross-check only. Left: the generate side of 20 frames. See
    `can_table/README.md`.
+8. **Things the bench turned up (2026-11-23), fixed in the bridge repo:**
+   0x0F6's key position was 1 bit wide (PSA's spec: 2 bits, bits 3–4); the
+   0x276 month was sent 0-based; with `USE_IGNITION_SIGNAL_FROM_SOURCE_BUS`
+   off the bridge sent the head unit "key in contact" while its own car state
+   said "key out" (now the car state carries the emulated key, and the
+   setting acts in one place, `IgnitionEmulation.hpp`).
+9. **Updating the NAC's copy from the app (2026-11-23):** when the app came
+   from the service, Reload first asks it to check the bridge
+   (`/?refresh=1&wait=1`, answered once that check has run), so it reloads
+   the bridge's newest app instead of the copy from the last 5-minute check;
+   the NAC app section no longer takes `127.0.0.1` (the service) for the
+   bridge's address. Checked on the NAC. (Phase 4, item 1 is the same idea
+   for an app loaded from the bridge; not done.)
 
 ### Later
 
@@ -477,7 +517,11 @@ port 80 at all** in the 8 s watched. Afterwards the factory page, the original
 
 - Is `vuc_canspy` a fuller CAN copy than `vuc_can`?
 - Which dashboard values are missing on the NAC side, and does that make the
-  local dashboard useful enough on its own?
+  local dashboard useful enough on its own? Partly answered on the bench
+  (2026-11-23): the VUC forwards most frames only when they change, and the
+  service starts after its start-up burst, so on a parked car speed, rpm and
+  others stay "Unavailable"; the bridge's last slow values fill in grey. A
+  real car (a real BSI, not the bridge's emulation) is still to be tried.
 - Does reading URL_PSA under the browser's application name stay harmless
   over many reads, and does it work the same on other NAC firmware versions?
 - When should signing come back (see "No signing for now")?
