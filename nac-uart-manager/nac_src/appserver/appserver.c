@@ -98,6 +98,7 @@
 #define DEFAULT_INTERVAL 300
 #define RETRY_FIRST 15
 #define RELAY_CONNECT_MS 2000        /* an unreachable bridge is answered quickly */
+#define BRIDGE_DOWN_MS 4000          /* after a failed connect: bridge-offline at once for this long */
 #define RELAY_API_IDLE_MS 30000      /* an API call's reply */
 #define RELAY_IDLE_MS (60 * 60 * 1000) /* an open Telecoding session */
 #define MAX_RELAY_FRAME (4 * 1024 * 1024)
@@ -528,8 +529,14 @@ static pthread_mutex_t bridge_lock = PTHREAD_MUTEX_INITIALIZER;
 static char known_host[64];  /* from the last check; "" when none (memory only) */
 static int known_port;
 
+/* When a connect to the bridge last failed: until then (mono ms, 0 = not), calls are answered
+ * bridge-offline at once instead of each waiting RELAY_CONNECT_MS. A silent bridge (Wi-Fi gone)
+ * otherwise slows every call, e.g. the Dashboard's 2 s reads to 4 s. */
+static uint32_t bridge_down_until;
+
 static void set_known_bridge(const char *host, int port)
 {
+    __atomic_store_n(&bridge_down_until, 0, __ATOMIC_RELAXED);  /* a fresh look at the start page */
     pthread_mutex_lock(&bridge_lock);
     snprintf(known_host, sizeof known_host, "%s", host);
     known_port = port;
@@ -605,6 +612,26 @@ static uint32_t mono_ms(void)
     return (uint32_t)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000u);
 }
 
+/* wsc_connect() to the bridge, remembering a failed connect for BRIDGE_DOWN_MS. Only a failed
+ * connect counts ("can't connect ..."), not a slow reply: a bridge busy with a long command is
+ * still there. */
+static int bridge_connect(struct wsc *b, const char *host, int port, const char *path, char *err, size_t errcap)
+{
+    uint32_t now = mono_ms();
+    uint32_t until = __atomic_load_n(&bridge_down_until, __ATOMIC_RELAXED);
+    if (until && (int32_t)(until - now) > 0) {
+        snprintf(err, errcap, "the bridge couldn't be reached a moment ago (retrying in %u ms)",
+                 (unsigned)(until - now));
+        return -1;
+    }
+    int rc = wsc_connect(b, host, port, path, RELAY_CONNECT_MS, err, errcap);
+    if (rc < 0 && strncmp(err, "can't connect", 13) == 0)
+        __atomic_store_n(&bridge_down_until, (mono_ms() + BRIDGE_DOWN_MS) | 1, __ATOMIC_RELAXED);
+    else if (rc == 0)
+        __atomic_store_n(&bridge_down_until, 0, __ATOMIC_RELAXED);
+    return rc;
+}
+
 /* An API call: one request, one reply (the bridge's AppApiWebSocket). The bridge
  * answers when it can be reached; GET carstate.json is answered from the NAC's
  * own CAN frames when it can't (or always with -L), and a bridge reply to it
@@ -649,7 +676,7 @@ static void api_call(struct conn *c, const char *path)
         struct wsc b;
         if (!known_bridge(host, sizeof host, &port)) {
             refresh_requested = 1;  /* maybe the start page names one by now */
-        } else if (wsc_connect(&b, host, port, path, RELAY_CONNECT_MS, err, sizeof err) == 0) {
+        } else if (bridge_connect(&b, host, port, path, err, sizeof err) == 0) {
             set_timeout(b.fd, SO_RCVTIMEO, RELAY_API_IDLE_MS);
             if (wsc_send(b.fd, 0x81, request, (size_t)n) < 0 ||
                 wsc_read_message(&b, &reply, &reply_len, MAX_RELAY_FRAME) <= 0) {
@@ -689,7 +716,7 @@ static void relay(struct conn *c, const char *path, int is_api)
         bridge_offline(c, is_api, err);
         return;
     }
-    if (wsc_connect(&b, host, port, path, RELAY_CONNECT_MS, err, sizeof err) < 0) {
+    if (bridge_connect(&b, host, port, path, err, sizeof err) < 0) {
         bridge_offline(c, is_api, err);
         return;
     }

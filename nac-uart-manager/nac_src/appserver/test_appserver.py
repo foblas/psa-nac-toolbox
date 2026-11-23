@@ -270,7 +270,7 @@ def main():
 class FakeBridge:
     """The bridge's two app resources: the startup socket and chunks-v1."""
 
-    def __init__(self, boot, bundle):
+    def __init__(self, boot, bundle, port=0):
         self.boot, self.bundle = boot, bundle
         self.meta_override = {}
         self.cut = None  # stop sending after this many bytes of the bundle
@@ -280,7 +280,7 @@ class FakeBridge:
         self.carstate = {"Trip1Speed": 42, "Speed": 9999, "AlertHistory1": str(2 ** 60)}
         self.srv = socket.socket()
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.srv.bind(("127.0.0.1", 0))
+        self.srv.bind(("127.0.0.1", port))
         self.srv.listen(8)
         self.port = self.srv.getsockname()[1]
         threading.Thread(target=self.serve, daemon=True).start()
@@ -555,6 +555,34 @@ def test_resume():
 
 # --- step 3: API calls and the diagnostic socket go through to the bridge --------
 
+def test_bridge_down_is_remembered():
+    # a failed connect is remembered for a few seconds: calls are bridge-offline at once, and a
+    # bridge that comes back is asked again only after that
+    free = socket.socket()
+    free.bind(("127.0.0.1", 0))
+    bport = free.getsockname()[1]
+    free.close()
+    with tempfile.TemporaryDirectory() as www:
+        p, port = start(www, "-u", start_page(www, loader_page(bport)), "-i", "0")
+        bridge = None
+        try:
+            time.sleep(0.3)
+            check(api(port, "time") == {"ok": False, "error": "bridge-offline"}, "nothing listens: bridge-offline")
+            bridge = FakeBridge(b"boot", envelope(100), port=bport)
+            t0 = time.time()
+            check(api(port, "time") == {"ok": False, "error": "bridge-offline"}, "right after: still bridge-offline")
+            check(time.time() - t0 < 1.0 and bridge.api_requests == [], "remembered: answered at once, the bridge not asked")
+            time.sleep(4.2)
+            reply = api(port, "time")
+            check(reply and reply.get("ok") and len(bridge.api_requests) == 1, f"after the pause: asked again, {reply}")
+            check(api(port, "time").get("ok"), "and it stays reachable")
+        finally:
+            p.terminate()
+            p.wait(5)
+            if bridge:
+                bridge.close()
+
+
 def test_relay():
     bridge = FakeBridge(b"boot", envelope(100))
     try:
@@ -802,6 +830,7 @@ test_keeping_the_copy()
 test_car_data()
 test_resume()
 test_relay()
+test_bridge_down_is_remembered()
 test_large_relay()
 if failures:
     print(f"{len(failures)} appserver test(s) failed")
