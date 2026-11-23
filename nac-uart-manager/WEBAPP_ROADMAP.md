@@ -438,8 +438,23 @@ port 80 at all** in the 8 s watched. Afterwards the factory page, the original
    Wi-Fi drops, grey out only the bridge-only fields. **Partly:** while the
    bridge answers, its reply is passed on as it is and seeds the local state;
    when it can't be reached (or with `-L`), the local state answers, CAN
-   values first. Left: per-field merging while both are there.
+   values first. **Decided (2026-11-23): no per-field merging.** With the
+   bridge reachable, the web app uses the bridge's `carstate.json` (the bridge
+   decodes AEE2001/2004/2010 itself); without it, the NAC's own frames (item 7).
 6. The dashboard learns an "unavailable" state per value.
+7. **Decode in the web app, from a table (started 2026-11-23),** so a decoding
+   mistake is fixed with the web app instead of a new nac-appserver.
+   `can_table/` has the AEE2010 table for all 25 frames the bridge parses
+   (the parse direction checked for all, generate for five), `decoder.js` for
+   the web app, and a cross-check against the bridge's `Parse()` on 20000
+   random frames (passes). nac-appserver answers `GET canframes.json` with
+   the raw frames (snapshot, then the frames since the last poll). **Wired
+   in (2026-11-23, not committed in the bridge repo):** the web app's
+   platform bridge (`webapp/app/src/car/nacCarState.js`) decodes them when
+   `carstate.json` comes back `bridge-offline`, which nac-appserver now
+   replies by default (its C++ decoder only with `-C`/`-L`). Left: the
+   generate side of 20 frames, then dropping the C++ decoder. See
+   `can_table/README.md`.
 
 ### Later
 

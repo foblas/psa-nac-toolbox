@@ -46,6 +46,7 @@ class MessageHandler_236_2010 : public IMessageHandler<MessageHandler_236_2010>
             byte8.data.rear_left_door_status = carState->DoorStatus.data.rear_left_door_open;
             byte8.data.rear_right_door_status = carState->DoorStatus.data.rear_right_door_open;
             byte8.data.driver_door_status_estimated = carState->DoorStatus.data.front_left_door_open;
+            byte8.data.rear_window_status     = carState->DoorStatus.data.rear_window_open;
 
             message.data[0] = byte1.asByte;
             message.data[1] = 0x03;
@@ -81,6 +82,7 @@ class MessageHandler_236_2010 : public IMessageHandler<MessageHandler_236_2010>
             carState->DoorStatus.data.front_right_door_open = byte8.data.passenger_door_status;
             carState->DoorStatus.data.rear_left_door_open   = byte8.data.rear_left_door_status;
             carState->DoorStatus.data.rear_right_door_open  = byte8.data.rear_right_door_status;
+            carState->DoorStatus.data.rear_window_open      = byte8.data.rear_window_status;
         }
 };
 #endif

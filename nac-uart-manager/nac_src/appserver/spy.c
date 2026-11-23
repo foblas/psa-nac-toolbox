@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "carstate.h"
+#include "frames.h"
 
 #define MAX_CLIENTS 8
 #define MAX_COPY 4096
@@ -91,8 +92,11 @@ static void handle_copy(const uint8_t *copy, size_t len)
     uint32_t id;
     const uint8_t *data;
     int dlc;
-    if (spy_can_frame(copy, len, &id, &data, &dlc))
-        carstate_feed(id, data, dlc, now_ms());
+    if (spy_can_frame(copy, len, &id, &data, &dlc)) {
+        uint32_t now = now_ms();
+        carstate_feed(id, data, dlc, now);
+        frames_feed(id, data, dlc, now);
+    }
     pass_on(copy, len);
 }
 

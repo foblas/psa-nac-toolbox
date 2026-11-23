@@ -2,8 +2,8 @@ Copied from the PSA VAN/CAN bridge repo (PSAVanCanBridgeNext) by
 tools/update_bridge_src.py, for nac_src/appserver/carstate.cpp. Don't edit
 these files here: change them in the bridge repo and copy them again.
 
-bridge commit: ad3fbcc (with uncommitted changes in these files)
-copied: 2026-11-22T22:29:32Z
+bridge commit: 9c9d2da (with uncommitted changes in these files)
+copied: 2026-11-23T10:47:45Z
 
 files:
   src/BoardConfig.h
@@ -84,29 +84,4 @@ files:
 
 uncommitted in the bridge repo at the time:
   M src/Helpers/CarState.hpp
-   M src/Protocol/AEE2010/Handlers/AAS/MessageHandler_0E1_2010.cpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_036_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_0B6_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_0E6_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_0F6_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_10B_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_120_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_126_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_128_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_161_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_168_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_1A1_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_221_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_227_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_228_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_236_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_261_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_276_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_2A1_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_2B6_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_2E1_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_336_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_350_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_3B6_2010.hpp
-   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_3E7_2010.hpp
-  ?? src/Helpers/CarStateFields.hpp
+   M src/Protocol/AEE2010/Structs/CAN_0F6_2010.h

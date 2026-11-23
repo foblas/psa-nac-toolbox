@@ -104,7 +104,7 @@ Small static ARM binaries built on the VM and installed to
 - Programs: `nac-topswipe` (gesture → volume knob), `nac-dbusmon`,
   `nac-vucspy` (the VUC link spy, below), `nac-liveview` (the live view's
   screen sender), `nac-appserver` (serves the bridge's web app from a local
-  copy on `ws://127.0.0.1:18300`, and car data decoded from `vuc_spy`, see
+  copy on `ws://127.0.0.1:18300`, and car data from `vuc_spy`, decoded or raw, see
   WEBAPP_ROADMAP.md), `nac-urlpsa` (prints
   the NAC's start page URL_PSA; the one dynamically linked program, see
   BUILD.md), `hello` (template).
@@ -166,5 +166,6 @@ copy a binary to the build VM and use `arm-linux-gnueabihf-objdump`/`readelf`
 | [nac_src/HMI_SLOTS.md](nac_src/HMI_SLOTS.md) | HMI screens, side panels, MirrorLink slot. |
 | [nac_src/NAV_MAPS.md](nac_src/NAV_MAPS.md) | NDS maps, OV2 POIs. |
 | [nac_src/BLUETOOTH_SPP.md](nac_src/BLUETOOTH_SPP.md) | ELM327 over Bluetooth SPP. |
+| [can_table/README.md](can_table/README.md) | The AEE2010 CAN table (both directions), the web app's decoder, the cross-check against the bridge. |
 | [nac_src/SELF_TELECODING.md](nac_src/SELF_TELECODING.md) | The NAC changing its own coding zones (future idea, plan for a later session). |
 | `tools/https_probe/` | The browser storage / https probe page and its results. |

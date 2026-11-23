@@ -641,9 +641,9 @@ def spy_copy(can_id, data, kind=0x03, from_vuc=1, channel=0x02):
     return bytes([from_vuc, 1, 0, 0]) + (5000).to_bytes(4, "little") + link
 
 
-def api(port, path):
+def api(port, path, data=None):
     ws = Ws(port, "/?api=1")
-    ws.send(0x1, json.dumps({"method": "GET", "path": path, "data": None}).encode())
+    ws.send(0x1, json.dumps({"method": "GET", "path": path, "data": data}).encode())
     msgs = ws.all()
     return json.loads(msgs[0]) if msgs else None
 
@@ -665,7 +665,8 @@ def test_car_data():
             sock = os.path.join(www, "spy.sock")
             os.mkfifo(fifo)
             page = start_page(www, "URLPSA_KIND=loader\nURLPSA_HOST=127.0.0.1\nURLPSA_PORT=1\nURLPSA_URL=x\n")
-            p, port = start(www, "-u", page, "-i", "0", "-s", fifo, "-S", sock)
+            # -C: the C++ decoder answers carstate.json while the bridge can't be reached
+            p, port = start(www, "-u", page, "-i", "0", "-s", fifo, "-S", sock, "-C")
             try:
                 check(wait_for(lambda: os.path.exists(sock)), "spy socket created")
                 listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -710,6 +711,29 @@ def test_car_data():
                 check("Trip1Speed" not in data and "AlertHistory1" not in data and "DoorStatus" not in data,
                       "fields of IDs not received are left out")
                 check(bridge.api_requests == [], "the bridge wasn't asked (unreachable)")
+
+                # the raw frames: first the latest of every ID, then only the new ones
+                raw = (api(port, "canframes.json") or {}).get("data") or {}
+                check(raw.get("protocol") == "AEE2010" and raw.get("snapshot") is True, f"canframes snapshot: {raw}")
+                ids = {f[0]: f[1] for f in raw.get("frames", [])}
+                check(ids == {"0B6": "0C801F40000000D0", "0F6": "0850010203606000", "161": "00005521640040"},
+                      f"the latest frame of every received ID: {ids}")
+                check(all(isinstance(f[2], int) and 0 <= f[2] < 60000 for f in raw["frames"]), "ages in ms")
+                since = {"since": raw["seq"], "run": raw["run"]}
+                check(((api(port, "canframes.json", since) or {}).get("data") or {}).get("frames") == [],
+                      "nothing new: no frames")
+                with open(fifo, "wb") as f:
+                    for d in (b"" * 8, bytes([0x0C, 0x80, 0x1F, 0x40, 0, 0, 0, 0xD0])):
+                        frame = spy_copy(0x0B6, d)
+                        f.write(len(frame).to_bytes(2, "little") + frame)
+                listener.recv(4096), listener.recv(4096)
+                new = (api(port, "canframes.json", since) or {}).get("data") or {}
+                check(new.get("snapshot") is False and [f[:2] for f in new.get("frames", [])] ==
+                      [["0B6", "0101010101010101"], ["0B6", "0C801F40000000D0"]], f"the new frames, in order: {new}")
+                other_run = (api(port, "canframes.json", {"since": raw["seq"], "run": raw["run"] + 1}) or {}).get("data")
+                check(other_run and other_run["snapshot"] is True and len(other_run["frames"]) == 3,
+                      "another run's seq: a snapshot")
+                check(bridge.api_requests == [], "canframes.json isn't passed to the bridge")
                 other = api(port, "time")
                 check(other == {"ok": False, "error": "bridge-offline"}, f"other calls: bridge-offline, {other}")
 
@@ -729,6 +753,21 @@ def test_car_data():
                 check(data.get("Speed") == 0x1F40, f"CAN wins over the seed: {data.get('Speed')}")
                 check(data.get("AlertHistory1") == str(2 ** 60), f"above 2^53 as a string: {data.get('AlertHistory1')!r}")
                 listener.close()
+            finally:
+                p.terminate()
+                p.wait(5)
+
+            # by default: no bridge, no carstate.json (the web app decodes canframes.json)
+            p, port = start(www, "-u", page, "-i", "0", "-s", fifo, "-S", sock)
+            try:
+                time.sleep(0.3)
+                with open(fifo, "wb") as f:
+                    frame = spy_copy(0x0B6, bytes([0x01, 0x00, 0x02, 0x00, 0, 0, 0, 0xD0]))
+                    f.write(len(frame).to_bytes(2, "little") + frame)
+                check(wait_for(lambda: ((api(port, "canframes.json") or {}).get("data") or {}).get("frames")),
+                      "the frame is in canframes.json")
+                reply = api(port, "carstate.json")
+                check(reply == {"ok": False, "error": "bridge-offline"}, f"no -C: carstate.json is bridge-offline: {reply}")
             finally:
                 p.terminate()
                 p.wait(5)

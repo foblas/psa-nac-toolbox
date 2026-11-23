@@ -24,11 +24,11 @@ TOPSWIPE_SRC := topswipe/topswipe.c topswipe/gesture.c
 TOPSWIPE_HDR := topswipe/gesture.h
 LIVEVIEW_SRC := liveview/liveview.c liveview/deflate.c
 LIVEVIEW_HDR := liveview/deflate.h
-APPSERVER_C   := appserver/appserver.c appserver/hash.c appserver/fetch.c appserver/spy.c
+APPSERVER_C   := appserver/appserver.c appserver/hash.c appserver/fetch.c appserver/spy.c appserver/frames.c
 # The car state: the bridge's own AEE2010 handlers, copied into bridge/ by
 # tools/update_bridge_src.py (bridge/SOURCE.txt says from which commit).
 APPSERVER_CXX := appserver/carstate.cpp bridge/src/Protocol/AEE2010/Handlers/AAS/MessageHandler_0E1_2010.cpp
-APPSERVER_HDR := appserver/hash.h appserver/fetch.h appserver/spy.h appserver/carstate.h bridge/SOURCE.txt
+APPSERVER_HDR := appserver/hash.h appserver/fetch.h appserver/spy.h appserver/carstate.h appserver/frames.h bridge/SOURCE.txt
 # C++ for the bridge's code: its headers warn (unused static functions...), so no -Werror
 CXXFLAGS_BRIDGE := -O2 -std=gnu++17 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \
                    -Wno-missing-field-initializers -DPLATFORM_NATIVE -Ibridge/src
