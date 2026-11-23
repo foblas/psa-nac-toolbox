@@ -1,8 +1,8 @@
 {
-  "source_sha256": "07beb2db3929e5250d77a6c9fe4db38e3e6b4f60922d5431a5f4cdaf19ef4cc3",
-  "version": "d38a659-dirty",
+  "source_sha256": "e172dc9ad3632eb899d2737e8f93b8edf8ab9867a627523992720b6cd13f39b3",
+  "version": "b21e993-dirty",
   "compiler": "arm-linux-gnueabihf-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
-  "built": "2026-11-23T14:29:59Z",
+  "built": "2026-11-23T15:09:58Z",
   "programs": {
     "nac-topswipe": {
       "sha256": "17aedb345795b26ac68785f351be5c71d3abb6b050215a5ac61bba260f6c523e",
@@ -20,7 +20,7 @@
       "installed_as": "/Data/mnt-wt/custom/bin/nac-liveview"
     },
     "nac-appserver": {
-      "sha256": "0490bc5e4c10eae4e9c11b9e0e900e1aff67bbaf3d9211d37760085e170d3477",
+      "sha256": "6bffed1921990c095f7db67c2d49e610f3613513d2a1f80def9ca89afd53e103",
       "size": 529764,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-appserver"
     },

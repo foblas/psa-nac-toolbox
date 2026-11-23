@@ -365,6 +365,9 @@ port 80 at all** in the 8 s watched. Afterwards the factory page, the original
 
 1. When the app is loaded from the bridge, it checks for the local service and
    asks it to check the bridge now. The request carries no address.
+   **Covered otherwise (2026-11-23):** the service checks the bridge at its
+   start, every 5 minutes and sooner after a failed check, and Reload from the
+   service asks it first (Phase 6, item 9), so the app's nudge isn't needed.
 2. The service reads the bridge's address from URL_PSA (Phase 0, item 5),
    downloads the bundle from it as a `chunks-v1` client on port 80, and
    checks SHA-256 and size before storing it.
@@ -372,7 +375,15 @@ port 80 at all** in the 8 s watched. Afterwards the factory page, the original
    background. It never replaces a newer bundle with an older one, unless the
    bridge's firmware needs that older API version.
 4. Optional: the service tells the running app that a new bundle is there, and
-   the bootloader swaps it in without reloading the page.
+   the bootloader swaps it in without reloading the page. **Done (2026-11-23),
+   as an offer:** at the first boot after a bridge update the service serves
+   its old copy while it fetches the new one (or fetches it only at a retry
+   when the Wi-Fi comes up late). The app, when served by the service, asks
+   `?refresh=1&wait=1` at start and `?status=1` every 30 s; once the service's
+   copy is no longer the bundle it last served (the running app), the app shows
+   "A newer app has arrived from the bridge" with Reload now / Later. Checked on
+   the NAC with the bridge blocked at the service's start: the notice came on
+   the first status poll after the retry had fetched the new app.
 
 ### Phase 5: API through the NAC service
 

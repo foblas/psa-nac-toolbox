@@ -593,6 +593,12 @@ def test_refresh_wait():
             p, port = start(www, "-u", start_page(www, loader_page(bridge.port)), "-i", "0")
             try:
                 check(wait_for(lambda: files(www)["app-bundle.json"] == app), "first copy downloaded")
+                # the browser loads the app: that bundle is the one served
+                Ws(port, "/?resource=app-bundle&transfer=chunks-v1").all()
+                msgs = Ws(port, "/?refresh=1&wait=1").all()
+                reply = json.loads(msgs[0]) if msgs else {}
+                check(reply.get("copy") == bundle_id(app) and reply.get("served") == bundle_id(app),
+                      f"nothing new: copy and served are the same, {reply}")
                 newer = envelope(3000, seed=8)
                 bridge.bundle = newer
                 msgs = Ws(port, "/?refresh=1&wait=1").all()
@@ -600,6 +606,13 @@ def test_refresh_wait():
                 check(reply.get("ok") is True and "downloaded app " + bundle_id(newer) in reply.get("result", ""),
                       f"wait=1: answered with the check's result: {reply}")
                 check(files(www)["app-bundle.json"] == newer, "wait=1: the new copy is in place when it answers")
+                check(reply.get("copy") == bundle_id(newer) and reply.get("served") == bundle_id(app),
+                      f"a newer copy than the running app: copy differs from served, {reply}")
+                t0 = time.time()
+                msgs = Ws(port, "/?status=1").all()
+                status = json.loads(msgs[0]) if msgs else {}
+                check(status == {"ok": True, "copy": bundle_id(newer), "served": bundle_id(app)} and time.time() - t0 < 1.0,
+                      f"status=1: the same IDs at once, no check: {status}")
                 msgs = Ws(port, "/?refresh=1&wait=1").all()
                 reply = json.loads(msgs[0]) if msgs else {}
                 check("up to date" in reply.get("result", ""), f"wait=1 again: up to date, {reply}")

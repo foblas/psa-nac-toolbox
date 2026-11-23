@@ -22,8 +22,14 @@
  *       frame (Telecoding; relay()); a 1011 close when it can't be reached.
  *   /?refresh=1                                   checks the bridge now;
  *       answers {"ok":true}. With &wait=1 it answers once that check has run (at
- *       most REFRESH_WAIT_MS): {"ok":true,"result":"<the check's log line>"}, so
- *       the app's Reload gets the bridge's newest app (fetched by then).
+ *       most REFRESH_WAIT_MS): {"ok":true,"result":"<the check's log line>",
+ *       "copy":"<bundle ID of the copy now>","served":"<bundle ID last served>"},
+ *       so the app's Reload gets the bridge's newest app (fetched by then), and
+ *       the running app (the bundle last served: one browser on the NAC) can
+ *       tell that a newer one has arrived since it was loaded.
+ *   /?status=1                                    {"ok":true,"copy":"<ID>","served":"<ID>"}
+ *       at once, without checking the bridge: the app asks it now and then to
+ *       see whether the service's own checks have fetched a newer app.
  *
  * The local copy is in the www folder (-w):
  *   bootloader.js     the bridge's bootloader, unchanged
@@ -121,6 +127,8 @@ static pthread_mutex_t check_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t check_done = PTHREAD_COND_INITIALIZER;
 static unsigned long checks_started, checks_finished;
 static char check_result[400];
+static char served_id[33];  /* the bundle last served in full: the app the NAC browser runs */
+static void put(char *dst, size_t cap, const char *src);
 static int any_origin;
 static int verbose;
 static int clients;
@@ -512,6 +520,11 @@ static void serve_bundle(struct conn *c, const char *query)
     }
     debug("bundle %s: %zu bytes from %zu (%s)%s", copy.id, copy.bundle_size, resume,
           chunks ? "chunks-v1" : "one message", ok ? "" : ", send failed");
+    if (ok) {
+        pthread_mutex_lock(&check_lock);
+        put(served_id, sizeof served_id, copy.id);
+        pthread_mutex_unlock(&check_lock);
+    }
     if (ok)
         ws_close(c, 1000, NULL);
     free_copy(&copy);
@@ -763,11 +776,9 @@ static void relay(struct conn *c, const char *path, int is_api)
     ws_close(c, bridge_lost ? 1011 : 1000, bridge_lost ? "bridge connection lost" : NULL);
 }
 
-enum resource { BOOTLOADER, BUNDLE, API, DIAG, REFRESH, UNKNOWN, UNSUPPORTED };
+enum resource { BOOTLOADER, BUNDLE, API, DIAG, REFRESH, STATUS, UNKNOWN, UNSUPPORTED };
 
 /* The same rules as the bridge's AppWebSocketEndpoint::GetAppResource. */
-static void put(char *dst, size_t cap, const char *src);
-
 /* /?refresh=1: ask for a check now; with &wait=1 answer only when a check that started after
  * the request has finished (or after REFRESH_WAIT_MS), with its result line. */
 static void refresh_wait(struct conn *c, const char *query)
@@ -790,22 +801,46 @@ static void refresh_wait(struct conn *c, const char *query)
     int rc = 0;
     while (checks_finished < target && rc != ETIMEDOUT)
         rc = pthread_cond_timedwait(&check_done, &check_lock, &until);
-    char result[400];
+    char result[400], served[33];
     put(result, sizeof result, checks_finished >= target ? check_result : "");
+    put(served, sizeof served, served_id);
     pthread_mutex_unlock(&check_lock);
+    struct copy copy;
+    char current[33] = "";
+    if (load_copy(&copy)) {
+        put(current, sizeof current, copy.id);
+        free_copy(&copy);
+    }
     if (!result[0]) {
         ws_text(c->fd, "{\"ok\":false,\"error\":\"The check didn't finish in time.\"}");
     } else {
-        char reply[600];
+        char reply[700];
         size_t n = (size_t)snprintf(reply, sizeof reply, "{\"ok\":true,\"result\":\"");
-        for (const char *q = result; *q && n < sizeof reply - 4; q++) {
+        for (const char *q = result; *q && n < sizeof reply - 100; q++) {
             if (*q == '"' || *q == '\\')
                 reply[n++] = '\\';
             reply[n++] = (*q >= 0x20) ? *q : ' ';
         }
-        snprintf(reply + n, sizeof reply - n, "\"}");
+        snprintf(reply + n, sizeof reply - n, "\",\"copy\":\"%s\",\"served\":\"%s\"}", current, served);
         ws_text(c->fd, reply);
     }
+    ws_close(c, 1000, NULL);
+}
+
+/* /?status=1: the bundle IDs of the copy now and of the bundle last served, at once. */
+static void copy_status(struct conn *c)
+{
+    char served[33], current[33] = "", reply[160];
+    pthread_mutex_lock(&check_lock);
+    put(served, sizeof served, served_id);
+    pthread_mutex_unlock(&check_lock);
+    struct copy copy;
+    if (load_copy(&copy)) {
+        put(current, sizeof current, copy.id);
+        free_copy(&copy);
+    }
+    snprintf(reply, sizeof reply, "{\"ok\":true,\"copy\":\"%s\",\"served\":\"%s\"}", current, served);
+    ws_text(c->fd, reply);
     ws_close(c, 1000, NULL);
 }
 
@@ -820,6 +855,8 @@ static enum resource resource_of(const char *query)
         return API;
     if (param(query, "refresh", v, sizeof v) && strcmp(v, "1") == 0)
         return REFRESH;
+    if (param(query, "status", v, sizeof v) && strcmp(v, "1") == 0)
+        return STATUS;
     if (!param(query, "resource", v, sizeof v))
         return BOOTLOADER;
     return strcmp(v, "app-bundle") == 0 ? BUNDLE : UNKNOWN;
@@ -892,6 +929,9 @@ static void handle(struct conn *c)
         break;
     case REFRESH:
         refresh_wait(c, query);
+        break;
+    case STATUS:
+        copy_status(c);
         break;
     default:
         ws_text(c->fd, "{\"ok\":false,\"id\":null,\"error\":\"Unknown app resource.\"}");
