@@ -442,6 +442,9 @@ port 80 at all** in the 8 s watched. Afterwards the factory page, the original
    bridge reachable, the web app uses the bridge's `carstate.json` (the bridge
    decodes AEE2001/2004/2010 itself); without it, the NAC's own frames (item 7).
 6. The dashboard learns an "unavailable" state per value.
+   **Home (2026-11-23, bridge repo, not committed):** while the bridge can't
+   be reached, Setup and Telecoding are disabled; Dashboard (the NAC's own
+   CAN) and Multimedia (native getters) stay available.
 7. **Decode in the web app, from a table (started 2026-11-23),** so a decoding
    mistake is fixed with the web app instead of a new nac-appserver.
    `can_table/` has the AEE2010 table for all 25 frames the bridge parses
