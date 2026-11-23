@@ -21,7 +21,9 @@
  *   /ws                                           relayed to the bridge frame by
  *       frame (Telecoding; relay()); a 1011 close when it can't be reached.
  *   /?refresh=1                                   checks the bridge now;
- *       answers {"ok":true}.
+ *       answers {"ok":true}. With &wait=1 it answers once that check has run (at
+ *       most REFRESH_WAIT_MS): {"ok":true,"result":"<the check's log line>"}, so
+ *       the app's Reload gets the bridge's newest app (fetched by then).
  *
  * The local copy is in the www folder (-w):
  *   bootloader.js     the bridge's bootloader, unchanged
@@ -112,6 +114,13 @@ static const char *spy_socket = SPY_SOCKET;
 static int interval = DEFAULT_INTERVAL;
 static int no_download;  /* -n: serve the copy in www as it is (bench tests of a local build) */
 static volatile sig_atomic_t refresh_requested;
+
+/* Checks started and finished, and the last one's result line, for /?refresh=1&wait=1. */
+#define REFRESH_WAIT_MS 60000
+static pthread_mutex_t check_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t check_done = PTHREAD_COND_INITIALIZER;
+static unsigned long checks_started, checks_finished;
+static char check_result[400];
 static int any_origin;
 static int verbose;
 static int clients;
@@ -757,6 +766,49 @@ static void relay(struct conn *c, const char *path, int is_api)
 enum resource { BOOTLOADER, BUNDLE, API, DIAG, REFRESH, UNKNOWN, UNSUPPORTED };
 
 /* The same rules as the bridge's AppWebSocketEndpoint::GetAppResource. */
+static void put(char *dst, size_t cap, const char *src);
+
+/* /?refresh=1: ask for a check now; with &wait=1 answer only when a check that started after
+ * the request has finished (or after REFRESH_WAIT_MS), with its result line. */
+static void refresh_wait(struct conn *c, const char *query)
+{
+    char v[8];
+    int wait = param(query, "wait", v, sizeof v) && strcmp(v, "1") == 0;
+    pthread_mutex_lock(&check_lock);
+    unsigned long target = checks_started + 1;
+    refresh_requested = 1;
+    debug("refresh requested%s", wait ? " (waiting)" : "");
+    if (!wait) {
+        pthread_mutex_unlock(&check_lock);
+        ws_text(c->fd, "{\"ok\":true}");
+        ws_close(c, 1000, NULL);
+        return;
+    }
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += REFRESH_WAIT_MS / 1000;
+    int rc = 0;
+    while (checks_finished < target && rc != ETIMEDOUT)
+        rc = pthread_cond_timedwait(&check_done, &check_lock, &until);
+    char result[400];
+    put(result, sizeof result, checks_finished >= target ? check_result : "");
+    pthread_mutex_unlock(&check_lock);
+    if (!result[0]) {
+        ws_text(c->fd, "{\"ok\":false,\"error\":\"The check didn't finish in time.\"}");
+    } else {
+        char reply[600];
+        size_t n = (size_t)snprintf(reply, sizeof reply, "{\"ok\":true,\"result\":\"");
+        for (const char *q = result; *q && n < sizeof reply - 4; q++) {
+            if (*q == '"' || *q == '\\')
+                reply[n++] = '\\';
+            reply[n++] = (*q >= 0x20) ? *q : ' ';
+        }
+        snprintf(reply + n, sizeof reply - n, "\"}");
+        ws_text(c->fd, reply);
+    }
+    ws_close(c, 1000, NULL);
+}
+
 static enum resource resource_of(const char *query)
 {
     char v[32];
@@ -839,10 +891,7 @@ static void handle(struct conn *c)
         relay(c, upstream, 0);
         break;
     case REFRESH:
-        refresh_requested = 1;
-        debug("refresh requested");
-        ws_text(c->fd, "{\"ok\":true}");
-        ws_close(c, 1000, NULL);
+        refresh_wait(c, query);
         break;
     default:
         ws_text(c->fd, "{\"ok\":false,\"id\":null,\"error\":\"Unknown app resource.\"}");
@@ -964,6 +1013,9 @@ static int check(int verbose_result)
             snprintf(msg, sizeof msg, "%.300s: app %s is up to date", what, r.id);
         }
     }
+    pthread_mutex_lock(&check_lock);
+    put(check_result, sizeof check_result, msg);
+    pthread_mutex_unlock(&check_lock);
     if (verbose_result)
         printf("%s\n", msg);
     if (strcmp(msg, last) != 0 || verbose) {
@@ -984,7 +1036,14 @@ static void *keeper_thread(void *arg)
         if (first || refresh_requested || ((interval > 0 || failed) && time(NULL) >= next)) {
             first = 0;
             refresh_requested = 0;
+            pthread_mutex_lock(&check_lock);
+            checks_started++;
+            pthread_mutex_unlock(&check_lock);
             failed = check(0) != 0;
+            pthread_mutex_lock(&check_lock);
+            checks_finished = checks_started;
+            pthread_cond_broadcast(&check_done);
+            pthread_mutex_unlock(&check_lock);
             if (failed) {
                 int limit = interval > 0 ? interval : DEFAULT_INTERVAL;
                 next = time(NULL) + (retry < limit ? retry : limit);

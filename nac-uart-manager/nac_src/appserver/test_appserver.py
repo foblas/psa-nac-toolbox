@@ -583,6 +583,37 @@ def test_bridge_down_is_remembered():
                 bridge.close()
 
 
+def test_refresh_wait():
+    # /?refresh=1&wait=1 answers after the check it asked for, so a reload right after it gets
+    # the bridge's newest app; plain /?refresh=1 answers at once
+    boot, app = b"(function (s) { /* bootloader */ }(this));", envelope(3000, seed=7)
+    bridge = FakeBridge(boot, app)
+    try:
+        with tempfile.TemporaryDirectory() as www:
+            p, port = start(www, "-u", start_page(www, loader_page(bridge.port)), "-i", "0")
+            try:
+                check(wait_for(lambda: files(www)["app-bundle.json"] == app), "first copy downloaded")
+                newer = envelope(3000, seed=8)
+                bridge.bundle = newer
+                msgs = Ws(port, "/?refresh=1&wait=1").all()
+                reply = json.loads(msgs[0]) if msgs else {}
+                check(reply.get("ok") is True and "downloaded app " + bundle_id(newer) in reply.get("result", ""),
+                      f"wait=1: answered with the check's result: {reply}")
+                check(files(www)["app-bundle.json"] == newer, "wait=1: the new copy is in place when it answers")
+                msgs = Ws(port, "/?refresh=1&wait=1").all()
+                reply = json.loads(msgs[0]) if msgs else {}
+                check("up to date" in reply.get("result", ""), f"wait=1 again: up to date, {reply}")
+                t0 = time.time()
+                msgs = Ws(port, "/?refresh=1").all()
+                check(msgs and json.loads(msgs[0]) == {"ok": True} and time.time() - t0 < 1.0,
+                      "plain refresh=1 answers at once")
+            finally:
+                p.terminate()
+                p.wait(5)
+    finally:
+        bridge.close()
+
+
 def test_relay():
     bridge = FakeBridge(b"boot", envelope(100))
     try:
@@ -788,6 +819,7 @@ test_keeping_the_copy()
 test_car_data()
 test_resume()
 test_relay()
+test_refresh_wait()
 test_bridge_down_is_remembered()
 test_large_relay()
 if failures:
