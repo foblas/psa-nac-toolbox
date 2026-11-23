@@ -121,7 +121,7 @@ its `ntw.ko` driver exposes `/dev/vuc_*` nodes. Full detail:
   "killall nac-vucspy; exec … -t 0 -k"`). Channel 2 = CAN (`vuc_can`),
   5 = keys (`vuc_key`), 7 = text log. The driver hands each copy to only
   **one** of its readers (two readers each get part), so `nac-appserver`, when
-  installed, is the reader (it decodes the car data) and passes every copy on
+  installed, is the reader (it keeps the CAN frames for the web app) and passes every copy on
   over `/tmp/nac-appserver.spy`; `nac-vucspy` with no device named reads that
   socket when it exists.
 - **`/dev/vuc_sim`** — inject a message *into the NAC* as if from the VUC

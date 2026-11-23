@@ -1,8 +1,8 @@
 /* /dev/vuc_spy (step 4 of the NAC app service). The driver hands each copy of
  * the NAC <-> VUC link traffic to only one of its readers, so a second reader
- * (nac-vucspy, the PC's VUC tab) would take frames away from the car state and
+ * (nac-vucspy, the PC's VUC tab) would take frames away from the car data and
  * see only part of the traffic itself. So nac-appserver is the one reader: it
- * decodes the CAN frames in it (carstate_feed) and passes every copy on to the
+ * keeps the CAN frames in it (frames_feed) and passes every copy on to the
  * clients of a local socket (AF_UNIX, SOCK_SEQPACKET: one packet per copy),
  * which nac-vucspy reads instead of the device while the service runs. */
 #ifndef APPSERVER_SPY_H

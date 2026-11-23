@@ -455,8 +455,9 @@ port 80 at all** in the 8 s watched. Afterwards the factory page, the original
    in (2026-11-23, not committed in the bridge repo):** the web app's
    platform bridge (`webapp/app/src/car/nacCarState.js`) decodes them when
    `carstate.json` comes back `bridge-offline`, which nac-appserver now
-   replies by default (its C++ decoder only with `-C`/`-L`). Left: the
-   generate side of 20 frames, then dropping the C++ decoder. See
+   replies by default. **C++ decoder removed (2026-11-23):** nac-appserver
+   decodes nothing; the bridge code it used moved to `can_table/bridge/`,
+   for the table's cross-check only. Left: the generate side of 20 frames. See
    `can_table/README.md`.
 
 ### Later

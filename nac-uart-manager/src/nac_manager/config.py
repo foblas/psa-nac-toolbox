@@ -61,7 +61,7 @@ class BuildConfig:
     user: str = ""
     key: str = "~/.ssh/nac_buildvm_ed25519"
     remote_dir: str = "nac-build/nac_src"  # relative to the user's home
-    # the VAN/CAN bridge repo, for tools/update_bridge_src.py (nac_src/bridge/)
+    # the VAN/CAN bridge repo, for tools/update_bridge_src.py (can_table/bridge/)
     bridge_repo: str = ""
 
 

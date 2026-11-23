@@ -1,9 +1,9 @@
 Copied from the PSA VAN/CAN bridge repo (PSAVanCanBridgeNext) by
-tools/update_bridge_src.py, for nac_src/appserver/carstate.cpp. Don't edit
+tools/update_bridge_src.py, for can_table/crosscheck.cpp. Don't edit
 these files here: change them in the bridge repo and copy them again.
 
-bridge commit: 9c9d2da (with uncommitted changes in these files)
-copied: 2026-11-23T10:47:45Z
+bridge commit: 81ca689 (with uncommitted changes in these files)
+copied: 2026-11-23T13:01:30Z
 
 files:
   src/BoardConfig.h
@@ -84,4 +84,3 @@ files:
 
 uncommitted in the bridge repo at the time:
   M src/Helpers/CarState.hpp
-   M src/Protocol/AEE2010/Structs/CAN_0F6_2010.h

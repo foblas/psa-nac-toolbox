@@ -40,10 +40,16 @@ loses nothing at the bench's rate (about 15 frames/s).
 repo's `webapp/app/src/car/`; `--check` only compares. This folder is the
 master; change them here.
 
-nac-appserver's own C++ decoder (`carstate.cpp`) now answers `carstate.json`
-only with `-C` (bridge offline) or `-L` (always), for comparisons; by default
-it replies `bridge-offline` and the web app decodes. It can be removed once
-the web app with the decoder is on the bridges in use.
+nac-appserver decodes nothing itself (its C++ decoder, `carstate.cpp`, was
+removed on 2026-11-23): `carstate.json` is the bridge's or `bridge-offline`,
+and the web app decodes `canframes.json`. A decoding fix is a change here,
+copied into the web app, never a new nac-appserver.
+
+**The bridge's code** in `bridge/src/` is a copy of the files the cross-check
+compiles (the AEE2010 handlers of the table's IDs, `CarState.hpp`,
+`CarStateFields.hpp` and what they include); `bridge/SOURCE.txt` names the
+bridge commit. `python tools/update_bridge_src.py [--bridge-repo PATH]`
+refreshes it (the build machine's `g++ -MM` says which files are used).
 
 Bench test (2026-11-23): nac-appserver on the NAC in its default mode, no
 bridge named; the web app's own request code (`socketBridge.js` +
@@ -130,7 +136,7 @@ python can_table/crosscheck.py
 ```
 
 It builds `crosscheck.cpp` on the build VM with the bridge's code in
-`nac_src/bridge/src` (the handler and member lists come from the table,
+`can_table/bridge/src` (the handler and member lists come from the table,
 `crosscheck_gen.h`), feeds 20000 random frames of the table's IDs to the
 bridge's `Parse()` (short frames, all-0 and all-1 bytes, the doors pop-up
 included), and feeds the same frames to `decoder.js`. Every carstate.json
@@ -143,7 +149,7 @@ and FactoryMode differed, and patching in the fix made them match). Two delibera
 wrong entries (a byte order, a comparison value) make it fail on exactly
 those fields. On the bench, the NAC's own frames (0x0E6, 0x0F6, 0x120 from
 the bridge) decoded by `decoder.js` from `canframes.json` gave the same 20
-values as nac-appserver's C++ decoder.
+values as nac-appserver's C++ decoder (since removed).
 
 ## Findings in the bridge's code
 

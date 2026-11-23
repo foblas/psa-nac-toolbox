@@ -3,7 +3,7 @@
     python can_table/crosscheck.py [--frames N] [--update-members]
 
 Builds crosscheck.cpp on the build machine ([build] in config.toml) with the
-bridge's code in nac_src/bridge/src (copy it again with
+bridge's code in can_table/bridge/src (copy it again with
 tools/update_bridge_src.py after the bridge changes) and runs it: random frames
 through the bridge's Parse(). The same frames go through decoder.js (node
 crosscheck.mjs), and no carstate.json field may differ. The struct member
@@ -25,7 +25,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-BRIDGE_SRC = ROOT / "nac_src" / "bridge" / "src"
+BRIDGE_SRC = HERE / "bridge" / "src"
 TABLE = HERE / "aee2010.json"
 
 sys.path.insert(0, str(ROOT / "src"))
@@ -49,15 +49,16 @@ def source_tar() -> bytes:
     return buf.getvalue()
 
 
-def generated_header() -> str:
-    """The table's IDs, their handlers and the struct members it names, for crosscheck.cpp."""
+def generated_header(bridge_src: Path = BRIDGE_SRC) -> str:
+    """The table's IDs, their handlers and the struct members it names, for crosscheck.cpp
+    (bridge_src: the bridge's src folder, the copy here or the bridge repo's own)."""
     table = json.loads(TABLE.read_text(encoding="utf-8"))
-    handlers = BRIDGE_SRC / "Protocol" / "AEE2010" / "Handlers"
+    handlers = bridge_src / "Protocol" / "AEE2010" / "Handlers"
     ids = sorted(int(k, 16) for k in table["messages"])
     lines = []
     for i in ids:
         path = next(handlers.rglob(f"MessageHandler_{i:03X}_2010.hpp"))
-        lines.append(f'#include "{path.relative_to(BRIDGE_SRC).as_posix()}"')
+        lines.append(f'#include "{path.relative_to(bridge_src).as_posix()}"')
     lines.append("#define CROSSCHECK_HANDLERS " + ", ".join(f"MessageHandler_{i:03X}_2010" for i in ids))
     lines.append("#define CROSSCHECK_IDS " + ", ".join(f"0x{i:03X}" for i in ids))
     members = [k.split(".", 1) for k in table["members"]]

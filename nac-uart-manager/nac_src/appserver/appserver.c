@@ -15,11 +15,9 @@
  *   /?api=1                                       one request, one reply: passed to
  *       the bridge (step 3, api_call()); {"ok":false,"error":"bridge-offline"}
  *       when it can't be reached. Then the web app decodes the NAC's own CAN
- *       frames itself (GET canframes.json, below). With -C the service answers
- *       GET carstate.json from those frames itself then (step 4's C++ decoder;
- *       -L: even with a bridge), for comparisons. GET
- *       canframes.json is always answered by the NAC: its CAN frames as they
- *       are, for the web app to decode (frames.h).
+ *       frames itself: GET canframes.json is always answered by the NAC, with
+ *       its CAN frames as they are (frames.h; the AEE2010 table and decoder
+ *       are in can_table/).
  *   /ws                                           relayed to the bridge frame by
  *       frame (Telecoding; relay()); a 1011 close when it can't be reached.
  *   /?refresh=1                                   checks the bridge now;
@@ -40,21 +38,18 @@
  * follows it. A factory start page means no bridge: nothing is fetched.
  *
  * Car data (step 4): the service is the one reader of /dev/vuc_spy (-s; spy.c),
- * decodes its CAN frames with the bridge's own AEE2010 handlers (carstate.cpp,
- * nac_src/bridge/) and passes every copy on to nac-vucspy on SPY_SOCKET.
- * A bridge reply to GET carstate.json seeds the fields the NAC hasn't received.
+ * keeps its CAN frames for GET canframes.json (frames.c) and passes every copy
+ * on to nac-vucspy on SPY_SOCKET. It decodes nothing itself: a decoding fix
+ * goes into the web app, not into this program.
  *
  * Only connections whose Origin is "null" (the data: start page) are accepted,
  * unless -o is given (tests).
  *
  * Usage: nac-appserver [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa]
  *                      [-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket]
- *                      [-C] [-L] [-n] [-c] [-o] [-v] [-V]
+ *                      [-n] [-c] [-o] [-v] [-V]
  *   -s  the spy device (default /dev/vuc_spy; "" = no car data)
  *   -S  the socket nac-vucspy reads the copies from (default SPY_SOCKET)
- *   -C  answer GET carstate.json from the NAC's CAN frames (C++ decoder) when
- *       the bridge can't be reached (default: bridge-offline, the web app decodes)
- *   -L  the same even with a bridge
  *   -n  never download the app: serve the copy in www as it is (testing a
  *       local build); the start page still names the bridge to relay to
  *   -i  seconds between checks (default 300; 0: only at start and on request)
@@ -80,7 +75,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "carstate.h"
 #include "frames.h"
 #include "fetch.h"
 #include "hash.h"
@@ -115,7 +109,6 @@ static const char *urlpsa = DEFAULT_URLPSA;
 static const char *bridge_override;
 static const char *spy_path = "/dev/vuc_spy";
 static const char *spy_socket = SPY_SOCKET;
-static int local_carstate;  /* 0: never (the web app decodes), 1: -C, 2: -L */
 static int interval = DEFAULT_INTERVAL;
 static int no_download;  /* -n: serve the copy in www as it is (bench tests of a local build) */
 static volatile sig_atomic_t refresh_requested;
@@ -632,10 +625,6 @@ static int bridge_connect(struct wsc *b, const char *host, int port, const char 
     return rc;
 }
 
-/* An API call: one request, one reply (the bridge's AppApiWebSocket). The bridge
- * answers when it can be reached; GET carstate.json is answered from the NAC's
- * own CAN frames when it can't (or always with -L), and a bridge reply to it
- * seeds the local car state. */
 /* A number in the request: "key": 123 (0 when missing). */
 static unsigned long request_number(const char *request, const char *key)
 {
@@ -648,6 +637,8 @@ static unsigned long request_number(const char *request, const char *key)
     return strtoul(p, NULL, 10);
 }
 
+/* An API call: one request, one reply (the bridge's AppApiWebSocket), passed to the
+ * bridge; bridge-offline when it can't be reached. GET canframes.json is the NAC's own. */
 static void api_call(struct conn *c, const char *path)
 {
     char *request = NULL;
@@ -658,7 +649,6 @@ static void api_call(struct conn *c, const char *path)
         ws_close(c, 1000, NULL);
         return;
     }
-    int carstate = strstr(request, "\"carstate.json\"") && strstr(request, "\"GET\"");
     if (strstr(request, "\"canframes.json\"") && strstr(request, "\"GET\"")) {
         char *frames = frames_reply(request_number(request, "\"since\""), request_number(request, "\"run\""),
                                     mono_ms());
@@ -672,31 +662,22 @@ static void api_call(struct conn *c, const char *path)
     int port = 80;
     char *reply = NULL;
     size_t reply_len = 0;
-    if (!(carstate && local_carstate == 2)) {
-        struct wsc b;
-        if (!known_bridge(host, sizeof host, &port)) {
-            refresh_requested = 1;  /* maybe the start page names one by now */
-        } else if (bridge_connect(&b, host, port, path, err, sizeof err) == 0) {
-            set_timeout(b.fd, SO_RCVTIMEO, RELAY_API_IDLE_MS);
-            if (wsc_send(b.fd, 0x81, request, (size_t)n) < 0 ||
-                wsc_read_message(&b, &reply, &reply_len, MAX_RELAY_FRAME) <= 0) {
-                snprintf(err, sizeof err, "the bridge didn't answer");
-                free(reply);
-                reply = NULL;
-            }
-            wsc_close(&b);
+    struct wsc b;
+    if (!known_bridge(host, sizeof host, &port)) {
+        refresh_requested = 1;  /* maybe the start page names one by now */
+    } else if (bridge_connect(&b, host, port, path, err, sizeof err) == 0) {
+        set_timeout(b.fd, SO_RCVTIMEO, RELAY_API_IDLE_MS);
+        if (wsc_send(b.fd, 0x81, request, (size_t)n) < 0 ||
+            wsc_read_message(&b, &reply, &reply_len, MAX_RELAY_FRAME) <= 0) {
+            snprintf(err, sizeof err, "the bridge didn't answer");
+            free(reply);
+            reply = NULL;
         }
+        wsc_close(&b);
     }
     if (reply) {
         debug("api: %.60s answered by %s:%d", request, host, port);
         ws_send(c->fd, 0x1, reply, reply_len);
-        if (carstate)
-            carstate_seed(reply, reply_len);
-    } else if (carstate && local_carstate) {
-        char *local = carstate_reply(mono_ms());
-        debug("api: carstate.json answered by the NAC (%s)", local_carstate ? "-L" : err);
-        ws_text(c->fd, local ? local : "{\"ok\":false,\"error\":\"bridge-offline\"}");
-        free(local);
     } else {
         debug("api: %.60s: bridge-offline (%s)", request, err);
         ws_text(c->fd, "{\"ok\":false,\"error\":\"bridge-offline\"}");
@@ -1036,7 +1017,7 @@ int main(int argc, char **argv)
 {
     const char *address = DEFAULT_ADDRESS, *pidfile = DEFAULT_PIDFILE;
     int port = DEFAULT_PORT, opt, once = 0;
-    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:CLncovV")) != -1) {
+    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:ncovV")) != -1) {
         switch (opt) {
         case 'l': address = optarg; break;
         case 'P': port = atoi(optarg); break;
@@ -1048,15 +1029,13 @@ int main(int argc, char **argv)
         case 'B': bridge_override = optarg; break;
         case 's': spy_path = optarg; break;
         case 'S': spy_socket = optarg; break;
-        case 'C': local_carstate = local_carstate ? local_carstate : 1; break;
-        case 'L': local_carstate = 2; break;
         case 'c': once = 1; break;
         case 'o': any_origin = 1; break;
         case 'v': verbose = 1; break;
         case 'V': printf("nac-appserver %s\n", VERSION); return 0;
         default:
             fprintf(stderr, "usage: %s [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa] "
-                    "[-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket] [-C] [-L] [-n] [-c] [-o] [-v] [-V]\n", argv[0]);
+                    "[-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket] [-n] [-c] [-o] [-v] [-V]\n", argv[0]);
             return 2;
         }
     }
@@ -1090,7 +1069,6 @@ int main(int argc, char **argv)
         return 1;
     }
     write_pidfile(pidfile);
-    carstate_init();
     if (spy_path && *spy_path)
         spy_start(spy_path, spy_socket);
     say("nac-appserver %s on %s:%d, www %s", VERSION, address, port, www);

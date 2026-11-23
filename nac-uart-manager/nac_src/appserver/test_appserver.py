@@ -698,8 +698,7 @@ def test_car_data():
             sock = os.path.join(www, "spy.sock")
             os.mkfifo(fifo)
             page = start_page(www, "URLPSA_KIND=loader\nURLPSA_HOST=127.0.0.1\nURLPSA_PORT=1\nURLPSA_URL=x\n")
-            # -C: the C++ decoder answers carstate.json while the bridge can't be reached
-            p, port = start(www, "-u", page, "-i", "0", "-s", fifo, "-S", sock, "-C")
+            p, port = start(www, "-u", page, "-i", "0", "-s", fifo, "-S", sock)
             try:
                 check(wait_for(lambda: os.path.exists(sock)), "spy socket created")
                 listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -733,16 +732,10 @@ def test_car_data():
                 listener.recv(4096)
                 check(out.startswith("# copies from nac-appserver") and
                       " ".join(f"{b:02x}" for b in frames[0]) in out, f"nac-vucspy via the socket: {out[:120]!r}")
-                reply = api(port, "carstate.json")
-                data = (reply or {}).get("data", {})
-                check(reply and reply.get("ok") and data.get("Rpm") == 0x0C80 and data.get("Speed") == 0x1F40,
-                      f"0B6 decoded: {data.get('Rpm')} {data.get('Speed')}")
-                check(data.get("Ignition") == 1 and data.get("CoolantTemperature") == 0x50 and
-                      data.get("Odometer") == 0x010203 and data.get("ExternalTemperature") == 0x60,
-                      f"0F6 decoded: {[(k, data.get(k)) for k in ('Ignition', 'CoolantTemperature', 'Odometer')]}")
-                check(data.get("FuelLevel") == 33 and data.get("EngineOilTemperature") == 0x55, "161 decoded (01 format)")
-                check("Trip1Speed" not in data and "AlertHistory1" not in data and "DoorStatus" not in data,
-                      "fields of IDs not received are left out")
+                # the service decodes nothing: without a bridge, carstate.json is bridge-offline
+                # (the web app decodes canframes.json itself)
+                check(api(port, "carstate.json") == {"ok": False, "error": "bridge-offline"},
+                      "frames received, still bridge-offline")
                 check(bridge.api_requests == [], "the bridge wasn't asked (unreachable)")
 
                 # the raw frames: first the latest of every ID, then only the new ones
@@ -756,7 +749,7 @@ def test_car_data():
                 check(((api(port, "canframes.json", since) or {}).get("data") or {}).get("frames") == [],
                       "nothing new: no frames")
                 with open(fifo, "wb") as f:
-                    for d in (b"" * 8, bytes([0x0C, 0x80, 0x1F, 0x40, 0, 0, 0, 0xD0])):
+                    for d in (b"\x01" * 8, bytes([0x0C, 0x80, 0x1F, 0x40, 0, 0, 0, 0xD0])):
                         frame = spy_copy(0x0B6, d)
                         f.write(len(frame).to_bytes(2, "little") + frame)
                 listener.recv(4096), listener.recv(4096)
@@ -770,54 +763,19 @@ def test_car_data():
                 other = api(port, "time")
                 check(other == {"ok": False, "error": "bridge-offline"}, f"other calls: bridge-offline, {other}")
 
-                # the bridge becomes reachable: its reply is passed on and seeds what CAN hasn't given
+                # the bridge becomes reachable: its reply is passed on
                 start_page(www, loader_page(bridge.port))
                 Ws(port, "/?refresh=1").all()
                 check(wait_for(lambda: os.path.exists(os.path.join(www, "app-bundle.json"))), "bridge found")
                 reply = api(port, "carstate.json")
                 check(reply == {"ok": True, "data": bridge.carstate}, f"bridge reply passed on: {reply}")
 
-                # and gone again: local data, seeded where CAN gave nothing, CAN where it did
+                # and gone again: bridge-offline again
                 start_page(www, "URLPSA_KIND=loader\nURLPSA_HOST=127.0.0.1\nURLPSA_PORT=1\nURLPSA_URL=x\n")
                 Ws(port, "/?refresh=1").all()
                 time.sleep(1)
-                data = (api(port, "carstate.json") or {}).get("data", {})
-                check(data.get("Trip1Speed") == 42, f"seeded from the bridge: {data.get('Trip1Speed')}")
-                check(data.get("Speed") == 0x1F40, f"CAN wins over the seed: {data.get('Speed')}")
-                check(data.get("AlertHistory1") == str(2 ** 60), f"above 2^53 as a string: {data.get('AlertHistory1')!r}")
+                check(api(port, "carstate.json") == {"ok": False, "error": "bridge-offline"}, "gone again: bridge-offline")
                 listener.close()
-            finally:
-                p.terminate()
-                p.wait(5)
-
-            # by default: no bridge, no carstate.json (the web app decodes canframes.json)
-            p, port = start(www, "-u", page, "-i", "0", "-s", fifo, "-S", sock)
-            try:
-                time.sleep(0.3)
-                with open(fifo, "wb") as f:
-                    frame = spy_copy(0x0B6, bytes([0x01, 0x00, 0x02, 0x00, 0, 0, 0, 0xD0]))
-                    f.write(len(frame).to_bytes(2, "little") + frame)
-                check(wait_for(lambda: ((api(port, "canframes.json") or {}).get("data") or {}).get("frames")),
-                      "the frame is in canframes.json")
-                reply = api(port, "carstate.json")
-                check(reply == {"ok": False, "error": "bridge-offline"}, f"no -C: carstate.json is bridge-offline: {reply}")
-            finally:
-                p.terminate()
-                p.wait(5)
-
-            # -L: local car data although the bridge answers
-            p, port = start(www, "-u", start_page(www, loader_page(bridge.port)), "-i", "0", "-s", fifo,
-                            "-S", sock, "-L")
-            try:
-                time.sleep(0.3)
-                with open(fifo, "wb") as f:
-                    frame = spy_copy(0x0B6, bytes([0x01, 0x00, 0x02, 0x00, 0, 0, 0, 0xD0]))
-                    f.write(len(frame).to_bytes(2, "little") + frame)
-                check(wait_for(lambda: ((api(port, "carstate.json") or {}).get("data") or {}).get("Rpm") == 0x100),
-                      "-L answers locally")
-                before = len(bridge.api_requests)
-                api(port, "carstate.json")
-                check(len(bridge.api_requests) == before, "-L doesn't ask the bridge for carstate.json")
             finally:
                 p.terminate()
                 p.wait(5)

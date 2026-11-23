@@ -1,5 +1,5 @@
 // The C++ side of the table cross-check (can_table/crosscheck.py): built on the
-// build machine with the bridge's code (nac_src/bridge/src), it prints JSON:
+// build machine with the bridge's code (can_table/bridge/src), it prints JSON:
 //
 //   members  where each struct member the table names sits in its carstate.json
 //            field (set the member to all ones, read the field)
