@@ -85,7 +85,6 @@ into the frame bits. Where a field is one-way or asymmetric it says so:
 | `"add": n` | parse: add n (0x276's year: 2000 + 7 bits) |
 | `"const": v` in parse | parse: always v, with no location (0x3E7's MaintenanceSignTimeBlinking) |
 | `"width": n` | only the n least significant bits of a `bytes` value (0x276's 14-bit urea in bytes 5–6) |
-| `"select": "FLAG", "true": {...}, "false": {...}` | generate: pick by a bridge configuration flag (`USE_IGNITION_SIGNAL_FROM_SOURCE_BUS`) |
 | `"when": "name"` | parse: only for frames that match the message's named `conditions` (all of them) |
 | `"mask": "..."` | generate: only these bits of the value are sent |
 

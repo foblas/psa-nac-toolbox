@@ -3,7 +3,7 @@ tools/update_bridge_src.py, for can_table/crosscheck.cpp. Don't edit
 these files here: change them in the bridge repo and copy them again.
 
 bridge commit: 81ca689 (with uncommitted changes in these files)
-copied: 2026-11-23T13:01:30Z
+copied: 2026-11-23T13:50:25Z
 
 files:
   src/BoardConfig.h
@@ -84,3 +84,7 @@ files:
 
 uncommitted in the bridge repo at the time:
   M src/Helpers/CarState.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_036_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_0F6_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_128_2010.hpp
+   M src/Protocol/AEE2010/Handlers/BSI/MessageHandler_168_2010.hpp
