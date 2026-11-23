@@ -25,13 +25,16 @@ espflasher (`C:\GIT\Web\espflasher`).
 
 1. **Web app on littlefs.** The firmware keeps only `bootloader.js`, a small
    update page and the transfer code. The bundle lives in `/www/` on littlefs:
-   stored once, room to grow to about 1.3 MiB gzipped.
+   stored once, room to grow to about 1.3 MiB gzipped. (Built as one
+   uncompressed envelope file, up to 512 KiB; see Phase 1.)
 2. **Firmware updates never depend on the web app.** The update page is
    compiled into the firmware and always works, even with littlefs empty or
    broken. A plain `firmware.bin` upload stays available.
 3. **One zip updates both.** The update page takes the release zip, extracts
    `firmware.bin` and the web app in the browser, updates the firmware, waits
-   for the restart, then uploads the web app to the new firmware.
+   for the restart, then uploads the web app to the new firmware. (Built the
+   other way round, app first and firmware last, so the bridge restarts once
+   and the user reconnects once; see Phase 1.)
 4. **A missing web app is reported, not a failure.** The NAC shows "Web app not
    installed: open http://<bridge>/update on a phone or PC", instead of
    retrying forever.
@@ -154,6 +157,74 @@ on phase 3.
      address in a Direct URL; the factory URL means "no bridge".
 
 ### Phase 1: bridge web app on littlefs (bridge repo)
+
+**Done (2026-11-23), tried on the bench bridge and NAC.** Where it ended up,
+differently from the first plan below:
+
+- **Why now:** the firmware had reached 94.2 % of the 1.25 MiB app slot
+  (1,234,434 bytes), and ELM327 support through the NAC comes next. Moving the
+  app (79 KiB gzipped) freed 66 KiB; trimming mbedTLS (below) another 31 KiB.
+  The C6 firmware is now at 86.7 % (1,136,892 bytes, about 170 KiB free).
+- **The app file:** `/littlefs/www/app-bundle.json` is the `app-bundle`
+  envelope as the bridge sends it, uncompressed ASCII (`ensure_ascii`), so the
+  transfer reads 8 KiB at a time and resumes with a seek, with no inflating.
+  No separate manifest: the `bundleId` is the first 32 hex digits of the
+  file's SHA-256, as before. Up to 512 KiB (today 252 KiB). `WebAppStore`
+  (`src/Helpers/WebApp/`) loads, reads and replaces it; a transfer stops if
+  the app is replaced under it. Native tests in `test/webapp_store`: SHA-256
+  known answers, refused uploads (wrong SHA-256, cut off, too big, not an
+  envelope), and a restart in the middle of an upload keeps the old app.
+- **`POST /api/webapp?sha256=<64 hex>`:** the envelope as the raw body; written
+  to `app-bundle.new`, checked (size, SHA-256, envelope shape), then renamed
+  over the app. No restart. **`GET /api/version`:** firmware version, chip,
+  `api` (1) and the app's state (`installed`, `id`, `size`).
+- **Missing app:** the bundle request answers
+  `{"ok":false,"id":"app-bundle","error":"app-missing"}`. The bootloader shows
+  "The web app is not installed on the bridge… open http://<bridge>/update",
+  without retrying on its own; the address is a link in a phone or PC browser,
+  plain text on the NAC. `/` is not redirected (the NAC's start page needs the
+  WebSocket loader there).
+- **The update page** (`/update`, `data/update.html` and `update.js`, compiled
+  in, 6 KiB gzipped) takes the release zip, a `firmware.bin` or the app file.
+  It reads the zip in the browser (stored entries, CRC-32 checked), computes
+  SHA-256 itself (`crypto.subtle` needs https), checks the firmware's chip,
+  then uploads **the app first, the firmware last**: one restart, one
+  reconnect. An app that is already installed is skipped. After the firmware it
+  waits for `/api/version` to answer again. Node tests:
+  `test/update_page/test_update_page.mjs`.
+- **Release zip:** `package_firmware.py` adds `app-bundle.json` (built from
+  `data/app.js`) and stores every entry uncompressed; `FLASHING.txt` explains
+  that the app isn't flashed and that `/update` installs it after a USB flash.
+- **Setup's firmware update row** opens `/update` in a new tab instead of
+  uploading a `.bin` itself. On the NAC it shows the address to type on a
+  phone; an app served by nac-appserver takes the bridge's address from the
+  loader's `H`, not `127.0.0.1:18300`.
+- **Migration, as planned (item 7):** a bridge on older firmware takes
+  `firmware.bin` through its old Setup upload, then shows "app not installed";
+  one upload on `/update` installs the app, with no further restart. No
+  transition firmware: there will always be bridges on old versions. Tried on
+  the bench: old firmware → new `firmware.bin` → the message → the zip on
+  `/update` → the app on Retry.
+- **mbedTLS trimmed** (`sdkconfig.defaults`): no TLS, RSA, certificate bundle,
+  GCM, CCM or SHA-384/512, and only the P-256 curve (the Wi-Fi supplicant
+  selects ECP itself). ESP-TLS is switched to "custom stack" and
+  `ESP_WIFI_REMOTE_ENABLED` (ESP-Hosted, not used: the C6 has its own radio) is
+  off, since both forced TLS on. `config/mbedtls_user_config.h` works around
+  IDF leaving the PSA RSA algorithms on without RSA. Using the supplicant's
+  own crypto instead doesn't build (IDF provides no SHA-1 for it while mbedTLS
+  SHA-1 is on, and the WebSocket handshake needs that). Wi-Fi checked on the
+  bench (access point, app over WebSocket).
+- **Partitions unchanged (decided 2026-11-23):** users shouldn't need USB, and
+  only a USB flash can safely change the table. If the firmware nears
+  1.25 MiB again, the option is a migration in the firmware that rewrites the
+  table itself (only from `app0`, with a brick risk during the sector write),
+  and it would have to ship while the firmware still fits the old slot.
+- **Not done:** the PC test server (`http-sys-websocket-app-server.ps1`) still
+  serves the app from `data/app.js` and knows neither the missing-app answer
+  nor `/api/webapp`; the bootloader doesn't yet compare API versions (item 5);
+  the old gzip inflater in `WebSocketAppTransfer.hpp` is unused and can go.
+
+The first plan:
 
 1. **Build:** produce the bundle as the `app-bundle` envelope, gzipped with an
    8 KiB window, plus the manifest.
@@ -522,7 +593,9 @@ Items 2–5 below record the C++ route that was built first and then replaced.
 - **Factory NACs without a bridge:** phases 3 to 6 already cover them; it needs
   testing in such a car.
 - **More room:** an 8 or 16 MiB flash chip, if the web app ever outgrows
-  littlefs.
+  littlefs. For the firmware: the in-firmware partition migration (Phase 1,
+  "Partitions unchanged"), or moving `carstate.html` and `monitor.html`
+  (32 KiB) to littlefs like the app.
 
 ## Open questions
 
