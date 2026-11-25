@@ -181,6 +181,10 @@ up a dongle, and a test page in Connected Apps. The procedure, the
 reconnect recipe, the design and the open questions:
 `nac_src/BLUETOOTH_SPP.md`.
 
+The first use case is Telecoding through a NAC-side WebSocket. A later web
+app task adds the ESP32 / ELM327 selector and the adapter scan, PIN and
+reconnect UI. See [the Telecoding design](nac_src/BLUETOOTH_SPP.md#telecoding-through-an-elm327).
+
 ## 14. Play videos from USB while parked
 
 Nothing on the NAC plays video files today, but the hardware can.

@@ -55,7 +55,9 @@
  *
  * Usage: nac-appserver [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa]
  *                      [-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket]
- *                      [-n] [-c] [-o] [-v] [-V]
+ *                      [-E auto|bench|bluetooth-address] [-D port] [-n] [-c] [-o] [-v] [-V]
+ *   -D  also listen on all addresses at this port for PC tools: /ws speaks the bridge's
+ *       diagnostic protocol over the ELM327 (PyPSADiag's Websocket mode; needs -E)
  *   -s  the spy device (default /dev/vuc_spy; "" = no car data)
  *   -S  the socket nac-vucspy reads the copies from (default SPY_SOCKET)
  *   -n  never download the app: serve the copy in www as it is (testing a
@@ -84,6 +86,9 @@
 #include <unistd.h>
 
 #include "frames.h"
+#include "elm327_api.h"
+#include "elm327_psa.h"
+#include "elm327_link.h"
 #include "fetch.h"
 #include "hash.h"
 #include "spy.h"
@@ -115,6 +120,13 @@
 static const char *www = DEFAULT_WWW;
 static const char *urlpsa = DEFAULT_URLPSA;
 static const char *bridge_override;
+static const char *elm327_address;
+static int elm327_enabled;
+static int elm327_bench;
+/* -D: the ELM327 for PC tools (PyPSADiag's Websocket mode) at ws://<NAC>:<port>/ws. */
+static int psa_port;
+static pthread_mutex_t elm327_write_lock = PTHREAD_MUTEX_INITIALIZER;
+static volatile sig_atomic_t stop;
 static const char *spy_path = "/dev/vuc_spy";
 static const char *spy_socket = SPY_SOCKET;
 static int interval = DEFAULT_INTERVAL;
@@ -206,6 +218,7 @@ static void free_copy(struct copy *c)
 
 struct conn {
     int fd;
+    int network;     /* accepted on the -D listener: PC tools, /ws only */
     char buf[MAX_REQUEST + 1];
     size_t have;     /* bytes in buf */
     size_t used;     /* bytes of buf already consumed */
@@ -776,7 +789,176 @@ static void relay(struct conn *c, const char *path, int is_api)
     ws_close(c, bridge_lost ? 1011 : 1000, bridge_lost ? "bridge connection lost" : NULL);
 }
 
-enum resource { BOOTLOADER, BUNDLE, API, DIAG, REFRESH, STATUS, UNKNOWN, UNSUPPORTED };
+enum resource { BOOTLOADER, BUNDLE, API, DIAG, ELM327, PSADIAG, REFRESH, STATUS, UNKNOWN, UNSUPPORTED };
+
+/* One client owns the ELM327 at a time: /elm327 (F12) or /ws on the -D listener. */
+static pthread_mutex_t adapter_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void elm327_progress(void *client, const char *state)
+{
+    struct conn *c = client;
+    char event[96];
+    snprintf(event, sizeof event, "{\"type\":\"event\",\"state\":\"%s\"}", state);
+    ws_text(c->fd, event);
+}
+
+/* One connection owns the adapter until it closes or goes idle. */
+static void serve_elm327(struct conn *c)
+{
+    if (pthread_mutex_trylock(&adapter_lock) != 0) {
+        ws_close(c, 1013, "ELM327 is in use");
+        return;
+    }
+    struct elm327_session session;
+    if (elm327_session_open(&session, elm327_address, elm327_bench) < 0) {
+        ws_close(c, 1011, "Bluetooth service unavailable");
+        pthread_mutex_unlock(&adapter_lock);
+        return;
+    }
+
+    /* The client can leave the adapter idle while it chooses a device. */
+    set_timeout(c->fd, SO_RCVTIMEO, 120000);
+    for (;;) {
+        char *command;
+        long count = ws_read_message(c, &command, 64);
+        if (count <= 0) {
+            free(command);
+            break;
+        }
+        char reply[ELM327_REPLY_CAP];
+        if ((size_t)count != strlen(command))
+            snprintf(reply, sizeof reply, "ERR unsupported command");
+        else if (elm327_bench && elm327_is_bench_test(command)) {
+            pthread_mutex_lock(&elm327_write_lock);
+            if (stop)
+                snprintf(reply, sizeof reply, "ERR diagnostic server is stopping");
+            else
+                elm327_command(&session, command, reply, elm327_progress, c);
+            pthread_mutex_unlock(&elm327_write_lock);
+        } else
+            elm327_command(&session, command, reply, elm327_progress, c);
+        explicit_bzero(command, (size_t)count);
+        free(command);
+        if (ws_text(c->fd, reply) < 0)
+            break;
+    }
+    elm327_session_close(&session);
+    pthread_mutex_unlock(&adapter_lock);
+}
+
+/*
+ * The ELM327 link for /ws, kept ready by psa_keeper() while no client uses the adapter, so a
+ * client finds it connected (PyPSADiag gives up on a command after 5 s). Recovery steps:
+ * elm327_link.h.
+ */
+static struct elm327_link psa_link;
+
+static void link_log(const char *message)
+{
+    say("ELM327: %s", message);
+}
+
+static void *psa_keeper(void *arg)
+{
+    (void)arg;
+    int wait_ms = 0;
+    while (!stop) {
+        if (pthread_mutex_trylock(&adapter_lock) == 0) {
+            if (psa_link.tty < 0) {
+                int ok = elm327_link_ensure(&psa_link, 60000, link_log) == 0;
+                /* After a failure try again soon, then less often. */
+                wait_ms = ok ? 2000 : wait_ms < 5000 ? 5000 : wait_ms < 30000 ? wait_ms * 2 : 30000;
+            } else {
+                elm327_link_check(&psa_link, 30000);
+                if (psa_link.tty < 0)
+                    say("ELM327: %s stopped answering; reconnecting", psa_link.address);
+                wait_ms = 2000;
+            }
+            pthread_mutex_unlock(&adapter_lock);
+        } else {
+            wait_ms = 2000;
+        }
+        for (int slept = 0; slept < wait_ms && !stop; slept += 250) {
+            struct timespec step = {.tv_nsec = 250000000};
+            nanosleep(&step, NULL);
+        }
+    }
+    return NULL;
+}
+
+static void psa_emit(void *client, const char *data, size_t length)
+{
+    struct conn *c = client;
+    ws_send(c->fd, 0x1, data, length);
+}
+
+/*
+ * /ws on the -D listener: the bridge's diagnostic protocol (elm327_psa.h) over the ELM327, so
+ * PyPSADiag's Websocket mode works with ws://<NAC>:<port>/ws. Tester Present runs while the
+ * client is quiet.
+ */
+static void serve_psadiag(struct conn *c)
+{
+    /* The keeper may be in the middle of a repair: wait for it a little. */
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += 20;
+    if (pthread_mutex_timedlock(&adapter_lock, &until) != 0) {
+        ws_close(c, 1013, "ELM327 is in use or still being repaired");
+        return;
+    }
+    if (elm327_link_ensure(&psa_link, 15000, link_log) < 0) {
+        say("PyPSADiag session refused: %s", psa_link.status);
+        char reason[121];
+        snprintf(reason, sizeof reason, "%.120s", psa_link.status);  /* a close reason is short */
+        ws_close(c, 1011, reason);
+        pthread_mutex_unlock(&adapter_lock);
+        return;
+    }
+    say("PyPSADiag session on %s", psa_link.address);
+    struct elm327_psa psa;
+    elm327_psa_init(&psa);
+    set_timeout(c->fd, SO_RCVTIMEO, 5000);
+    for (;;) {
+        if (c->have == c->used) {
+            struct pollfd ready = {.fd = c->fd, .events = POLLIN};
+            int n = poll(&ready, 1, 250);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n < 0)
+                break;
+            if (n == 0) {
+                if (elm327_psa_idle(&psa, &psa_link.diag, psa_link.tty) < 0) {
+                    say("PyPSADiag session: the ELM327 stopped answering Tester Present");
+                    elm327_link_lost(&psa_link);
+                    ws_close(c, 1011, "ELM327 link lost");
+                    break;
+                }
+                continue;
+            }
+        }
+        char *command;
+        long count = ws_read_message(c, &command, 8400);
+        if (count <= 0) {
+            free(command);
+            break;
+        }
+        while (count > 0 && (command[count - 1] == '\r' || command[count - 1] == '\n' || command[count - 1] == ' '))
+            command[--count] = '\0';
+        debug("PyPSADiag > %.80s", command);
+        int status = (size_t)count == strlen(command) && count > 0 ?
+            elm327_psa_command(&psa, &psa_link.diag, psa_link.tty, command, psa_emit, c) : 0;
+        free(command);
+        if (status < 0) {
+            say("PyPSADiag session: the ELM327 stopped answering");
+            elm327_link_lost(&psa_link);
+            ws_close(c, 1011, "ELM327 link lost");
+            break;
+        }
+    }
+    say("PyPSADiag session closed");
+    pthread_mutex_unlock(&adapter_lock);
+}
 
 /* The same rules as the bridge's AppWebSocketEndpoint::GetAppResource. */
 /* /?refresh=1: ask for a check now; with &wait=1 answer only when a check that started after
@@ -886,7 +1068,7 @@ static void handle(struct conn *c)
         return;
     }
     header(c->buf, "Origin", origin, sizeof origin);
-    if (!any_origin && strcmp(origin, "null") != 0) {
+    if (!any_origin && !c->network && strcmp(origin, "null") != 0) {
         debug("refused origin '%s' for %s", origin, target);
         http_error(c->fd, "403 Forbidden", "nac-appserver: only the NAC start page may connect\n");
         return;
@@ -897,7 +1079,12 @@ static void handle(struct conn *c)
     if (query)
         *query++ = '\0';
     enum resource what = strcmp(target, "/ws") == 0 ? DIAG : resource_of(query);
-    if ((strcmp(target, "/") != 0 && what != DIAG) || what == UNSUPPORTED) {
+    if (elm327_enabled && !query && strcmp(target, "/elm327") == 0)
+        what = ELM327;
+    /* The -D listener serves PC tools only the diagnostic protocol over the ELM327. */
+    if (c->network)
+        what = strcmp(target, "/ws") == 0 ? PSADIAG : UNSUPPORTED;
+    if ((strcmp(target, "/") != 0 && what != DIAG && what != ELM327 && what != PSADIAG) || what == UNSUPPORTED) {
         http_error(c->fd, "400 Bad Request", "nac-appserver: unsupported request\n");
         return;
     }
@@ -927,6 +1114,12 @@ static void handle(struct conn *c)
     case DIAG:
         relay(c, upstream, 0);
         break;
+    case ELM327:
+        serve_elm327(c);
+        break;
+    case PSADIAG:
+        serve_psadiag(c);
+        break;
     case REFRESH:
         refresh_wait(c, query);
         break;
@@ -954,7 +1147,6 @@ static void *client_thread(void *arg)
 
 /* --- keeping the copy: the start page and the bridge ------------------------- */
 
-static volatile sig_atomic_t stop;
 
 /* Copies src into dst (capacity cap), cut to fit. */
 static void put(char *dst, size_t cap, const char *src)
@@ -1116,7 +1308,7 @@ int main(int argc, char **argv)
 {
     const char *address = DEFAULT_ADDRESS, *pidfile = DEFAULT_PIDFILE;
     int port = DEFAULT_PORT, opt, once = 0;
-    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:ncovV")) != -1) {
+    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:E:D:ncovV")) != -1) {
         switch (opt) {
         case 'l': address = optarg; break;
         case 'P': port = atoi(optarg); break;
@@ -1128,15 +1320,31 @@ int main(int argc, char **argv)
         case 'B': bridge_override = optarg; break;
         case 's': spy_path = optarg; break;
         case 'S': spy_socket = optarg; break;
+        case 'E':
+            elm327_enabled = 1;
+            elm327_bench = strcmp(optarg, "bench") == 0;
+            elm327_address = elm327_bench || strcmp(optarg, "auto") == 0 ? NULL : optarg;
+            break;
+        case 'D': psa_port = atoi(optarg); break;
         case 'c': once = 1; break;
         case 'o': any_origin = 1; break;
         case 'v': verbose = 1; break;
         case 'V': printf("nac-appserver %s\n", VERSION); return 0;
         default:
             fprintf(stderr, "usage: %s [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa] "
-                    "[-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket] [-n] [-c] [-o] [-v] [-V]\n", argv[0]);
+                    "[-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket] "
+                    "[-E auto|bench|bluetooth-address] [-D port] [-n] [-c] [-o] [-v] [-V]\n", argv[0]);
             return 2;
         }
+    }
+    if (elm327_enabled && (strcmp(address, DEFAULT_ADDRESS) != 0 ||
+        (elm327_address && !bt_valid_address(elm327_address)))) {
+        fprintf(stderr, "-E requires auto, bench, or a Bluetooth MAC address and a loopback listener\n");
+        return 2;
+    }
+    if (psa_port && (!elm327_enabled || elm327_bench || psa_port < 1 || psa_port > 65535)) {
+        fprintf(stderr, "-D requires -E auto or a Bluetooth MAC address, and a port\n");
+        return 2;
     }
     srand((unsigned)time(NULL) ^ (unsigned)getpid());
     signal(SIGPIPE, SIG_IGN);
@@ -1152,7 +1360,7 @@ int main(int argc, char **argv)
     sa.sa_flags = SA_RESTART;
     sigaction(SIGUSR1, &sa, NULL);
 
-    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    int srv = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     int one = 1;
     setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     struct sockaddr_in sin;
@@ -1167,10 +1375,30 @@ int main(int argc, char **argv)
         fprintf(stderr, "can't listen on %s:%d: %s\n", address, port, strerror(errno));
         return 1;
     }
+    /* -D: all addresses; the session launcher opens the port in the NAC's firewall. */
+    int psa_srv = -1;
+    if (psa_port) {
+        psa_srv = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        struct sockaddr_in any;
+        memset(&any, 0, sizeof any);
+        any.sin_family = AF_INET;
+        any.sin_port = htons((uint16_t)psa_port);
+        any.sin_addr.s_addr = htonl(INADDR_ANY);
+        if (psa_srv >= 0)
+            setsockopt(psa_srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        if (psa_srv < 0 || bind(psa_srv, (struct sockaddr *)&any, sizeof any) < 0 || listen(psa_srv, 4) < 0) {
+            fprintf(stderr, "can't listen on port %d: %s\n", psa_port, strerror(errno));
+            return 1;
+        }
+    }
     write_pidfile(pidfile);
     if (spy_path && *spy_path)
         spy_start(spy_path, spy_socket);
     say("nac-appserver %s on %s:%d, www %s", VERSION, address, port, www);
+    if (psa_port) {
+        say("ELM327 for PC tools on ws://<NAC>:%d/ws", psa_port);
+        elm327_link_init(&psa_link, elm327_address, NULL);
+    }
 
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -1179,8 +1407,18 @@ int main(int argc, char **argv)
     pthread_t keeper;
     if (pthread_create(&keeper, &attr, keeper_thread, NULL) != 0)
         say("can't start the copy keeper: %s", strerror(errno));
+    pthread_t link_keeper;
+    if (psa_port && pthread_create(&link_keeper, &attr, psa_keeper, NULL) != 0)
+        say("can't start the ELM327 keeper: %s", strerror(errno));
     while (!stop) {
-        int fd = accept(srv, NULL, NULL);
+        struct pollfd listeners[2] = {{.fd = srv, .events = POLLIN}, {.fd = psa_srv, .events = POLLIN}};
+        if (poll(listeners, psa_srv >= 0 ? 2 : 1, -1) < 0) {
+            if (errno != EINTR)
+                say("poll: %s", strerror(errno));
+            continue;
+        }
+        int network = psa_srv >= 0 && (listeners[1].revents & POLLIN);
+        int fd = accept4(network ? psa_srv : srv, NULL, NULL, SOCK_CLOEXEC);
         if (fd < 0) {
             if (errno != EINTR)
                 say("accept: %s", strerror(errno));
@@ -1204,6 +1442,7 @@ int main(int argc, char **argv)
             continue;
         }
         c->fd = fd;
+        c->network = network;
         if (pthread_create(&t, &attr, client_thread, c) != 0) {
             close(fd);
             free(c);
@@ -1212,6 +1451,9 @@ int main(int argc, char **argv)
             pthread_mutex_unlock(&clients_lock);
         }
     }
+    /* Let a started bench write finish its restoration when the SSH launcher exits. */
+    pthread_mutex_lock(&elm327_write_lock);
+    pthread_mutex_unlock(&elm327_write_lock);
     unlink(pidfile);
     return 0;
 }

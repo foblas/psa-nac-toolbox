@@ -24,6 +24,7 @@ from nac_manager.tui.journal import JournalScreen
 from nac_manager.tui.file_manager import FileManagerScreen
 from nac_manager.tui.browser_config import BrowserConfigScreen
 from nac_manager.tui.can import VucScreen
+from nac_manager.tui.elm327 import Elm327Screen
 
 
 class NACManagerApp(App):
@@ -90,9 +91,10 @@ class NACManagerApp(App):
         height: 1fr;
     }
     /* a Vertical: beat the TabPane > Vertical rule, so its buttons stay on screen */
-    TabPane > BrowserConfigScreen, TabPane > VucScreen {
+    TabPane > BrowserConfigScreen, TabPane > VucScreen, TabPane > Elm327Screen {
         height: 1fr;
     }
+    #elm-body { height: 1fr; }
     /* Browser tab: app rules beat DEFAULT_CSS, so the sizes the generic
        Horizontal / RichLog rules would set are given here */
     #brw-top { height: 3; }
@@ -219,6 +221,7 @@ class NACManagerApp(App):
         Binding("f9", "switch_tab('monitor')", "Monitor", priority=True),
         Binding("f10", "switch_tab('browser')", "Browser", priority=True),
         Binding("f11", "switch_tab('vuc')", "VUC", priority=True),
+        Binding("f12", "switch_tab('elm327')", "ELM327", priority=True),
         Binding("ctrl+q", "quit", "Quit"),
         Binding("ctrl+r", "refresh", "Refresh"),
     ]
@@ -256,6 +259,8 @@ class NACManagerApp(App):
                 yield BrowserConfigScreen(self.manager)
             with TabPane("VUC", id="vuc"):
                 yield VucScreen(self.manager)
+            with TabPane("ELM327", id="elm327"):
+                yield Elm327Screen(self.manager)
         yield Footer()
 
     def on_mount(self) -> None:

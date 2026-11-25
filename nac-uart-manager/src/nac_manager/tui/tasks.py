@@ -249,12 +249,15 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
 
     def _field_changed(self, widget: Any, value: Any) -> None:
         name = getattr(widget, "param_name", None)
-        if self._current and name:
-            raw = self._raw[self._current.id]
-            if self._current.load_values and str(raw.get(name)) != str(value):
-                self._edited[self._current.id] = True
-            raw[name] = value
-            self._update_plan()
+        if not self._current or not name or widget.id != f"tp-{self._form_gen}-{name}":
+            return
+        if value != widget.value:
+            return  # A queued event can arrive after values from the NAC replace its value.
+        raw = self._raw[self._current.id]
+        if self._current.load_values and str(raw.get(name)) != str(value):
+            self._edited[self._current.id] = True
+        raw[name] = value
+        self._update_plan()
 
     # --- Live plan ---------------------------------------------------------------
 

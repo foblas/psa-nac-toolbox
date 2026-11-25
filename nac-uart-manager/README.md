@@ -16,6 +16,7 @@ A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC he
 - **Journal** — SQLite-backed operation log with timestamps, commands, undo metadata, and export
 - **CLI Mode** — `--no-tui` for scripted use: `nac-manager action list`, `nac-manager action run`, etc.
 - **Monitor** (F9) — live CPU per core, memory, swap, CPU temperature, network rates, filesystems and a sortable, filterable process list (CPU %, memory, threads, state); samples every 2 s over SSH, every 5 s or more over the UART
+- **ELM327** (F12, over SSH) — scan for and pair adapters, send read-only diagnostic commands, and read zones from a PyPSADiag KWP HAB profile. [Setup and commands](nac_src/BLUETOOTH_SPP.md#nac-adapter-management-and-bench-client)
 - **Live view & remote touch** (over SSH) — the NAC's screen in your browser, updated as it changes; clicks and drags on it are touches on the NAC, a right-click is a three-finger tap (the home menu), and a button saves the picture as PNG (Tasks → Live view & remote touch, or `nac-liveview`)
 - **Swipe volume** — drag along the top bar of the NAC's screen to change the volume; a small C program on the NAC (`nac_src/topswipe`), configurable through `/Data/mnt-wt/custom/etc/topswipe.conf` (Tasks → Custom → Swipe volume)
 - **App service** — serves the bridge's web app from the NAC itself on `ws://127.0.0.1:18300`, so Connected Apps starts without waiting for the bridge's Wi-Fi; a small C program on the NAC (`nac_src/appserver`), used by the bridge app's loader v4 (Tasks → Custom → App service; see `WEBAPP_ROADMAP.md`)

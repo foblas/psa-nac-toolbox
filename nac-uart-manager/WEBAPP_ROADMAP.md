@@ -584,6 +584,10 @@ Items 2–5 below record the C++ route that was built first and then replaced.
 
 ### Later
 
+- Telecoding will keep the ESP32 WebSocket and add an ELM327 option through
+  a WebSocket service on the NAC. The future web app
+  flow covers scanning, first-time Bluetooth PIN pairing, and reconnecting
+  previously paired adapters. See [Bluetooth SPP notes](nac_src/BLUETOOTH_SPP.md#telecoding-through-an-elm327).
 - **espflasher:** first tell the user to finish with the bridge's `/update`
   page after flashing (no firmware change). Then a serial upload of the web app
   to the new firmware for a single-step USB install. A littlefs image only for

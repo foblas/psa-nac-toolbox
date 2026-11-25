@@ -22,8 +22,10 @@ TOPSWIPE_SRC := topswipe/topswipe.c topswipe/gesture.c
 TOPSWIPE_HDR := topswipe/gesture.h
 LIVEVIEW_SRC := liveview/liveview.c liveview/deflate.c
 LIVEVIEW_HDR := liveview/deflate.h
-APPSERVER_C   := appserver/appserver.c appserver/hash.c appserver/fetch.c appserver/spy.c appserver/frames.c
-APPSERVER_HDR := appserver/hash.h appserver/fetch.h appserver/spy.h appserver/frames.h
+BLUETOOTH_SRC := appserver/elm327.c appserver/elm327_api.c appserver/elm327_diag.c appserver/elm327_psa.c appserver/elm327_link.c appserver/bluetooth.c dbusmon/wire.c
+BLUETOOTH_HDR := appserver/elm327.h appserver/elm327_api.h appserver/elm327_diag.h appserver/elm327_psa.h appserver/elm327_link.h appserver/bluetooth.h dbusmon/wire.h
+APPSERVER_C   := appserver/appserver.c appserver/hash.c appserver/fetch.c appserver/spy.c appserver/frames.c $(BLUETOOTH_SRC)
+APPSERVER_HDR := appserver/hash.h appserver/fetch.h appserver/spy.h appserver/frames.h $(BLUETOOTH_HDR)
 APPSERVER_ARM_OBJ  := $(patsubst %,$(OUT)/arm/%.o,$(APPSERVER_C))
 APPSERVER_HOST_OBJ := $(patsubst %,$(OUT)/host/%.o,$(APPSERVER_C))
 URLPSA_SRC := urlpsa/urlpsa.c urlpsa/parse.c
@@ -48,8 +50,8 @@ $(OUT)/nac-vucspy: vucspy/vucspy.c | $(OUT)
 	$(CC) $(NAC_CFLAGS) -o $@ $<
 	$(STRIP) $@
 
-$(OUT)/nac-dbusmon: dbusmon/dbusmon.c | $(OUT)
-	$(CC) $(NAC_CFLAGS) -o $@ $<
+$(OUT)/nac-dbusmon: dbusmon/dbusmon.c dbusmon/wire.c dbusmon/wire.h | $(OUT)
+	$(CC) $(NAC_CFLAGS) -o $@ dbusmon/dbusmon.c dbusmon/wire.c
 	$(STRIP) $@
 
 $(OUT)/nac-liveview: $(LIVEVIEW_SRC) $(LIVEVIEW_HDR) | $(OUT)
@@ -101,11 +103,15 @@ $(OUT)/vucspy-host: vucspy/vucspy.c | $(OUT)
 $(OUT)/test_urlpsa: urlpsa/test_urlpsa.c urlpsa/parse.c $(URLPSA_HDR) | $(OUT)
 	$(HOSTCC) $(CFLAGS) -o $@ urlpsa/test_urlpsa.c urlpsa/parse.c
 
-test: $(OUT)/test_topswipe $(OUT)/test_deflate $(OUT)/liveview-host $(OUT)/appserver-host $(OUT)/vucspy-host $(OUT)/test_urlpsa
+$(OUT)/test_elm327: appserver/test_elm327.c $(BLUETOOTH_SRC) $(BLUETOOTH_HDR) | $(OUT)
+	$(HOSTCC) $(CFLAGS) -o $@ appserver/test_elm327.c $(BLUETOOTH_SRC)
+
+test: $(OUT)/test_topswipe $(OUT)/test_deflate $(OUT)/liveview-host $(OUT)/appserver-host $(OUT)/vucspy-host $(OUT)/test_urlpsa $(OUT)/test_elm327
 	$(OUT)/test_topswipe
 	python3 liveview/test_liveview.py $(OUT)
 	python3 appserver/test_appserver.py $(OUT)
 	$(OUT)/test_urlpsa
+	$(OUT)/test_elm327
 
 clean:
 	rm -rf $(OUT)
