@@ -167,6 +167,6 @@ copy a binary to the build VM and use `arm-linux-gnueabihf-objdump`/`readelf`
 | [nac_src/NAV_MAPS.md](nac_src/NAV_MAPS.md) | NDS maps, OV2 POIs. |
 | [nac_src/BLUETOOTH_SPP.md](nac_src/BLUETOOTH_SPP.md) | ELM327 over Bluetooth SPP. |
 | [can_table/README.md](can_table/README.md) | The AEE2010 CAN table (both directions), the web app's decoder, the cross-check against the bridge. |
-| [USB_UPDATE_PLAN.md](USB_UPDATE_PLAN.md) | Updating the NAC programs from a USB stick, without SSH (plan for a later session). |
+| [USB_UPDATE_PLAN.md](USB_UPDATE_PLAN.md) | Installing, updating and removing NAC apps from a USB stick, without SSH (plan for a later session). |
 | [nac_src/SELF_TELECODING.md](nac_src/SELF_TELECODING.md) | The NAC changing its own coding zones (future idea, plan for a later session). |
 | `tools/https_probe/` | The browser storage / https probe page and its results. |

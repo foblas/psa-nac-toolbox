@@ -1,9 +1,9 @@
-# Updating the NAC programs from a USB stick
+# Installing, updating and removing NAC apps from a USB stick
 
 A plan written on 2026-11-27, to be built in a later session. Goal: a user
-who isn't technical can update the programs on a rooted NAC (nac-appserver
-and the rest) without SSH, the UART or a PC tool. Download one file, copy
-it to a USB stick, plug the stick into the car.
+who isn't technical can install, update and remove the programs on a rooted
+NAC (nac-appserver and the rest) without SSH, the UART or a PC tool.
+Download a file, copy it to a USB stick, plug the stick into the car.
 
 ## Why USB
 
@@ -21,16 +21,22 @@ it to a USB stick, plug the stick into the car.
 
 ## What the user does
 
-1. Download `nac-update-<version>.tar.gz`.
+1. Download the file for what they want:
+   - install or update an app: `nac-update-<app>-<version>.tar.gz`, e.g.
+     `nac-update-appserver-13.tar.gz`;
+   - remove an app: `nac-remove-<app>.txt`, e.g. `nac-remove-topswipe.txt`;
+   - remove every app: `nac-remove-all.txt`.
 2. Copy it to the top folder of a USB stick formatted **FAT32** (not exFAT,
-   see below). Don't unpack or rename it.
+   see below). Don't unpack or rename it. Several files on one stick are
+   fine (one per app).
 3. With the car on, plug the stick into the NAC and wait about a minute.
 4. Unplug it, and plug it into a PC: `nac-update-result.txt` on the stick
-   says what happened ("Installed 13", or what went wrong).
+   says what happened, one line per file ("appserver: installed 13",
+   "topswipe: removed", or what went wrong).
 
-Plugging the same stick in again does nothing: the version is already
-installed. A stick with an older package installs the older version, which
-is also how a bad update is undone.
+Plugging the same stick in again does nothing: those versions are already
+installed, or those apps already removed. A stick with an older package
+installs the older version, which is also how a bad update is undone.
 
 ## What the NAC knows already (firmware 42.01.72.32)
 
@@ -43,40 +49,72 @@ From the extract (`etc/udev/rules.d/50-mount-usb.rules`, `etc/busybox.links`):
   over 32 GB often come formatted exFAT and won't show up at all: the user
   instructions must say FAT32.
 - Unplugging runs `umount -l`, so a stick pulled out while being read makes
-  the read fail, which stops the update before anything is replaced.
+  the read fail, which stops the install before anything is replaced.
 - BusyBox has `tar`, `gzip`/`gunzip`/`zcat` and `sha256sum`. Whether its
   `tar` takes `-z` isn't checked, so the updater uses `gzip -dc | tar -x`.
 - `nac_manager/backup_usb.py` already remounts a stick read-write and back
   (`mount -o remount,rw|ro`), as the result file needs.
 
-## The package
+## Apps and packages
 
-A gzipped tar laid out like `/Data/mnt-wt/custom/`:
+An **app** is a name (`appserver`, `topswipe`, `usbupdate`) and the files it
+puts under `/Data/mnt-wt/custom/`. **One package = one app.** Today's
+programs become:
+
+| App | Files |
+|---|---|
+| `usbupdate` | `start.d/40-usbupdate.sh` (the updater itself) |
+| `appserver` | `bin/nac-appserver`, `bin/nac-urlpsa`, `start.d/60-appserver.sh` |
+| `topswipe` | `bin/nac-topswipe`, `start.d/70-topswipe.sh`, `etc/topswipe.conf` (default) |
+
+The bench tools (`nac-liveview`, `nac-vucspy`) aren't apps: the manager
+copies them itself. SSH (`50-ssh.sh`, `ssh/`) isn't one either: it stays as
+the manager set it up.
+
+A package is a gzipped tar laid out like `/Data/mnt-wt/custom/`, plus a few
+files at its top:
 
 ```
-VERSION                     one line, e.g. 13
-bin/nac-appserver
-bin/nac-urlpsa
-bin/nac-topswipe
-start.d/40-usbupdate.sh     the updater itself
-start.d/60-appserver.sh
-start.d/70-topswipe.sh
+APP           one line: the app's name, e.g. appserver
+VERSION       one line: a number that goes up by one, e.g. 13
+bin/...       programs
+start.d/...   its start-up script(s)
+etc/...       default settings, written only if the file isn't there yet
+install.sh    optional: run once after the files are in place
+remove.sh     optional: undoes what install.sh did, kept for removal
 ```
 
 - **No manifest and no signature.** gzip's own CRC-32 catches a damaged
   copy: `gzip -t` fails, and nothing is installed.
-- **Left out on purpose:** `etc/` (the user's settings, e.g.
-  `topswipe.conf`; the programs keep their defaults when a file is
-  missing), `www/` (nac-appserver keeps the app copy itself),
-  `start.d/50-ssh.sh` and `ssh/` (SSH stays as the user set it up), and the
-  bench tools `nac-liveview` and `nac-vucspy` (the manager copies those
-  itself).
-- Built by a new repo script, `tools/make_usb_update.py VERSION`, from the
-  programs `build_nac.py` commits and the scripts in `nac_files/`: owner 0,
-  mode 755 for `bin/` and `start.d/`, LF line endings checked, output
-  `dist/nac-update-<VERSION>.tar.gz`.
-- `VERSION` is a plain number that goes up by one. The updater compares it
-  for "different", not "newer", so older packages install too.
+- `VERSION` is compared for "different", not "newer", so older packages
+  install too.
+- `etc/` files are never overwritten: the user's settings survive updates.
+  An app's programs keep working with an older settings file (missing keys
+  get their defaults), as `topswipe.conf` already does.
+- `install.sh` is for apps that need more than files in place, e.g. writing
+  a key in `WebBrowser.ini`. It runs as root with `CUSTOM` set, and must be
+  safe to run twice (a power cut, a retry). `remove.sh` undoes it.
+- Built by a new repo script, `tools/make_usb_update.py APP VERSION`, from
+  the programs `build_nac.py` commits and the scripts in `nac_files/`, with
+  a small table of which files belong to which app: owner 0, mode 755 for
+  `bin/`, `start.d/` and the two scripts, LF line endings checked, output
+  `dist/nac-update-<APP>-<VERSION>.tar.gz`. The remove files are one line of
+  text each, made by the same script.
+
+### What the NAC remembers
+
+The updater keeps one folder per installed app:
+
+```
+/Data/mnt-wt/custom/apps/<app>/VERSION     the installed version
+/Data/mnt-wt/custom/apps/<app>/FILES       every file it installed, one path per line
+/Data/mnt-wt/custom/apps/<app>/remove.sh   the package's remove.sh, if it had one
+```
+
+`FILES` is what removal works from, so a remove file needs no list of its
+own and works without the package. The manager's own installs (Tasks → App
+service: install, Swipe volume: install) write the same folder, so an app
+installed either way can be updated or removed either way.
 
 ## The updater: `start.d/40-usbupdate.sh`
 
@@ -86,32 +124,116 @@ can still be replaced from a stick.
 
 Each round:
 
-1. Look for `/media/*/nac-update-*.tar.gz`. Nothing → sleep.
-2. A stick this loop already handled (its `/media/<UUID>`, kept until that
-   folder disappears) → sleep. This stops it running every 5 s while the
-   stick stays in.
-3. More than one package on the stick → result "more than one
-   nac-update file on the stick", stop.
-4. `gzip -t` the file. Fails → result "the file is damaged, copy it
-   again", stop.
-5. Unpack into `/Data/mnt-wt/custom/.update/` (the same filesystem, so
-   the moves below are renames). Read `VERSION`. Same as
-   `/Data/mnt-wt/custom/VERSION` → result "13 is already installed", stop.
-6. Move each file into place with `mv` (a rename: running programs keep
-   their old file open, so no "Text file busy"). Keep the replaced file as
-   `<name>.old`, overwriting an older `.old`.
-7. Restart each service whose program or script changed: kill the PID in
-   its pidfile (after checking `/proc/<pid>/cmdline`, as the start.d
-   scripts do), then start its script in the background. The updater
-   itself isn't restarted: `sh` keeps reading the old file it opened, and
-   the new one runs from the next boot.
-8. Write `VERSION` last. A power cut before this point leaves the version
-   unrecorded, so plugging the stick in again installs it again.
-9. Write the result: remount the stick read-write, write
-   `nac-update-result.txt` (time, old and new version, each file, each
-   restart, or the error), `sync`, remount read-only. Also appended to
-   `/Data/mnt-wt/custom/update.log`.
-10. Remove `.update/`.
+1. Look for `/media/*/nac-update-*.tar.gz` and `/media/*/nac-remove-*.txt`.
+   Nothing → sleep.
+2. A stick already handled (its `/media/<UUID>` in
+   `/tmp/nac-usbupdate.handled`, kept until that folder disappears) →
+   sleep. This stops it running every 5 s while the stick stays in.
+3. Handle each file in name order (removals first, then installs; the
+   `usbupdate` package last), then write the result file (below). One
+   file's error doesn't stop the others.
+
+Stopping and starting an app's services works the same everywhere: a
+process belongs to an app if `/proc/<pid>/exe` is one of the app's `bin/`
+files (or that path with ` (deleted)`, for a program whose file was just
+replaced). Stop = `kill`, wait up to 5 s, then `kill -9`. Start = run each
+of the app's `start.d` scripts in the background, as `start.sh` does. So
+the updater needs no pidfile names, and the start.d scripts stay as they
+are.
+
+### Installing or updating an app
+
+1. `gzip -t` the file. Fails → "the file is damaged, copy it again".
+2. Unpack into `/Data/mnt-wt/custom/.update/` (the same filesystem, so the
+   moves below are renames). Read `APP` and `VERSION`; a missing or odd one
+   → "not a NAC update file".
+3. Same version as `apps/<app>/VERSION` → "13 is already installed".
+4. Two packages for the same app on one stick → "two files for appserver",
+   neither installed.
+5. A file another app has in its `FILES` → "bin/x belongs to topswipe",
+   not installed.
+6. Stop the app's running programs (an update; a new app has none).
+7. Move each file into place with `mv` (a rename: a program still running
+   keeps its old file open, so no "Text file busy"). Keep a replaced file
+   as `<name>.old`, overwriting an older `.old`. `etc/` files only where
+   none exists.
+8. Files the old version had (its `FILES`) and the new one doesn't are
+   deleted, so an update can drop a program.
+9. Run `install.sh` if the package has one. Fails → "install.sh failed",
+   the version isn't recorded (so plugging the stick in again retries), go
+   on with the next file.
+10. Write `apps/<app>/FILES`, copy `remove.sh`, write `apps/<app>/VERSION`
+    last. A power cut before this point leaves the version unrecorded, so
+    plugging the stick in again installs it again.
+11. Start the app's services.
+12. Remove `.update/`.
+
+The updater's own package (`usbupdate`) is installed differently: see
+"The updater updating itself" below.
+
+### The updater updating itself
+
+The `usbupdate` package is handled last, after every other file on the
+stick, and the old updater writes the result file (its line included)
+before handing over. The new version runs at once instead of at the next
+boot (a NAC may mostly sleep and seldom boot).
+
+1. **Check it before installing:** `sh -n` on the new `40-usbupdate.sh`
+   (checks the syntax, runs nothing). Fails → "the new updater is damaged",
+   nothing installed.
+2. **Install it like any app** (steps 1–10 above): the new script replaces
+   the old one with `mv`. This is safe while the old one runs: `sh` reads
+   its script a bit at a time, but from the file it opened, which a rename
+   leaves untouched. Never overwrite the running script in place (`cp`,
+   `cat >`): `sh` would carry on in the middle of the new text. The
+   manager's upload also writes a temporary file and renames it.
+3. **Self-test:** run the new script with `--selftest`. It checks what it
+   needs (the BusyBox tools it calls, `CUSTOM` writable, the `apps/` records
+   readable) and exits 0 or prints what's wrong. Fails → move
+   `40-usbupdate.sh.old` back, record the old version again, report "the
+   new updater failed its self-test, kept <old version>", and carry on with
+   the old one. This is a rollback for the updater only: it is the one app
+   whose mistake would lock out USB updates (a broken updater can't fix
+   itself from a stick; SSH or the manager would be needed).
+4. **Hand over:** `exec sh` on the new script. The one thing the loop
+   remembers, which sticks it has already handled, is kept in
+   `/tmp/nac-usbupdate.handled` (one `/media/<UUID>` per line, cleared when
+   the folder disappears), so the new version doesn't handle the same stick
+   again. The result file already says which updater version is now
+   running.
+
+**Compatibility:** a new updater must read the `apps/<app>/` records an
+older one wrote. Keep that format as it is; if it ever has to change, add
+`/Data/mnt-wt/custom/apps/FORMAT` (a number, missing = 1) and have the new
+updater convert older records when it starts.
+
+### Removing an app
+
+For `nac-remove-<app>.txt` (the file's content is ignored, only its name
+counts):
+
+1. No `apps/<app>/` → "topswipe isn't installed".
+2. `usbupdate` → refused: "the USB updater can't remove itself" (that would
+   end USB updates; it needs SSH or the manager).
+3. Stop the app's programs.
+4. Run its `remove.sh` if it has one. A failure is reported, the removal
+   goes on.
+5. Delete every file in its `FILES` except `etc/` files (settings are kept,
+   so installing the app again later keeps them), and their `.old` copies.
+6. Delete `apps/<app>/`.
+
+`nac-remove-all.txt` does this for every app in `apps/` except `usbupdate`:
+the way back to a NAC with only SSH and the updater, if something goes
+wrong and the user doesn't know which app. What it leaves: SSH, the boot
+hook on the root filesystem, the updater, the settings files, and whatever
+nac-appserver downloaded into `www/`.
+
+### The result file
+
+After the stick's files are handled: remount the stick read-write, write
+`nac-update-result.txt` (time, then one line per file: the app, old and new
+version or "removed", or the error), `sync`, remount read-only. The same
+lines are appended to `/Data/mnt-wt/custom/update.log`.
 
 Paths come from variables (`MEDIA=/media`, `CUSTOM=/Data/mnt-wt/custom`),
 so the script can be tested on the build VM with folders standing in for
@@ -120,38 +242,63 @@ the stick and `/Data`.
 ## Getting the updater onto a NAC the first time
 
 It needs the boot hook and `start.sh`, which come with permanent SSH
-(Tasks → Enable SSH access, Keep after reboot). After that the manager's
-App service and Swipe volume installs copy `40-usbupdate.sh` too, or there
-is a Task of its own ("USB updates: install"). Rooting a NAC still needs
-the UART once; this plan covers the updates after that.
+(Tasks → Enable SSH access, Keep after reboot). Then a Task of its own
+("USB updates: install") copies `40-usbupdate.sh` and writes
+`apps/usbupdate/`. Rooting a NAC still needs the UART once; this plan
+covers everything after that.
+
+## What it can't do
+
+- **Change the read-only root filesystem** (a systemd unit, the CAN tap's
+  drop-in in `CAN_TAP_TASK.md`): remounting `/` unattended from a stick is
+  too risky. Those stay with SSH and the manager. `install.sh` must not
+  remount `/`.
+- **Root a NAC:** the boot hook and the updater must be there first.
+- **Pages of the web app:** `www/` belongs to nac-appserver (the bridge's
+  app copy). Extra pages for the NAC (the "NAC extensions" bundle in
+  `WEBAPP_ROADMAP.md`) would be an app with a folder of their own, e.g.
+  `www-ext/`.
 
 ## Steps
 
-1. `40-usbupdate.sh` and its tests on the build VM (`make test`): a new
-   package, the same version, an older version, a cut-off file, two
-   packages, a stick removed while unpacking (the file disappears), a
-   service restarted, the updater replacing itself, a power cut between
-   moves (kill the script there, run it again).
-2. `tools/make_usb_update.py` and a test that the tar has the right paths,
-   modes and LF scripts.
-3. Install it with the manager (step above), and add it to
-   `tests/test_nac_src.py`'s checks like the other `nac_files`.
+1. `40-usbupdate.sh` and its tests on the build VM (`make test`):
+   - install: a new app, an update, the same version, an older version, a
+     cut-off file, not a package, two packages for one app, a file owned by
+     another app, a file dropped by the update, `etc/` kept, `install.sh`
+     failing (retried next time), a power cut between moves (kill the
+     script there, run it again);
+   - remove: an app, one not installed, `usbupdate` refused, `remove.sh`
+     run, settings kept, `nac-remove-all.txt`;
+   - services: stopped and started by their programs' paths, also after
+     the file was replaced;
+   - the stick removed while unpacking;
+   - the updater replacing itself: the new one running at once and not
+     handling the same stick again, a syntax error refused, a failed
+     `--selftest` putting the old one back, a running loop unharmed by the
+     rename.
+2. `tools/make_usb_update.py` (packages and remove files) and a test that a
+   package has the right paths, modes and LF scripts.
+3. The manager: the "USB updates: install" Task, and `apps/<app>/` written
+   by the existing App service and Swipe volume installs (and removed by
+   their removes). Add `40-usbupdate.sh` to `tests/test_nac_src.py`'s checks
+   like the other `nac_files`.
 4. Bench test on the NAC with a real FAT32 stick: each case from step 1
    that can be done by hand; check that the HMI's own USB media handling
-   (it may switch to the USB source) isn't disturbed; check an exFAT stick
-   is simply ignored.
+   (it may switch to the USB source) isn't disturbed; check that an exFAT
+   stick is simply ignored.
 5. User instructions: a short page for the release (download, FAT32, copy,
-   plug in, read the result file).
+   plug in, read the result file; how to remove an app).
 
 ## Trade-offs taken
 
 - **No signature:** anyone who can plug a stick into the car can install
-  programs that run as root on the NAC. That is physical access to the
-  cabin. If that ever matters, a confirmation tap on the screen (through
-  nac-appserver and the web app) is the cheaper fix, a signature the
-  stronger one.
+  programs, or run an `install.sh`, as root on the NAC. That is physical
+  access to the cabin. If that ever matters, a confirmation tap on the
+  screen (through nac-appserver and the web app) is the cheaper fix, a
+  signature the stronger one.
 - **No automatic rollback:** the previous files stay as `.old`, and an
-  older package on a stick puts the old version back.
+  older package on a stick puts the old version back. `nac-remove-all.txt`
+  is the way out when that isn't enough.
 - **Feedback only on the stick:** the user has to look at the result file
   on a PC.
 
@@ -161,14 +308,14 @@ the UART once; this plan covers the updates after that.
   the front over D-Bus (`sltShowPortalBrowserScreen`, see
   `nac_src/HMI_SLOTS.md`) and the web app it serves shows the result (and,
   if wanted, an Install button before anything is replaced).
-- The web app's Setup shows the installed `VERSION`.
+- The web app's Setup lists the installed apps and versions (from
+  `apps/`).
 
 ## Open questions
 
-- Should a package install a program the user never installed or removed
-  (e.g. nac-topswipe)? Simplest: the package installs everything in it.
-  Alternative: update only programs whose start.d script is already there.
 - Does the NAC stay awake long enough after the engine stops to finish?
-  The update takes seconds, but the instructions say "car on".
+  An install takes seconds, but the instructions say "car on".
 - Does the HMI react to a stick with no media on it (a "no playable files"
   message)? Harmless, but worth knowing for the instructions.
+- Should removing an app also delete its settings? This plan keeps them;
+  a `nac-remove-<app>-settings.txt` could delete them too if users ask.
