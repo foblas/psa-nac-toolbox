@@ -31,10 +31,10 @@ fi
 PORT=$(sed -n 's/^websocket=\([0-9][0-9]*\)[[:space:]]*$/\1/p' "$ELM327_CONF" 2>/dev/null | tail -n 1)
 if [ -n "$PORT" ] && [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ]; then
   # The NAC's firewall drops everything by default, in both directions.
-  iptables -C INPUT -p tcp --dport "$PORT" -j ACCEPT 2>/dev/null ||
-    iptables -I INPUT 1 -p tcp --dport "$PORT" -j ACCEPT
-  iptables -C OUTPUT -p tcp --sport "$PORT" -j ACCEPT 2>/dev/null ||
-    iptables -I OUTPUT 1 -p tcp --sport "$PORT" -j ACCEPT
+  iptables -w -C INPUT -p tcp --dport "$PORT" -j ACCEPT 2>/dev/null ||
+    iptables -w -I INPUT 1 -p tcp --dport "$PORT" -j ACCEPT
+  iptables -w -C OUTPUT -p tcp --sport "$PORT" -j ACCEPT 2>/dev/null ||
+    iptables -w -I OUTPUT 1 -p tcp --sport "$PORT" -j ACCEPT
   echo "ELM327 websocket on port $PORT"
   exec "$B" -w "$W" -p "$PIDFILE" -E auto -D "$PORT"
 fi

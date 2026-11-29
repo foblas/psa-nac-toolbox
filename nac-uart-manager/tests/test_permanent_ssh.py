@@ -33,6 +33,7 @@ case "$(basename "$0")" in
 esac
 """
 FAKE_IPTABLES = r"""#!/bin/sh
+[ "$1" = -w ] && shift  # wait for the xtables lock: nothing to wait for here
 op=$1; chain=$2; shift 2
 [ "$op" = -I ] && shift
 rule="$chain $*"

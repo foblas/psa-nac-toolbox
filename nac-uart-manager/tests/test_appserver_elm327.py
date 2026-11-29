@@ -36,4 +36,4 @@ def test_start_script_reads_the_setting():
     script = remote_files.read(asv.START).decode()
     assert "\r" not in script
     assert 'exec "$B" -w "$W" -p "$PIDFILE" -E auto -D "$PORT"' in script
-    assert "iptables -I INPUT 1 -p tcp --dport \"$PORT\" -j ACCEPT" in script
+    assert "iptables -w -I INPUT 1 -p tcp --dport \"$PORT\" -j ACCEPT" in script

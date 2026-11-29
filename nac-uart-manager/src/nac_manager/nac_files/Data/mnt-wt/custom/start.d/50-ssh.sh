@@ -25,11 +25,14 @@ done
 [ -f "$P/hostkey" ] || "$P/dropbearkey" -t ed25519 -f "$P/hostkey"
 [ -f "$P/session.sh" ] || { echo "$P/session.sh missing"; exit 1; }
 
-# The NAC's firewall drops everything by default, in both directions
-iptables -C INPUT ${IFACE:+-i $IFACE} -p tcp --dport $PORT -j ACCEPT 2>/dev/null ||
-  iptables -I INPUT 1 ${IFACE:+-i $IFACE} -p tcp --dport $PORT -j ACCEPT
-iptables -C OUTPUT ${IFACE:+-o $IFACE} -p tcp --sport $PORT -j ACCEPT 2>/dev/null ||
-  iptables -I OUTPUT 1 ${IFACE:+-o $IFACE} -p tcp --sport $PORT -j ACCEPT
+# The NAC's firewall drops everything by default, in both directions.
+# -w: start.sh runs the start.d scripts at the same time, and without it an
+# iptables call that finds another holding the xtables lock fails at once
+# (seen at boot: the OUTPUT rule was never added, so SSH went silent).
+iptables -w -C INPUT ${IFACE:+-i $IFACE} -p tcp --dport $PORT -j ACCEPT 2>/dev/null ||
+  iptables -w -I INPUT 1 ${IFACE:+-i $IFACE} -p tcp --dport $PORT -j ACCEPT
+iptables -w -C OUTPUT ${IFACE:+-o $IFACE} -p tcp --sport $PORT -j ACCEPT 2>/dev/null ||
+  iptables -w -I OUTPUT 1 ${IFACE:+-o $IFACE} -p tcp --sport $PORT -j ACCEPT
 
 p=$(cat /tmp/ssh/dropbear.pid 2>/dev/null)
 if [ -n "$p" ] && grep -q dropbear /proc/$p/cmdline 2>/dev/null; then
