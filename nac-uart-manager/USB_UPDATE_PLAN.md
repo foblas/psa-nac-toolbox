@@ -276,6 +276,41 @@ covers everything after that.
      handling the same stick again, a syntax error refused, a failed
      `--selftest` putting the old one back, a running loop unharmed by the
      rename.
+
+   **Done (2026-11-29), not on a real stick yet:**
+   `src/nac_manager/nac_files/Data/mnt-wt/custom/start.d/40-usbupdate.sh`
+   and `tools/test_usbupdate.py`, 31 cases, all passing on the build VM
+   (BusyBox 1.37) and on the bench NAC itself (`--nac`, BusyBox 1.21.1, in
+   `/tmp/usbupdate-test`, removed afterwards).
+   - **Tests are their own tool, not `make test`:** the build sends only
+     `.c`/`.h`/`.py` files and the Makefile, and a change there means
+     rebuilding every program. The tool sends the script and the cases over
+     SSH, builds each case's packages with that machine's own `tar` and
+     `gzip`, runs the updater with `--once` and checks what it left behind.
+     The fake services are copies of busybox named `sleep`, so
+     `/proc/<pid>/exe` is the app's own file, like the real programs.
+   - **Covered as planned,** plus: tars with `./` paths, `APP`/`VERSION`
+     written with Windows line endings, a bad app name, a program installed
+     by the manager without a record (stopped and replaced), removals before
+     installs on one stick, a second copy of the loop exiting ("already
+     running").
+   - **Not covered:** a stick pulled out while unpacking (the read fails like
+     the cut-off file, which is covered), and a power cut in the middle of the
+     moves (covered only as "version not recorded", which installs again).
+   - **Found on the NAC's BusyBox 1.21.1:** no `command` builtin (so the
+     self-test uses `which`), no `grep -x`, no `stat`; `local`, `sleep 0.5`,
+     `readlink`, `tar -z` and `mktemp` are there.
+   - **Details decided while writing it:**
+     - only `APP`, `VERSION`, `install.sh`, `remove.sh`, `bin/`, `start.d/`
+       and `etc/` may be in a package (checked with `tar -t` before
+       unpacking; no `..`);
+     - an app name is lower-case letters, digits and `-`, and can't be `all`;
+     - services are started detached (a subshell that exits at once), so
+       they don't stay children of the loop;
+     - the loop waits 2 s after a stick appears, and keeps a pidfile
+       (`/tmp/nac-usbupdate.pid`) so only one runs;
+     - the updater's own result line is written after its self-test, so a
+       refused update reads "failed its self-test, kept 1", not "installed".
 2. `tools/make_usb_update.py` (packages and remove files) and a test that a
    package has the right paths, modes and LF scripts.
 3. The manager: the "USB updates: install" Task, and `apps/<app>/` written
