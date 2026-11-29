@@ -29,14 +29,8 @@ CUSTOM = ROOT / "src" / "nac_manager" / "nac_files" / "Data" / "mnt-wt" / "custo
 MANIFEST = ROOT / "nac_src" / "manifest.json"
 DIST = ROOT / "dist"
 
-# Which files belong to which app, as paths under /Data/mnt-wt/custom. Not apps:
-# start.d/50-ssh.sh (SSH stays as the manager set it up) and the bench tools
-# nac-liveview and nac-vucspy (the manager copies those itself).
-APPS: dict[str, list[str]] = {
-    "usbupdate": ["start.d/40-usbupdate.sh"],
-    "appserver": ["bin/nac-appserver", "bin/nac-urlpsa", "start.d/60-appserver.sh"],
-    "topswipe": ["bin/nac-topswipe", "start.d/70-topswipe.sh", "etc/topswipe.conf"],
-}
+sys.path.insert(0, str(ROOT / "src"))
+from nac_manager.usbupdate import APPS  # noqa: E402  which files belong to which app
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 

@@ -8,6 +8,7 @@ from typing import Any
 
 from nac_manager import appserver as asv
 from nac_manager import remote_files
+from nac_manager import usbupdate as uu
 from nac_manager.actions.base import Action, ActionParam, ActionPlan
 from nac_manager.actions.registry import register
 from nac_manager.models import ActionStatus, DangerLevel, JournalEntry, Reversibility
@@ -118,6 +119,7 @@ class InstallAppServer(Action):
             "NO: the boot hook isn't installed (Enable SSH access with 'Keep after reboot' installs it)",
             "used by": "loader v4 (NACL v4 in the browser's System.Settings key L), which tries this "
                        "service before the bridge",
+            "USB updates": uu.record(self._runner, "appserver"),
         }
         if script.backup:
             journal.after_state["replaced (old copy kept)"] = script.backup
@@ -127,6 +129,7 @@ class InstallAppServer(Action):
 
     def undo(self, journal: JournalEntry) -> JournalEntry:
         r = self._runner.run(f"{asv.stop_command()}; {asv.remove_command()}", timeout=15.0)
+        uu.forget(self._runner, "appserver")
         journal.status = ActionStatus.UNDONE if "AS_REMOVED" in r.stdout else ActionStatus.UNDO_FAILED
         return journal
 
@@ -157,6 +160,7 @@ class RemoveAppServer(Action):
         r = self._runner.run(f"{asv.stop_command()}; {asv.remove_command(keep)}", timeout=15.0)
         if "AS_REMOVED" not in r.stdout:
             return _fail(journal, start, f"Removal failed: {r.stdout}")
+        uu.forget(self._runner, "appserver")
         stopped = next((line.split("=", 1)[1] for line in r.stdout.splitlines()
                         if line.startswith("AS_STOPPED_PID=")), "")
         journal.after_state = {"stopped": f"pid {stopped}" if stopped else "wasn't running",

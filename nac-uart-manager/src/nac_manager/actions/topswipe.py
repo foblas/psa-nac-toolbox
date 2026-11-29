@@ -7,6 +7,7 @@ from dataclasses import fields
 from typing import Any
 
 from nac_manager import remote_files, topswipe as ts
+from nac_manager import usbupdate as uu
 from nac_manager.actions.base import Action, ActionParam, ActionPlan
 from nac_manager.actions.registry import register
 from nac_manager.models import ActionStatus, DangerLevel, JournalEntry, Reversibility
@@ -113,6 +114,7 @@ class InstallTopswipe(Action):
             "program": f"{ts.BIN} ({'updated' if prog.changed else 'unchanged'})",
             "starts at boot": "yes" if hook else
             "NO: the boot hook isn't installed (Enable SSH access with 'Keep after reboot' installs it)",
+            "USB updates": uu.record(self._runner, "topswipe"),
         }
         if script.backup or prog.backup:
             journal.after_state["replaced (old copies kept)"] = ", ".join(
@@ -123,6 +125,7 @@ class InstallTopswipe(Action):
 
     def undo(self, journal: JournalEntry) -> JournalEntry:
         r = self._runner.run(f"{ts.stop_command()}; {ts.remove_command(keep_settings=True)}", timeout=15.0)
+        uu.forget(self._runner, "topswipe")
         journal.status = ActionStatus.UNDONE if "TS_REMOVED" in r.stdout else ActionStatus.UNDO_FAILED
         return journal
 
@@ -210,6 +213,7 @@ class RemoveTopswipe(Action):
         r = self._runner.run(f"{ts.stop_command()}; {ts.remove_command(keep)}", timeout=15.0)
         if "TS_REMOVED" not in r.stdout:
             return _fail(journal, start, f"Removal failed: {r.stdout}")
+        uu.forget(self._runner, "topswipe")
         stopped = next((line.split("=", 1)[1] for line in r.stdout.splitlines()
                         if line.startswith("TS_STOPPED_PID=")), "")
         journal.after_state = {"stopped": f"pid {stopped}" if stopped else "wasn't running",

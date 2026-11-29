@@ -39,6 +39,7 @@ import nac_manager.actions.backup  # noqa: F401
 import nac_manager.actions.ssh_permanent  # noqa: F401
 import nac_manager.actions.topswipe  # noqa: F401
 import nac_manager.actions.appserver  # noqa: F401
+import nac_manager.actions.usbupdate  # noqa: F401
 import nac_manager.actions.browser  # noqa: F401
 import nac_manager.actions.brw_config  # noqa: F401
 import nac_manager.actions.reboot  # noqa: F401

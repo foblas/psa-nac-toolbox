@@ -425,6 +425,29 @@ TASKS: list[Task] = [
                         params=lambda v: {"keep_copy": v.get("keep_copy", False)})],
     ),
     Task(
+        id="usbupdate_install",
+        name="USB updates: install",
+        category="Custom",
+        description=(
+            "Let the NAC install, update and remove apps from a USB stick, without SSH: copies the "
+            "updater (start.d/40-usbupdate.sh) and starts it. It checks the sticks every 5 s for "
+            "nac-update-<app>-<version>.tar.gz and nac-remove-<app>.txt (made with "
+            "tools/make_usb_update.py) and writes nac-update-result.txt back to the stick. Only FAT32 "
+            "sticks are seen. It starts at every boot once the boot hook is installed (Enable SSH access "
+            "with 'Keep after reboot'). Anyone who can plug a stick into the car can then install "
+            "programs on the NAC. See USB_UPDATE_PLAN.md."
+        ),
+        steps=[TaskStep("usbupdate_install", "Install and start the updater")],
+    ),
+    Task(
+        id="usbupdate_remove",
+        name="USB updates: remove",
+        category="Custom",
+        description=("Stop the USB updater and delete it: USB sticks are ignored again. The apps it "
+                     "installed stay, and so do their records."),
+        steps=[TaskStep("usbupdate_remove", "Stop and delete")],
+    ),
+    Task(
         id="browser_open_url",
         name="Browser: open a URL",
         category="Custom",

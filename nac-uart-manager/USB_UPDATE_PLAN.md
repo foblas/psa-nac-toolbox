@@ -342,6 +342,38 @@ covers everything after that.
    by the existing App service and Swipe volume installs (and removed by
    their removes). Add `40-usbupdate.sh` to `tests/test_nac_src.py`'s checks
    like the other `nac_files`.
+
+   **Done (2026-11-29), tried on the bench NAC:**
+   - Tasks → Custom → **USB updates: install** copies `40-usbupdate.sh`
+     (SHA-256 checked; a script, so over SSH or the console), writes
+     `apps/usbupdate/`, stops a running updater and starts the new one, runs
+     its `--selftest` and reports the apps it knows and whether it starts at
+     boot. **USB updates: remove** stops and deletes it and its record; the
+     apps it installed and their records stay.
+   - `nac_manager/usbupdate.py` holds the app table (the builder now imports
+     it from there, so packages and the manager's records list the same
+     files) and the NAC commands.
+   - **App service: install** and **Swipe volume: install** write their
+     app's record; their removes (and undos) delete it. A failed record
+     doesn't fail the install: it only shows in the result ("USB updates:
+     NOT recorded"), and a stick still installs over the files.
+   - **The version the manager records is `manager`**, not a number, so any
+     package on a stick counts as different and installs; the result then
+     reads "installed 13 (was manager)".
+   - `40-usbupdate.sh` is already covered by the existing check that every
+     text file in `nac_files/` has LF line endings (`tests/test_permanent_ssh.py`),
+     so `tests/test_nac_src.py` needed nothing.
+   - Tests: `tests/test_usbupdate.py` (13): the record written in a real
+     shell matches what the updater writes (sorted `FILES`, `VERSION`, no
+     `remove.sh`), the install and remove actions, the Tasks, and the record
+     and forget steps of the App service and Swipe volume installs and
+     removes.
+   - **Bench (2026-11-29):** the install ran over SSH: updated, self-test
+     ok, record written, the loop running (`sh .../40-usbupdate.sh`), "starts
+     at boot: yes". The updater is left installed there for the stick test
+     (step 4). The App service and Swipe volume on the bench were installed
+     before records existed, so they have none until they are installed
+     again; a stick installs over them anyway.
 4. Bench test on the NAC with a real FAT32 stick: each case from step 1
    that can be done by hand; check that the HMI's own USB media handling
    (it may switch to the USB source) isn't disturbed; check that an exFAT
