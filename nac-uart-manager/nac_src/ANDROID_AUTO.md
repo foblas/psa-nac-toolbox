@@ -202,8 +202,34 @@ callback, and with a route started in Google Maps (phone not moving) the phone
 sent a turn and a distance every 1-2 s: `"toward Kelemen u."`, side 3
 (unspecified), event 1 (depart), 0 m, unit metres. Cinemo's own log confirms each
 call (`navigationNextTurnCallback()`, `navigationNextTurnDistanceCallback()`).
-Not yet seen: real turns and counting-down distances (needs the phone to move,
-e.g. a mock-location app), and whether the HMI side reacts to anything.
+**Movement test (2026-11-30):** the phone "drove" a short route with a
+mock-location app (Lockito, set as the mock location app in Developer options;
+NAC still on the bench). 91 events in 64 s, decoded:
+
+```
+  0.0s  depart          "toward Ihász u."   0 m
+ 12.1s  turn right      "Ihász u."          93 m, 17 s (shown 90 m) ... 84 m, 15 s (shown 80 m)
+ 42.5s  depart          "toward Ihász u."   0 m          (a reroute)
+ 54.3s  turn left       "Mongol u."         17 m, 2 s (shown 20 m)
+ 55.5s  turn right      "Ugor u."           4 m, 0 s
+ 56.5s  destination     "Ugor Street"       73 m, 16 s -> 44 m, 10 s
+ 63.6s  focus mode 1, then nothing more
+```
+
+- **Confirmed:** event 1 depart, 4 turn, 19 destination; side 1 left, 2 right,
+  3 unspecified; the distance arguments in the order above (metres, seconds,
+  shown distance ×1000 rounded to 10 m, unit 1 = metres). A turn comes with
+  every distance (both about every 1-2 s), also when nothing changed.
+- **The end of guidance shows:** the focus wrapper logged mode 2 when a route
+  started and mode 1 after it ended, and the turn feed stopped then. So "mode 1
+  or no event for a few seconds" means no guidance.
+- The mock position moved unevenly (about 1 m per second towards the first turn,
+  then jumps); the reroute is probably Maps reacting to that, not the hook.
+- **Not seen yet:** a roundabout (`number` and `angle` stayed 0, which they are
+  for other turns), km or miles, long distances, an image. The road text is
+  Maps' own (`"toward ..."` for depart, and English `"Ugor Street"` for the
+  destination next to Hungarian street names).
+- The HMI didn't visibly react to anything.
 
 **Mistakes made on the way (fixed):** the first version took the second
 argument for the table, found its "turn entries" non-empty and overwrote a word
