@@ -239,11 +239,46 @@ service at every start: about 8 restarts in 40 s before the drop-in was removed.
 The recovery unit (`recovery@oip-pi-androidauto:5`) counted them and took no
 action ("No action executed"; system restarts are off for this unit).
 
-**Still open:** persistence (a `start.d` script can't do it alone: the drop-in
-must exist before the service starts, so either a drop-in on the root
-filesystem, like the CAN tap's, or a script that writes the `/run` drop-in and
-restarts the service once at boot); handing the data to nac-appserver and the
-web app; whether to also feed the service's own D-Bus signals.
+## In nac-appserver: GET navigation.json
+
+nac-appserver (`appserver/nav.c`) is the one reader of `/tmp/nac-aanav.sock`
+while it runs. It binds it world-writable (the Android Auto service is user
+`conaap`), takes only one well-formed JSON object of a type the hook sends
+(the objects go into the reply unchanged, and anything on the NAC may write to
+the socket), and keeps the latest turn, distance and focus. Every message it
+takes is passed on to `/tmp/nac-aanav.sock.mon`; nac-aanavmon listens there
+instead when it finds the service holding the socket (first line
+`# copies from nac-appserver`). `-A` sets the socket, `""` turns it off.
+
+`GET navigation.json` (app API, `?api=1`) is always answered by the NAC, never
+passed to the bridge:
+
+```json
+{"ok":true,"data":{"source":"android-auto","active":true,"messages":51,
+ "turn":{"t":5290583,"type":"turn","road":"Kelemen u.","side":2,"event":4,"number":0,"angle":0,"imageLen":0},
+ "turnAgeMs":28,
+ "distance":{"t":5290584,"type":"distance","meters":26,"seconds":2,"display":30000,"unit":1},
+ "distanceAgeMs":27,"focus":2,"focusAgeMs":32902}}
+```
+
+`active`: a turn in the last 5 s (`NAV_STALE_MS`) and no focus release (mode 1)
+after it. Missing values are `null`. The enums stay numbers, decoded by the web
+app (tables above), as the CAN frames are.
+
+**Bench test (2026-11-30):** the new nac-appserver from `/tmp`, run with the
+installed one's arguments, with the hook loaded and a Lockito route: polled
+every 3 s, `navigation.json` followed the route (`Ihász u.` right 54 m,
+`Gergely u.` right 74 → 32 m, `Kelemen u.` right 107 → 26 m), `active` true,
+ages under 1.5 s; nac-aanavmon got the copies. UTF-8 street names come through
+unchanged (`Ihász`: `c3 a1`). Tests: `test_navigation` in
+`appserver/test_appserver.py`.
+
+**Still open:** making the hook permanent (a `start.d` script can't do it
+alone: the drop-in must exist before the service starts, so either a drop-in on
+the root filesystem, like the CAN tap's, or a script that writes the `/run`
+drop-in and restarts the service once at boot); installing the hook with the
+App service (Task and USB package); a next-turn widget in the web app (bridge
+repo); whether to also feed the service's own D-Bus signals.
 
 ## Reading the logs (DLT)
 

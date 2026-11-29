@@ -827,6 +827,92 @@ def test_car_data():
         bridge.close()
 
 
+# --- Android Auto turn-by-turn from libnac-aanav.so (nav.c) ---------------------
+
+def nav_send(path, obj_or_bytes):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    data = obj_or_bytes if isinstance(obj_or_bytes, bytes) else json.dumps(obj_or_bytes, separators=(",", ":")).encode()
+    s.sendto(data, path)
+    s.close()
+
+
+def nav(port):
+    return ((api(port, "navigation.json") or {}).get("data")) or {}
+
+
+def test_navigation():
+    with tempfile.TemporaryDirectory() as www:
+        sock = os.path.join(www, "aanav.sock")
+        p, port = start(www, "-s", "", "-A", sock)
+        try:
+            check(wait_for(lambda: os.path.exists(sock)), "nav socket created")
+            check(os.stat(sock).st_mode & 0o777 == 0o666, "nav socket world-writable (the AA service is conaap)")
+            empty = nav(port)
+            check(empty == {"source": "android-auto", "active": False, "messages": 0, "turn": None,
+                            "turnAgeMs": None, "distance": None, "distanceAgeMs": None, "focus": None,
+                            "focusAgeMs": None}, f"nothing yet: {empty}")
+
+            # nac-aanavmon reads the service's copies instead of taking the socket
+            mon = subprocess.Popen([os.path.join(OUT, "aanavmon-host"), "-t", "3", "-S", sock],
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            check(wait_for(lambda: os.path.exists(sock + ".mon")), "nac-aanavmon listens on the copy socket")
+
+            turn = {"t": 1000, "type": "turn", "road": "Ihász u. \"x\"", "side": 2, "event": 4, "number": 0,
+                    "angle": 0, "imageLen": 0}
+            dist = {"t": 1001, "type": "distance", "meters": 93, "seconds": 17, "display": 90000, "unit": 1}
+            nav_send(sock, {"t": 999, "type": "status", "msg": "hooked"})
+            nav_send(sock, turn)
+            nav_send(sock, dist)
+            check(wait_for(lambda: nav(port).get("messages") == 3), "three messages taken")
+            got = nav(port)
+            check(got.get("active") is True and got.get("turn") == turn and got.get("distance") == dist,
+                  f"turn and distance as sent: {got}")
+            check(isinstance(got.get("turnAgeMs"), int) and 0 <= got["turnAgeMs"] < 5000, "turn age in ms")
+            check(got.get("focus") is None, "no focus yet")
+
+            # anything else on the socket is ignored
+            for junk in (b"not json", b'{"t":1,"type":"turn"', b'{"t":1,"type":"turn"}{"t":2}',
+                         b'{"t":1,"type":"turn","road":"a\nb"}', b'{"t":1,"type":"other"}', b"{}",
+                         b'{"t":1,"type":"turn","road":"' + b"x" * 1100 + b'"}'):
+                nav_send(sock, junk)
+            time.sleep(0.3)
+            got = nav(port)
+            check(got.get("messages") == 3 and got.get("turn") == turn, f"junk ignored: {got.get('messages')}")
+
+            # focus released after the last turn: no guidance; a new turn: guidance again
+            nav_send(sock, {"t": 1002, "type": "focus", "mode": 1})
+            check(wait_for(lambda: nav(port).get("focus") == 1), "focus taken")
+            check(nav(port).get("active") is False, "focus mode 1 after the turn: not active")
+            nav_send(sock, dict(turn, t=1003))
+            check(wait_for(lambda: nav(port).get("active") is True), "a new turn: active again")
+            other = api(port, "time")
+            check(other == {"ok": False, "error": "bridge-offline"}, "other calls still go to the bridge")
+
+            out, _ = mon.communicate(timeout=10)
+            lines = out.splitlines()
+            check(lines[:1] == ["# copies from nac-appserver"] and json.loads(lines[2]) == turn and
+                  len(lines) == 1 + 5, f"nac-aanavmon got a copy of every message taken: {lines}")
+
+            # no turn for NAV_STALE_MS (5 s): not active, the last values kept
+            time.sleep(5.3)
+            got = nav(port)
+            check(got.get("active") is False and got.get("turn", {}).get("t") == 1003 and got["turnAgeMs"] >= 5000,
+                  f"stale after 5 s: {got.get('active')}, {got.get('turnAgeMs')}")
+        finally:
+            p.terminate()
+            p.wait(5)
+
+    # without the service, nac-aanavmon binds the socket itself
+    with tempfile.TemporaryDirectory() as tmp:
+        sock = os.path.join(tmp, "aanav.sock")
+        mon = subprocess.Popen([os.path.join(OUT, "aanavmon-host"), "-t", "2", "-S", sock],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        check(wait_for(lambda: os.path.exists(sock)), "nac-aanavmon binds the socket itself")
+        nav_send(sock, {"t": 5, "type": "turn", "road": "x"})
+        out, _ = mon.communicate(timeout=10)
+        check(out.splitlines() == ['{"t":5,"type":"turn","road":"x"}'], f"nac-aanavmon alone: {out!r}")
+
+
 main()
 test_keeping_the_copy()
 test_car_data()
@@ -835,6 +921,7 @@ test_relay()
 test_refresh_wait()
 test_bridge_down_is_remembered()
 test_large_relay()
+test_navigation()
 if failures:
     print(f"{len(failures)} appserver test(s) failed")
     sys.exit(1)

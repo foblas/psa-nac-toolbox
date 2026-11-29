@@ -1,0 +1,36 @@
+/* Android Auto turn-by-turn, from libnac-aanav.so (aanav/, ANDROID_AUTO.md):
+ * the hook in the NAC's Android Auto service sends one JSON object per
+ * datagram to NAV_SOCKET; the service is that socket's one reader. It keeps
+ * the latest turn, distance and focus for GET navigation.json, always answered
+ * by the NAC, and passes every datagram on to NAV_SOCKET ".mon" (where
+ * nac-aanavmon listens while the service runs).
+ *
+ * Reply data (the hook's own objects, unchanged; the web app decodes the
+ * enums, as it does the CAN frames):
+ *   {"source":"android-auto","active":B,"messages":N,
+ *    "turn":{...}|null,"turnAgeMs":A|null,
+ *    "distance":{...}|null,"distanceAgeMs":A|null,
+ *    "focus":M|null,"focusAgeMs":A|null}
+ * active: a turn arrived in the last NAV_STALE_MS (the phone sends one every
+ * 1-2 s while a route runs) and no focus release (mode 1) came after it. */
+#ifndef APPSERVER_NAV_H
+#define APPSERVER_NAV_H
+
+#include <stdint.h>
+
+#define NAV_SOCKET "/tmp/nac-aanav.sock"
+#define NAV_MON_SUFFIX ".mon"
+#define NAV_STALE_MS 5000
+#define NAV_MAX_MESSAGE 1024
+
+/* Binds socket_path (world-writable: the Android Auto service runs as user
+ * conaap) and starts the reader. Nothing when socket_path is NULL or "". */
+void nav_start(const char *socket_path);
+
+/* One datagram from the hook; also used by the tests. 1 when it was taken. */
+int nav_feed(const char *msg, int len, uint32_t now_ms);
+
+/* The reply to GET navigation.json, {"ok":true,"data":{...}}; malloc'd. */
+char *nav_reply(uint32_t now_ms);
+
+#endif

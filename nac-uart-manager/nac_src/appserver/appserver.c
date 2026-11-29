@@ -17,7 +17,8 @@
  *       when it can't be reached. Then the web app decodes the NAC's own CAN
  *       frames itself: GET canframes.json is always answered by the NAC, with
  *       its CAN frames as they are (frames.h; the AEE2010 table and decoder
- *       are in can_table/).
+ *       are in can_table/). GET navigation.json is the NAC's own too: Android
+ *       Auto's turn-by-turn from the hook in the Android Auto service (nav.h).
  *   /ws                                           relayed to the bridge frame by
  *       frame (Telecoding; relay()); a 1011 close when it can't be reached.
  *   /?refresh=1                                   checks the bridge now;
@@ -47,19 +48,23 @@
  *
  * Car data (step 4): the service is the one reader of /dev/vuc_spy (-s; spy.c),
  * keeps its CAN frames for GET canframes.json (frames.c) and passes every copy
- * on to nac-vucspy on SPY_SOCKET. It decodes nothing itself: a decoding fix
- * goes into the web app, not into this program.
+ * on to nac-vucspy on SPY_SOCKET. Turn-by-turn (nav.c): it is the one reader of
+ * NAV_SOCKET, where libnac-aanav.so in the Android Auto service sends each turn
+ * and distance, and keeps the latest for GET navigation.json. It decodes
+ * nothing itself: a decoding fix goes into the web app, not into this program.
  *
  * Only connections whose Origin is "null" (the data: start page) are accepted,
  * unless -o is given (tests).
  *
  * Usage: nac-appserver [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa]
  *                      [-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket]
- *                      [-E auto|bench|bluetooth-address] [-D port] [-n] [-c] [-o] [-v] [-V]
+ *                      [-A nav-socket] [-E auto|bench|bluetooth-address] [-D port]
+ *                      [-n] [-c] [-o] [-v] [-V]
  *   -D  also listen on all addresses at this port for PC tools: /ws speaks the bridge's
  *       diagnostic protocol over the ELM327 (PyPSADiag's Websocket mode; needs -E)
  *   -s  the spy device (default /dev/vuc_spy; "" = no car data)
  *   -S  the socket nac-vucspy reads the copies from (default SPY_SOCKET)
+ *   -A  the socket the Android Auto hook sends turns to (default NAV_SOCKET; "" = none)
  *   -n  never download the app: serve the copy in www as it is (testing a
  *       local build); the start page still names the bridge to relay to
  *   -i  seconds between checks (default 300; 0: only at start and on request)
@@ -86,6 +91,7 @@
 #include <unistd.h>
 
 #include "frames.h"
+#include "nav.h"
 #include "elm327_api.h"
 #include "elm327_psa.h"
 #include "elm327_link.h"
@@ -129,6 +135,7 @@ static pthread_mutex_t elm327_write_lock = PTHREAD_MUTEX_INITIALIZER;
 static volatile sig_atomic_t stop;
 static const char *spy_path = "/dev/vuc_spy";
 static const char *spy_socket = SPY_SOCKET;
+static const char *nav_socket = NAV_SOCKET;
 static int interval = DEFAULT_INTERVAL;
 static int no_download;  /* -n: serve the copy in www as it is (bench tests of a local build) */
 static volatile sig_atomic_t refresh_requested;
@@ -673,7 +680,8 @@ static unsigned long request_number(const char *request, const char *key)
 }
 
 /* An API call: one request, one reply (the bridge's AppApiWebSocket), passed to the
- * bridge; bridge-offline when it can't be reached. GET canframes.json is the NAC's own. */
+ * bridge; bridge-offline when it can't be reached. GET canframes.json and
+ * GET navigation.json are the NAC's own. */
 static void api_call(struct conn *c, const char *path)
 {
     char *request = NULL;
@@ -689,6 +697,14 @@ static void api_call(struct conn *c, const char *path)
                                     mono_ms());
         ws_text(c->fd, frames ? frames : "{\"ok\":false,\"error\":\"no memory\"}");
         free(frames);
+        free(request);
+        ws_close(c, 1000, NULL);
+        return;
+    }
+    if (strstr(request, "\"navigation.json\"") && strstr(request, "\"GET\"")) {
+        char *nav = nav_reply(mono_ms());
+        ws_text(c->fd, nav ? nav : "{\"ok\":false,\"error\":\"no memory\"}");
+        free(nav);
         free(request);
         ws_close(c, 1000, NULL);
         return;
@@ -1308,7 +1324,7 @@ int main(int argc, char **argv)
 {
     const char *address = DEFAULT_ADDRESS, *pidfile = DEFAULT_PIDFILE;
     int port = DEFAULT_PORT, opt, once = 0;
-    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:E:D:ncovV")) != -1) {
+    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:A:E:D:ncovV")) != -1) {
         switch (opt) {
         case 'l': address = optarg; break;
         case 'P': port = atoi(optarg); break;
@@ -1320,6 +1336,7 @@ int main(int argc, char **argv)
         case 'B': bridge_override = optarg; break;
         case 's': spy_path = optarg; break;
         case 'S': spy_socket = optarg; break;
+        case 'A': nav_socket = optarg; break;
         case 'E':
             elm327_enabled = 1;
             elm327_bench = strcmp(optarg, "bench") == 0;
@@ -1332,7 +1349,7 @@ int main(int argc, char **argv)
         case 'V': printf("nac-appserver %s\n", VERSION); return 0;
         default:
             fprintf(stderr, "usage: %s [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa] "
-                    "[-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket] "
+                    "[-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket] [-A nav-socket] "
                     "[-E auto|bench|bluetooth-address] [-D port] [-n] [-c] [-o] [-v] [-V]\n", argv[0]);
             return 2;
         }
@@ -1394,6 +1411,7 @@ int main(int argc, char **argv)
     write_pidfile(pidfile);
     if (spy_path && *spy_path)
         spy_start(spy_path, spy_socket);
+    nav_start(nav_socket);
     say("nac-appserver %s on %s:%d, www %s", VERSION, address, port, www);
     if (psa_port) {
         say("ELM327 for PC tools on ws://<NAC>:%d/ws", psa_port);
