@@ -4,7 +4,8 @@ Bench NAC, firmware 42.01.72.32, a phone with Android Auto 1.7 over USB,
 2026-11-29. Goal: read the speed limit and the turn-by-turn directions
 while a phone navigates in Android Auto.
 
-**Result:** neither reaches anything on the NAC as shipped.
+**Result:** neither reaches anything on the NAC as shipped; turn-by-turn works
+with a hook (2026-11-30, on the bench).
 
 - **Speed limit:** not in this protocol version at all. Android Auto 1.5 (what
   the NAC speaks) has no speed-limit message. `SpeedData` / `ReportSpeed` go
@@ -13,8 +14,10 @@ while a phone navigates in Android Auto.
 - **Turn-by-turn:** the protocol has it (`NavigationNextTurnEvent`,
   `NavigationNextTurnDistanceEvent`), and the NAC has a D-Bus API for it. But
   the projection service deliberately leaves Cinemo's turn callbacks empty, so
-  the head unit never offers the phone a turn feed. A small hook loaded into
-  that one service could fill them in (design below; not built yet).
+  the head unit never offers the phone a turn feed. **`libnac-aanav.so`**
+  (`aanav/`), loaded into that one service, fills them in: the phone then sends
+  a turn and a distance about every 1-2 s while a route runs. See "The hook"
+  below.
 
 ## The pieces
 
@@ -110,40 +113,111 @@ void fnNavigationNextTurnDistance(void *ctx, int distanceMeters, int timeToTurnS
 ```
 
 `road` and `image` are the data of COW `std::string`s (Cinemo passes the
-image's length from the string header). Enum values as in Android Auto's
-`NavigationNextTurnEvent` (side: left/right/unspecified; event: turn, merge,
-roundabout, ...) and distance unit (metres, km, miles, feet, yards, ...);
-`displayDistance` is ×1000. Not checked against a real event yet.
+image's length from the string header). The enums are Android Auto's own
+(checked against real events for the ones marked):
+
+| | Values |
+|---|---|
+| `turnSide` | 1 left, 2 right, **3 unspecified** (seen) |
+| `turnEvent` | 0 unknown, **1 depart** (seen), 2 name change, 3 slight turn, 4 turn, 5 sharp turn, 6 U-turn, 7 on-ramp, 8 off-ramp, 9 fork, 10 merge, 11 roundabout enter, 12 roundabout exit, 13 roundabout enter and exit, 14 straight, 16 ferry boat, 17 ferry train, 19 destination |
+| `displayUnit` | 0 unknown, **1 metres** (seen), 2 km, 3 km (one decimal), 4 miles, 5 miles (one decimal), 6 feet, 7 yards |
+
+`displayDistance` is ×1000. With `navigationType 2` (what the HMI configures)
+there is no image (`imageLen` 0).
 
 Vtable slots (from the C wrappers in `libNmeSDK.so`): `ICinemoAndroidAuto`
-+0 AddRef, +4 Release, +0x14 `Setup`, **+0x18 `SetCallbacks`**, +0x1c `SetURL`;
-`ICinemoAndroidAutoNavigation` **+0x14 `Start`**, +0x18 `Stop`. QueryInterface
-is probably +8 (check before use).
++0 AddRef, +4 Release, +8 `QueryInterface(this, void **out, iid)` (the IID by
+value: the 4-byte content of `ICinemoAndroidAutoNavigation::iid`, which
+`libNmeSDK.so` exports), +0x14 `Setup`, **+0x18 `SetCallbacks`**, +0x1c
+`SetURL`; `ICinemoAndroidAutoNavigation` **+0x14 `Start`**, +0x18 `Stop`.
 
-## A hook that would supply them (design, not built)
+**`SetCallbacks(self, a1, table)`** (seen on the bench): the table the service
+built is the **third** argument, without the context word Cinemo puts in front
+of its copy, so every offset is 4 less than in Cinemo's check: focus +0x14,
+status +0x60, next turn **+0x64**, distance **+0x68**. Example as passed:
+`44c10 44c58 44d48 0 45138 44d90 0 44dd8 ...` (focus wrapper `0x44d90` at
++0x14). The second argument points into the caller's stack and the fourth isn't
+a pointer at all: reading it crashed the service at start-up.
 
-An `LD_PRELOAD` library for `conn_AndroidAutoProjection.out` only, like the
-CAN tap (`CAN_TAP_TASK.md`):
+## The hook: libnac-aanav.so (built, works on the bench)
 
-1. Define `CinemoCreateAndroidAuto`: call the real one (`dlsym(RTLD_NEXT)`),
-   then give the returned object a copy of its vtable whose `SetCallbacks`
-   slot is ours.
-2. Our `SetCallbacks(this, table)`: if `table+0x68` / `+0x6c` are NULL, put our
-   two functions there, then call the real one. Cinemo keeps the pointer, so
-   the endpoint is registered at the next link start.
-3. Our callbacks copy the values out without blocking (a datagram to a Unix
-   socket, dropped when nobody listens), for nac-appserver and the web app.
-   Feeding the service's own D-Bus path instead (`FUN_00064aa4`) would need its
-   struct layout and `CDevice` pointer; the socket is simpler.
-4. Probably needed: call `ICinemoAndroidAutoNavigation::Start` (QueryInterface
-   with `ICinemoAndroidAutoNavigation::iid`, exported by `libNmeSDK.so`) once
-   the session is up, since the service never does.
+`aanav/aanav.c`, an `LD_PRELOAD` library for `conn_AndroidAutoProjection.out`
+only (a no-op in any other process, and when
+`/Data/mnt-wt/custom/aanav.disabled` exists):
 
-Constraints: link against the firmware's own `libc.so.6` / `libdl.so.2`
-(BUILD.md, the exception for shared libraries); return quickly (the unit has
-a 10 s watchdog). For a bench test, a runtime drop-in in
-`/run/systemd/system/oip-pi-androidauto.service.d/` (tmpfs: gone at reboot)
-sets `LD_PRELOAD` without touching the read-only root filesystem.
+1. It defines `CinemoCreateAndroidAuto`, calls the real one
+   (`dlsym(RTLD_NEXT)`), and gives the new object a copy of its vtable with its
+   own `SetCallbacks`.
+2. Its `SetCallbacks` fills table +0x64 / +0x68 with its own functions, but only
+   when the table looks exactly as expected (focus set and pointing into the
+   service's code, `0x8000`-`0x987dc`; both turn entries empty), and then calls
+   the real one. Anything else is passed on untouched. It also wraps the focus
+   entry, to log focus changes and (with `NAC_AANAV_START=1`) call
+   `ICinemoAndroidAutoNavigation::Start` from a thread of its own. **Not
+   needed:** the phone sent turns without it.
+3. Each callback sends one JSON datagram to `/tmp/nac-aanav.sock` (dropped when
+   nothing is bound there) and appends it to `/tmp/nac-aanav.log` (up to 1 MB):
+
+   ```
+   {"t":3359122,"type":"status","msg":"SetCallbacks","filled":3,"start":0}
+   {"t":3436255,"type":"turn","road":"toward Kelemen u.","side":3,"event":1,"number":0,"angle":0,"imageLen":0}
+   {"t":3436260,"type":"distance","meters":0,"seconds":0,"display":0,"unit":1}
+   {"t":3436310,"type":"focus","mode":2}
+   ```
+
+   `t` is the NAC's monotonic clock in ms.
+
+`aanav/aanavmon.c` (`nac-aanavmon [-t seconds]`, static) binds that socket and
+prints every datagram. The service runs as user `conaap`, so it makes the socket
+world-writable.
+
+**Build:** a shared library inside a firmware process can't carry its own libc,
+so it links against stubs with the NAC's sonames (`aanav/lib_stub.c`: `libc.so.6`,
+`libdl.so.2`, `libpthread.so.0`) and `-z defs`. The toolchain's armhf default of
+64-bit `time_t` and file offsets is switched off (`-U_TIME_BITS
+-U_FILE_OFFSET_BITS`): it gave `__clock_gettime64` and `open64`, which glibc 2.18
+doesn't have, and a different `struct timespec`. Every import was checked
+against the firmware's `libc-2.18.so`, `libdl-2.18.so` and `libpthread-2.18.so`.
+
+**Loading it (bench, gone at reboot):** a runtime drop-in, no change to the
+read-only root filesystem:
+
+```sh
+cp libnac-aanav.so nac-aanavmon /tmp/; chmod 755 /tmp/libnac-aanav.so /tmp/nac-aanavmon
+/tmp/nac-aanavmon > /tmp/aanav-mon.txt &        # optional: something to receive it
+D=/run/systemd/system/oip-pi-androidauto.service.d; mkdir -p $D
+printf "[Service]
+Environment=LD_PRELOAD=/tmp/libnac-aanav.so
+" > $D/50-aanav.conf
+systemctl daemon-reload; systemctl restart oip-pi-androidauto.service
+# undo: rm $D/50-aanav.conf; systemctl daemon-reload; systemctl restart oip-pi-androidauto.service
+```
+
+The phone has to connect after the restart: Cinemo checks the table at each link
+start.
+
+**Bench result (2026-11-30):** loaded, the service stayed up (same pid
+throughout), `filled: 3`. After a replug Cinemo no longer logged the missing
+callback, and with a route started in Google Maps (phone not moving) the phone
+sent a turn and a distance every 1-2 s: `"toward Kelemen u."`, side 3
+(unspecified), event 1 (depart), 0 m, unit metres. Cinemo's own log confirms each
+call (`navigationNextTurnCallback()`, `navigationNextTurnDistanceCallback()`).
+Not yet seen: real turns and counting-down distances (needs the phone to move,
+e.g. a mock-location app), and whether the HMI side reacts to anything.
+
+**Mistakes made on the way (fixed):** the first version took the second
+argument for the table, found its "turn entries" non-empty and overwrote a word
+of the caller's stack (the service kept running). A debugging version that
+dumped all four arguments read the fourth, not a pointer, and crashed the
+service at every start: about 8 restarts in 40 s before the drop-in was removed.
+The recovery unit (`recovery@oip-pi-androidauto:5`) counted them and took no
+action ("No action executed"; system restarts are off for this unit).
+
+**Still open:** persistence (a `start.d` script can't do it alone: the drop-in
+must exist before the service starts, so either a drop-in on the root
+filesystem, like the CAN tap's, or a script that writes the `/run` drop-in and
+restarts the service once at boot); handing the data to nac-appserver and the
+web app; whether to also feed the service's own D-Bus signals.
 
 ## Reading the logs (DLT)
 

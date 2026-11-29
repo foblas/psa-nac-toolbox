@@ -1,0 +1,315 @@
+/* libnac-aanav.so: hands Android Auto's turn-by-turn data out of the NAC's
+ * projection service.
+ *
+ * The service (/usr/bin/conn_AndroidAutoProjection.out) gives Cinemo a table of
+ * callbacks but leaves fnNavigationNextTurn (+0x68) and
+ * fnNavigationNextTurnDistance (+0x6c) NULL, so Cinemo never registers the
+ * navigation endpoint and the phone never sends turns (see ANDROID_AUTO.md).
+ * Loaded into that service with LD_PRELOAD, this library:
+ *
+ *  1. wraps CinemoCreateAndroidAuto (libNmeSDK.so) and gives the new object a
+ *     copy of its vtable with our SetCallbacks (slot +0x18);
+ *  2. in SetCallbacks, fills the two empty entries with our functions before
+ *     passing the table on (Cinemo keeps a pointer to it, and checks it at
+ *     every link start);
+ *  3. sends each turn and distance as one JSON datagram to /tmp/nac-aanav.sock
+ *     (dropped when nobody listens) and appends it to /tmp/nac-aanav.log;
+ *  4. with NAC_AANAV_START=1 in its environment, asks the phone to start the
+ *     feed (ICinemoAndroidAutoNavigation::Start) after each navigation focus
+ *     request, from a thread of its own, since the service never does.
+ *
+ * It changes nothing else: every other call goes to the real functions. It is
+ * a no-op in any process other than the projection service, and when
+ * /Data/mnt-wt/custom/aanav.disabled exists.
+ *
+ * Linked against the NAC's own libc, libdl and libpthread (stubs at build
+ * time, see the Makefile), so it can live inside a firmware process. */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef VERSION
+#define VERSION "dev"
+#endif
+
+#define SOCK_PATH "/tmp/nac-aanav.sock"
+#define LOG_PATH "/tmp/nac-aanav.log"
+#define LOG_MAX (1024 * 1024)
+#define DISABLED_PATH "/Data/mnt-wt/custom/aanav.disabled"
+#define SERVICE_COMM "conn_AndroidAut" /* /proc/self/comm is cut at 15 */
+
+/* Offsets, from the decompiled service and Cinemo (ANDROID_AUTO.md) */
+#define VT_QUERYINTERFACE 2 /* ICinemoAndroidAuto: +0x08 */
+#define VT_RELEASE 1        /* +0x04 */
+#define VT_SETCALLBACKS 6   /* +0x18 */
+#define VT_NAV_START 5      /* ICinemoAndroidAutoNavigation: +0x14 */
+/* SetCallbacks(self, a1, table): the table the service built, without the
+ * context word Cinemo puts first (Cinemo's own offsets are 4 more) */
+#define CB_FOCUS (0x14 / 4)
+#define CB_NEXTTURN (0x64 / 4)
+#define CB_DISTANCE (0x68 / 4)
+
+#define VT_COPY 64 /* slots copied: more than ICinemoAndroidAuto has */
+
+typedef int (*create_fn)(void **out);
+typedef int (*generic_fn)(void *self, void *a, void *b, void *c);
+typedef int (*qi_fn)(void *self, void **out, unsigned iid);
+typedef int (*start_fn)(void *self);
+typedef void (*focus_fn)(void *ctx, void *a, void *b, void *c);
+
+static int g_active = -1;           /* -1 unknown, 0 pass through, 1 hook */
+static void *g_aa;                  /* the ICinemoAndroidAuto object */
+static void **g_orig_vt;            /* its own vtable */
+static void *g_vt[2 + VT_COPY];     /* our copy, with the 2 header words */
+static generic_fn g_real_setcb;
+static focus_fn g_orig_focus;
+static int g_start_enabled;
+static int g_sock = -1;
+static long g_logged;
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* ---- output ------------------------------------------------------------ */
+
+static void out_raw(const char *line, int n)
+{
+    struct sockaddr_un a;
+    int fd;
+
+    if (g_sock < 0)
+        g_sock = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (g_sock >= 0) {
+        memset(&a, 0, sizeof a);
+        a.sun_family = AF_UNIX;
+        strcpy(a.sun_path, SOCK_PATH);
+        sendto(g_sock, line, n, MSG_DONTWAIT, (struct sockaddr *)&a, sizeof a);
+    }
+    if (g_logged < LOG_MAX) {
+        fd = open(LOG_PATH, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+        if (fd >= 0) {
+            if (write(fd, line, n) == n)
+                g_logged += n;
+            if (write(fd, "\n", 1) == 1)
+                g_logged++;
+            close(fd);
+        }
+    }
+}
+
+static long now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000L + t.tv_nsec / 1000000L;
+}
+
+/* One JSON object: {"t":<ms>,"type":"<type>",<rest>} */
+static void emit(const char *type, const char *fmt, ...)
+{
+    char line[1024];
+    int n;
+    va_list ap;
+
+    n = snprintf(line, sizeof line, "{\"t\":%ld,\"type\":\"%s\"", now_ms(), type);
+    if (fmt && n < (int)sizeof line - 2) {
+        line[n++] = ',';
+        va_start(ap, fmt);
+        n += vsnprintf(line + n, sizeof line - n, fmt, ap);
+        va_end(ap);
+    }
+    if (n > (int)sizeof line - 2)
+        n = sizeof line - 2;
+    line[n++] = '}';
+    line[n] = 0;
+    pthread_mutex_lock(&g_lock);
+    out_raw(line, n);
+    pthread_mutex_unlock(&g_lock);
+}
+
+/* JSON string content: quotes, backslashes and control characters escaped */
+static void json_escape(char *dst, int size, const char *src)
+{
+    int n = 0;
+
+    for (; src && *src && n < size - 7; src++) {
+        unsigned char c = (unsigned char)*src;
+        if (c == '"' || c == '\\') {
+            dst[n++] = '\\';
+            dst[n++] = c;
+        } else if (c < 0x20) {
+            n += snprintf(dst + n, size - n, "\\u%04x", c);
+        } else {
+            dst[n++] = c;
+        }
+    }
+    dst[n] = 0;
+}
+
+/* ---- the callbacks the service left out --------------------------------- */
+
+static void on_next_turn(void *ctx, const char *road, int side, int event, const void *image,
+                         int image_len, int turn_number, int turn_angle)
+{
+    char esc[512];
+
+    (void)ctx;
+    (void)image;
+    json_escape(esc, sizeof esc, road);
+    emit("turn", "\"road\":\"%s\",\"side\":%d,\"event\":%d,\"number\":%d,\"angle\":%d,\"imageLen\":%d",
+         esc, side, event, turn_number, turn_angle, image ? image_len : 0);
+}
+
+static void on_distance(void *ctx, int meters, int seconds, int display_e3, int display_unit)
+{
+    (void)ctx;
+    emit("distance", "\"meters\":%d,\"seconds\":%d,\"display\":%d,\"unit\":%d", meters, seconds,
+         display_e3, display_unit);
+}
+
+/* ---- starting the feed ------------------------------------------------- */
+
+static void *start_thread(void *arg)
+{
+    void *nav = NULL;
+    unsigned *iid;
+    int rc;
+
+    (void)arg;
+    usleep(500 * 1000); /* out of Cinemo's callback, and after the focus change */
+    iid = dlsym(RTLD_DEFAULT, "_ZN28ICinemoAndroidAutoNavigation3iidE");
+    if (!iid || !g_aa) {
+        emit("status", "\"msg\":\"start: no navigation IID or object\"");
+        return NULL;
+    }
+    rc = ((qi_fn)g_orig_vt[VT_QUERYINTERFACE])(g_aa, &nav, *iid);
+    if (rc != 0 || !nav) {
+        emit("status", "\"msg\":\"start: QueryInterface failed\",\"rc\":%d", rc);
+        return NULL;
+    }
+    rc = ((start_fn)(*(void ***)nav)[VT_NAV_START])(nav);
+    emit("status", "\"msg\":\"start\",\"rc\":%d", rc);
+    ((int (*)(void *))(*(void ***)nav)[VT_RELEASE])(nav);
+    return NULL;
+}
+
+static void on_focus(void *ctx, void *a, void *b, void *c)
+{
+    pthread_t t;
+    pthread_attr_t at;
+
+    if (g_orig_focus)
+        g_orig_focus(ctx, a, b, c);
+    emit("focus", "\"mode\":%d", (int)(long)a);
+    if (!g_start_enabled)
+        return;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&t, &at, start_thread, NULL) != 0)
+        emit("status", "\"msg\":\"start: no thread\"");
+    pthread_attr_destroy(&at);
+}
+
+/* ---- the hooks ----------------------------------------------------------- */
+
+/* The service's callbacks are small wrappers in its own code, which is loaded at
+ * 0x8000..0x987dc (ELF program headers): a table is only touched when its focus
+ * entry points there. */
+#define SERVICE_TEXT_START 0x8000UL
+#define SERVICE_TEXT_END 0x987dcUL
+static int in_service_text(const void *p)
+{
+    unsigned long a = (unsigned long)p;
+    return a >= SERVICE_TEXT_START && a < SERVICE_TEXT_END;
+}
+
+static int my_setcallbacks(void *self, void *a1, void *table, void *c)
+{
+    void **t = table;
+
+    /* Only the expected table: focus set (one of the service's wrappers), the two
+     * turn entries empty. Anything else is passed on untouched. */
+    if (!t || !in_service_text(t[CB_FOCUS]) || t[CB_NEXTTURN] || t[CB_DISTANCE]) {
+        emit("status", "\"msg\":\"SetCallbacks: not the expected table, left alone\"");
+        return g_real_setcb(self, a1, table, c);
+    }
+    {
+        int filled = 0;
+        if (!t[CB_NEXTTURN]) {
+            t[CB_NEXTTURN] = (void *)on_next_turn;
+            filled |= 1;
+        }
+        if (!t[CB_DISTANCE]) {
+            t[CB_DISTANCE] = (void *)on_distance;
+            filled |= 2;
+        }
+        if (t[CB_FOCUS] && t[CB_FOCUS] != (void *)on_focus) {
+            g_orig_focus = (focus_fn)t[CB_FOCUS];
+            t[CB_FOCUS] = (void *)on_focus;
+        }
+        emit("status", "\"msg\":\"SetCallbacks\",\"filled\":%d,\"start\":%d", filled, g_start_enabled);
+    }
+    return g_real_setcb(self, a1, table, c);
+}
+
+static int active(void)
+{
+    char comm[32] = {0};
+    int fd, n;
+    const char *s;
+
+    if (g_active >= 0)
+        return g_active;
+    g_active = 0;
+    fd = open("/proc/self/comm", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return 0;
+    n = read(fd, comm, sizeof comm - 1);
+    close(fd);
+    if (n <= 0 || strncmp(comm, SERVICE_COMM, strlen(SERVICE_COMM)) != 0)
+        return 0;
+    if (access(DISABLED_PATH, F_OK) == 0)
+        return 0;
+    s = getenv("NAC_AANAV_START");
+    g_start_enabled = s && s[0] == '1';
+    g_active = 1;
+    return 1;
+}
+
+int CinemoCreateAndroidAuto(void **out)
+{
+    static create_fn real;
+    void **vt;
+    int rc;
+
+    if (!real)
+        real = (create_fn)dlsym(RTLD_NEXT, "CinemoCreateAndroidAuto");
+    if (!real)
+        return -1;
+    rc = real(out);
+    if (rc != 0 || !out || !*out || !active())
+        return rc;
+
+    vt = *(void ***)*out;
+    if (!g_orig_vt) {
+        memcpy(g_vt, vt - 2, sizeof g_vt);
+        g_orig_vt = vt;
+        g_real_setcb = (generic_fn)vt[VT_SETCALLBACKS];
+        g_vt[2 + VT_SETCALLBACKS] = (void *)my_setcallbacks;
+    }
+    if (vt == g_orig_vt) {
+        *(void ***)*out = &g_vt[2];
+        g_aa = *out;
+        emit("status", "\"msg\":\"hooked\",\"version\":\"%s\",\"start\":%d", VERSION, g_start_enabled);
+    } else {
+        emit("status", "\"msg\":\"another vtable, not hooked\"");
+    }
+    return rc;
+}

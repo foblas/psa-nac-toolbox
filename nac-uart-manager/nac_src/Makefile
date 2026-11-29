@@ -16,7 +16,8 @@ CFLAGS     ?= -O2 -std=gnu99 -Wall -Wextra -Werror
 NAC_CFLAGS := $(CFLAGS) $(ARCH_FLAGS) -static -DVERSION=\"$(VERSION)\"
 
 OUT := out
-PROGRAMS := $(OUT)/nac-topswipe $(OUT)/nac-hello $(OUT)/nac-vucspy $(OUT)/nac-dbusmon $(OUT)/nac-liveview $(OUT)/nac-appserver $(OUT)/nac-urlpsa
+PROGRAMS := $(OUT)/nac-topswipe $(OUT)/nac-hello $(OUT)/nac-vucspy $(OUT)/nac-dbusmon $(OUT)/nac-liveview $(OUT)/nac-appserver $(OUT)/nac-urlpsa \
+            $(OUT)/libnac-aanav.so $(OUT)/nac-aanavmon
 
 TOPSWIPE_SRC := topswipe/topswipe.c topswipe/gesture.c
 TOPSWIPE_HDR := topswipe/gesture.h
@@ -78,6 +79,32 @@ $(OUT)/nac-urlpsa: $(URLPSA_SRC) $(URLPSA_HDR) $(OUT)/stub/libpersistence_client
 	$(CC) $(CFLAGS) $(ARCH_FLAGS) -DVERSION=\"$(VERSION)\" -ffreestanding -fno-stack-protector -fno-pie -no-pie \
 	  -nostdlib -nostartfiles -o $@ $(URLPSA_SRC) -L$(OUT)/stub -l:libpersistence_client_library.so.7 -lgcc \
 	  -Wl,--dynamic-linker=/lib/ld-linux-armhf.so.3 -Wl,--hash-style=sysv
+	$(STRIP) $@
+
+# libnac-aanav.so: an LD_PRELOAD hook for the NAC's Android Auto service (see
+# ANDROID_AUTO.md). A shared library inside a firmware process can't carry its
+# own libc, so it links against stubs with the NAC's sonames (aanav/lib_stub.c);
+# the NAC's ld.so binds it to the real libc, libdl and libpthread.
+AANAV_STUBS := $(OUT)/stub/libc.so.6 $(OUT)/stub/libdl.so.2 $(OUT)/stub/libpthread.so.0
+$(OUT)/stub/libc.so.6: aanav/lib_stub.c | $(OUT)
+	mkdir -p $(OUT)/stub
+	$(CC) $(ARCH_FLAGS) -O2 -shared -fPIC -nostdlib -fno-builtin -w -DSTUB_LIBC -Wl,-soname,libc.so.6 -o $@ $<
+$(OUT)/stub/libdl.so.2: aanav/lib_stub.c | $(OUT)
+	mkdir -p $(OUT)/stub
+	$(CC) $(ARCH_FLAGS) -O2 -shared -fPIC -nostdlib -fno-builtin -w -DSTUB_LIBDL -Wl,-soname,libdl.so.2 -o $@ $<
+$(OUT)/stub/libpthread.so.0: aanav/lib_stub.c | $(OUT)
+	mkdir -p $(OUT)/stub
+	$(CC) $(ARCH_FLAGS) -O2 -shared -fPIC -nostdlib -fno-builtin -w -DSTUB_LIBPTHREAD -Wl,-soname,libpthread.so.0 -o $@ $<
+
+$(OUT)/libnac-aanav.so: aanav/aanav.c $(AANAV_STUBS) | $(OUT)
+	$(CC) $(CFLAGS) $(ARCH_FLAGS) -DVERSION=\"$(VERSION)\" -fPIC -shared -fno-stack-protector \
+	  -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -U_TIME_BITS -U_FILE_OFFSET_BITS -nostdlib \
+	  -o $@ aanav/aanav.c -L$(OUT)/stub -l:libc.so.6 -l:libdl.so.2 -l:libpthread.so.0 -lgcc \
+	  -Wl,-soname,libnac-aanav.so -Wl,--hash-style=sysv -Wl,-z,now -Wl,-z,defs
+	$(STRIP) --strip-unneeded $@
+
+$(OUT)/nac-aanavmon: aanav/aanavmon.c | $(OUT)
+	$(CC) $(NAC_CFLAGS) -o $@ aanav/aanavmon.c
 	$(STRIP) $@
 
 # Unit tests: the device-independent parts, built for the build machine itself
