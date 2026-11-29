@@ -381,6 +381,15 @@ covers everything after that.
 5. User instructions: a short page for the release (download, FAT32, copy,
    plug in, read the result file; how to remove an app).
 
+   **Written (2026-11-29), before the stick test:** [USB_UPDATES.md](USB_UPDATES.md).
+   It covers FAT32 and how to check it on Windows, installing, going back
+   to an older version, removing, every line the result file can have and
+   what to do about it, and what to check when there's no result file
+   (exFAT, unplugged too soon, a browser that unpacks the `.tar.gz` or
+   renames a second download to `... (1).txt`, a write-protected stick).
+   Check it again after step 4: "wait about a minute" and "keep the
+   ignition on" come from the open questions below, not from a test.
+
 ## Trade-offs taken
 
 - **No signature:** anyone who can plug a stick into the car can install
