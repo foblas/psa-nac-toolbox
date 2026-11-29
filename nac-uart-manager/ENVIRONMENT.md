@@ -166,6 +166,7 @@ copy a binary to the build VM and use `arm-linux-gnueabihf-objdump`/`readelf`
 | [nac_src/HMI_SLOTS.md](nac_src/HMI_SLOTS.md) | HMI screens, side panels, MirrorLink slot. |
 | [nac_src/NAV_MAPS.md](nac_src/NAV_MAPS.md) | NDS maps, OV2 POIs. |
 | [nac_src/BLUETOOTH_SPP.md](nac_src/BLUETOOTH_SPP.md) | ELM327 over Bluetooth SPP. |
+| [nac_src/ANDROID_AUTO.md](nac_src/ANDROID_AUTO.md) | Android Auto: why no turn-by-turn or speed limit reaches the NAC, the Cinemo callbacks, a hook design, reading DLT logs. |
 | [can_table/README.md](can_table/README.md) | The AEE2010 CAN table (both directions), the web app's decoder, the cross-check against the bridge. |
 | [USB_UPDATE_PLAN.md](USB_UPDATE_PLAN.md) | Installing, updating and removing NAC apps from a USB stick, without SSH (plan for a later session). |
 | [nac_src/SELF_TELECODING.md](nac_src/SELF_TELECODING.md) | The NAC changing its own coding zones (future idea, plan for a later session). |
