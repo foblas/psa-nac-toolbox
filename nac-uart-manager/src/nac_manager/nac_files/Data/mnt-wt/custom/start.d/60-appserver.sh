@@ -5,6 +5,11 @@
 # the bridge). Without a copy it refuses, and the loader goes to the bridge.
 # Delete this script to stop it from starting.
 #
+# With "websocket=<port>" in /Data/mnt-wt/custom/etc/elm327.conf it also keeps
+# the paired Bluetooth ELM327 ready and serves ws://<NAC>:<port>/ws for
+# PyPSADiag's Websocket mode (Tasks > Custom > ELM327 websocket for PyPSADiag;
+# nac_src/BLUETOOTH_SPP.md). Without that line it doesn't touch Bluetooth.
+#
 # Installed by nac-uart-manager from
 # src/nac_manager/nac_files/Data/mnt-wt/custom/start.d/60-appserver.sh;
 # source in nac_src/appserver/. Must keep LF line endings.
@@ -12,6 +17,7 @@
 B=/Data/mnt-wt/custom/bin/nac-appserver
 W=/Data/mnt-wt/custom/www
 PIDFILE=/tmp/nac-appserver.pid
+ELM327_CONF=/Data/mnt-wt/custom/etc/elm327.conf
 
 [ -x "$B" ] || { echo "$B missing"; exit 1; }
 mkdir -p "$W"
@@ -20,5 +26,16 @@ p=$(cat "$PIDFILE" 2>/dev/null)
 if [ -n "$p" ] && grep -q nac-appserver /proc/$p/cmdline 2>/dev/null; then
   echo "already running ($p)"
   exit 0
+fi
+# The ELM327 websocket: a port from 1024 to 65535, else off.
+PORT=$(sed -n 's/^websocket=\([0-9][0-9]*\)[[:space:]]*$/\1/p' "$ELM327_CONF" 2>/dev/null | tail -n 1)
+if [ -n "$PORT" ] && [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ]; then
+  # The NAC's firewall drops everything by default, in both directions.
+  iptables -C INPUT -p tcp --dport "$PORT" -j ACCEPT 2>/dev/null ||
+    iptables -I INPUT 1 -p tcp --dport "$PORT" -j ACCEPT
+  iptables -C OUTPUT -p tcp --sport "$PORT" -j ACCEPT 2>/dev/null ||
+    iptables -I OUTPUT 1 -p tcp --sport "$PORT" -j ACCEPT
+  echo "ELM327 websocket on port $PORT"
+  exec "$B" -w "$W" -p "$PIDFILE" -E auto -D "$PORT"
 fi
 exec "$B" -w "$W" -p "$PIDFILE"

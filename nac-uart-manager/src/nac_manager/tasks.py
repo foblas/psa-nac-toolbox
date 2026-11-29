@@ -20,6 +20,7 @@ from nac_manager.actions.backup import GROUP_PARAM_INFO, OUT_PARAM, USB_PARAM
 from nac_manager.actions.topswipe import SETTING_PARAMS, load_settings_values
 from nac_manager.actions.appserver import INSTALL_PARAMS as APPSERVER_INSTALL_PARAMS
 from nac_manager.actions.appserver import REMOVE_PARAMS as APPSERVER_REMOVE_PARAMS
+from nac_manager.actions.appserver import ELM327_PARAMS, load_elm327_values
 from nac_manager.browser import check_url
 from nac_manager.actions.screenshot import DEFAULT_SCREENSHOT_DIR
 from nac_manager.models import DangerLevel, DeviceInfo
@@ -394,6 +395,24 @@ TASKS: list[Task] = [
         params=list(APPSERVER_INSTALL_PARAMS),
         steps=[TaskStep("appserver_install", "Install and start",
                         params=lambda v: {p.name: v[p.name] for p in APPSERVER_INSTALL_PARAMS})],
+    ),
+    Task(
+        id="appserver_elm327",
+        name="ELM327 websocket for PyPSADiag",
+        category="Custom",
+        description=(
+            "Telecode with PyPSADiag through the NAC's Bluetooth ELM327. When on, the app service keeps "
+            "the paired adapter connected (it switches Bluetooth on, pairs with the PIN, reconnects and "
+            "repairs the link by itself) and serves ws://<NAC address>:<port>/ws with the bridge's "
+            "diagnostic protocol; in PyPSADiag choose Websocket and enter <NAC address>:<port>. It stays "
+            "on after a reboot until switched off here. Pair the adapter once first (ELM327 tab, F12), or "
+            "give its address. While on, anyone on the NAC's Wi-Fi can reach the port (no login). Needs "
+            "SSH and the app service."
+        ),
+        params=list(ELM327_PARAMS),
+        load_values=load_elm327_values,
+        steps=[TaskStep("appserver_elm327", "Write the setting and restart the service",
+                        params=lambda v: {p.name: v.get(p.name, p.default) for p in ELM327_PARAMS})],
     ),
     Task(
         id="appserver_remove",

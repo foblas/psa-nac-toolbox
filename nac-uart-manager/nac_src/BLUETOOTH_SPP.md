@@ -295,18 +295,25 @@ speaks the bridge's diagnostic text protocol (arduino-psa-diag, the ESP32's
 `/ws`) over the ELM327. PyPSADiag's only change: its address field accepts
 `IP:port` (`PyPSADiagGUI.py`).
 
-1. Pair the ELM327 with the NAC once (F12), or start with `--adapter MAC`:
-   the service pairs it itself (PIN `1234` or `pin=` in `elm327.conf`) and
-   remembers it. Keep the adapter free: a PC or phone holding its link
-   blocks the NAC.
-2. `python tools/elm327_pypsadiag.py [--host 192.168.100.29] [--port 18302]
-   [--adapter MAC]` copies `nac-appserver` to `/tmp` on the NAC, starts it with
-   `-E auto|MAC -D 18302`, and opens that port in the NAC's firewall
-   (`iptables -I INPUT 1 … --dport` and `-I OUTPUT 1 … --sport`; the NAC
-   otherwise drops both directions). Ctrl+C stops it, removes the rules and
-   the files.
-3. In PyPSADiag choose **Websocket**, enter `192.168.100.29:18302`, connect,
-   and use the normal read and write workflow.
+1. Pair the ELM327 with the NAC once (F12), or give its address in the
+   setting below: the service pairs it itself (PIN `1234` or `pin=` in
+   `elm327.conf`) and remembers it. Keep the adapter free: a PC or phone
+   holding its link blocks the NAC.
+2. **The setting (stays on across reboots):** Tasks > Custom > **ELM327
+   websocket for PyPSADiag**, on, port `18302` (needs the app service). It
+   writes `websocket=18302` to `/Data/mnt-wt/custom/etc/elm327.conf` and
+   restarts the app service; `start.d/60-appserver.sh` then opens that port
+   in the NAC's firewall (`iptables -I INPUT 1 … --dport`, `-I OUTPUT 1 …
+   --sport`; the NAC otherwise drops both directions) and runs the service
+   with `-E auto -D 18302`, at every boot until it's switched off with the
+   same task (which closes the port again). Without the line the app service
+   doesn't touch Bluetooth.
+   **Or for one session:** `python tools/elm327_pypsadiag.py [--host …]
+   [--port 18302] [--adapter MAC]` runs a temporary copy over SSH; Ctrl+C
+   stops it and closes the port.
+3. In PyPSADiag choose **Websocket**, enter `<NAC address>:18302` (e.g.
+   `192.168.100.29:18302`), connect, and use the normal read and write
+   workflow.
 
 The `-D` listener serves only `/ws`, to any origin, on all addresses: an
 unauthenticated diagnostic socket like the bridge's own, so run it only for a

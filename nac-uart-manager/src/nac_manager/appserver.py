@@ -33,6 +33,10 @@ BUNDLE = WWW + "/app-bundle.json"
 PIDFILE = "/tmp/nac-appserver.pid"
 LOG = "/tmp/nac-custom/60-appserver.log"
 PORT = 18300
+# The ELM327 websocket for PyPSADiag (nac_src/BLUETOOTH_SPP.md): "websocket=<port>" in this file
+# makes the start-up script run the service with the Bluetooth ELM327 and ws://<NAC>:<port>/ws.
+ELM327_CONF = "/Data/mnt-wt/custom/etc/elm327.conf"
+ELM327_DEFAULT_PORT = 18302
 
 
 @dataclass
@@ -143,3 +147,46 @@ def parse_status(output: str) -> Status:
         elif line == "AS_COPY":
             s.copy = True
     return s
+
+
+def valid_websocket_port(port: int) -> bool:
+    return 1024 <= port <= 65535 and port not in (PORT, 18301, 18304)
+
+
+def websocket_read_command() -> str:
+    """Prints ELM_WS=<port> for each websocket line in the ELM327 settings, ELM_ADDRESS=<mac> for the
+    remembered adapter."""
+    c = shell_quote(ELM327_CONF)
+    return (f"sed -n 's/^websocket=\\([0-9][0-9]*\\).*/ELM_WS=\\1/p; "
+            f"s/^address=\\(..:..:..:..:..:..\\).*/ELM_ADDRESS=\\1/p' {c} 2>/dev/null; true")
+
+
+def parse_websocket(output: str) -> tuple[int | None, str]:
+    """The websocket port set on the NAC (None: off) and the remembered adapter ('' if none)."""
+    port, address = None, ""
+    for line in output.splitlines():
+        line = line.strip()
+        if line.startswith("ELM_WS=") and line[7:].isdigit():
+            port = int(line[7:])
+        elif line.startswith("ELM_ADDRESS="):
+            address = line.split("=", 1)[1]
+    return port, address
+
+
+def websocket_set_command(port: int | None, adapter: str = "") -> str:
+    """Closes the firewall for any websocket port set now, then writes the setting (port None: off),
+    keeping the other lines (the adapter, the PIN). An adapter address replaces the remembered one.
+    Prints ELM_WS_SET."""
+    if port is not None and not valid_websocket_port(port):
+        raise ValueError(f"port {port} isn't usable")
+    c = shell_quote(ELM327_CONF)
+    close = ("for old in $(sed -n 's/^websocket=\\([0-9][0-9]*\\).*/\\1/p' " + c + " 2>/dev/null); do "
+             'while iptables -C INPUT -p tcp --dport "$old" -j ACCEPT 2>/dev/null; do '
+             'iptables -D INPUT -p tcp --dport "$old" -j ACCEPT; done; '
+             'while iptables -C OUTPUT -p tcp --sport "$old" -j ACCEPT 2>/dev/null; do '
+             'iptables -D OUTPUT -p tcp --sport "$old" -j ACCEPT; done; done; ')
+    drop = "^websocket=" + ("\\|^address=" if adapter else "")
+    lines = (f"echo websocket={port}; " if port is not None else "") + (f"echo address={adapter}; " if adapter else "")
+    return (close + "mkdir -p /Data/mnt-wt/custom/etc && "
+            f"{{ grep -v '{drop}' {c} 2>/dev/null; {lines}true; }} > {c}.new && mv {c}.new {c} && echo ELM_WS_SET")
+
