@@ -126,9 +126,10 @@ Each round:
 
 1. Look for `/media/*/nac-update-*.tar.gz` and `/media/*/nac-remove-*.txt`.
    Nothing → sleep.
-2. A stick already handled (its `/media/<UUID>` in
-   `/tmp/nac-usbupdate.handled`, kept until that folder disappears) →
-   sleep. This stops it running every 5 s while the stick stays in.
+2. A stick already handled (its `/media/<UUID>`, mount ID and USB device
+   number in `/tmp/nac-usbupdate.handled`, kept until that folder
+   disappears or is a new mount) → sleep. This stops it running every 5 s
+   while the stick stays in, and a quick replug still counts.
 3. Handle each file in name order (removals first, then installs; the
    `usbupdate` package last), then write the result file (below). One
    file's error doesn't stop the others.
@@ -197,9 +198,10 @@ boot (a NAC may mostly sleep and seldom boot).
    itself from a stick; SSH or the manager would be needed).
 4. **Hand over:** `exec sh` on the new script. The one thing the loop
    remembers, which sticks it has already handled, is kept in
-   `/tmp/nac-usbupdate.handled` (one `/media/<UUID>` per line, cleared when
-   the folder disappears), so the new version doesn't handle the same stick
-   again. The result file already says which updater version is now
+   `/tmp/nac-usbupdate.handled` (one `/media/<UUID>|<mount ID> <USB device
+   number>` per line, cleared when the folder disappears or is a new mount;
+   a line with the path alone, from an older updater, counts as the current
+   mount), so the new version doesn't handle the same stick again. The result file already says which updater version is now
    running.
 
 **Compatibility:** a new updater must read the `apps/<app>/` records an
@@ -378,6 +380,60 @@ covers everything after that.
    that can be done by hand; check that the HMI's own USB media handling
    (it may switch to the USB source) isn't disturbed; check that an exFAT
    stick is simply ignored.
+
+   **Done in part (2026-11-29), on the bench NAC with a 115 GB FAT32 stick**
+   (the clock on the NAC said 2027-12-05). Rounds 1 to 4 were run without
+   replugging: the files were copied onto the mounted stick through the NAC
+   (remount rw, copy under a temporary name, rename, remount ro) and
+   `/tmp/nac-usbupdate.handled` was emptied to stand in for a replug.
+   - **Round 1, over the manager's installs** (appserver 1, topswipe 1; the
+     package's nac-topswipe and nac-urlpsa newer than the installed ones):
+     both `installed 1`, 10 s after the files were on the stick; records
+     written, the replaced files kept as `.old`, both services restarted with
+     new pids, nac-appserver listening on 18300, the existing
+     `topswipe.conf` unchanged, the stick back to `ro`.
+   - **Round 2, the errors on one stick:** `already installed`, `the file is
+     damaged` (a package cut at 100 KB), `two files for appserver ... neither
+     installed` (both files named), `not a NAC remove file` (`nac-remove-topswipe (1).txt`);
+     nothing restarted.
+   - **Round 3:** `topswipe: removed` (service stopped, its program, start
+     script and `.old` copies deleted, `topswipe.conf` kept); then the package
+     added with the remove file still there: `isn't installed`, then
+     `installed 1`, so removals run first.
+   - **Round 4, the updater updating itself** (usbupdate 2 over the
+     manager's): `installed 2 (was manager)`, `selftest: ok` in `update.log`,
+     the same pid now reading the new script (its fd 10 is the new
+     `40-usbupdate.sh`), `.old` kept, the stick not handled again.
+   - **A real replug** (topswipe 2 on the stick): unplugged, plugged back
+     9 s later; mounted, then `installed 2 (was 1)` written 5 s after the
+     mount. So "wait about a minute" in USB_UPDATES.md is generous.
+   - **Found, and fixed the same day:** at the moment the stick was unplugged
+     it was still in the handled list, which is cleaned only once per 5 s
+     round. A stick plugged back in before the next round comes back at the
+     same `/media/<UUID>`, so it was ignored until the next replug.
+     - Nothing about the folder tells two mounts apart: the vfat root's
+       inode is always 1, and the mount ID in `/proc/self/mountinfo` is
+       reused (1183 on every plug-in here). The USB device number does
+       change: the kernel counts it up on every plug-in (5, 6, 7, 8 here;
+       it wraps after 127).
+     - The handled list now holds `/media/<UUID>|<mount ID> <USB device number>`
+       (`stick_id`: the device from `mountinfo`, then up from
+       `/sys/class/block/<dev>` to the folder with `devnum`). A line that no
+       longer matches is dropped, so the stick is handled again. A line
+       without `|` comes from an older updater handing over to this one and
+       is taken as the current mount.
+     - Tests: two cases in `tools/test_usbupdate.py` with a fake `mountinfo`
+       and sysfs (a replug between two rounds; an old-format line); 34 of
+       34 on the build VM, 33 of 33 on the NAC.
+     - On the bench, installed from the stick as usbupdate 3 by usbupdate 2:
+       `installed 3 (was 2)`, the old updater's path-only line converted
+       (not handled again). Then a replug with the loop paused
+       (`kill -STOP`) so the old line was still there when the stick came
+       back (devnum 7 → 8): handled again, `3 is already installed`.
+   - **Still to do:** what the HMI shows when a stick with update files
+     goes in, and an exFAT stick (should be ignored).
+   - **Left on the bench NAC:** appserver 1, topswipe 2, usbupdate 3 (the
+     repo's script), all recorded; the test files removed from the stick.
 5. User instructions: a short page for the release (download, FAT32, copy,
    plug in, read the result file; how to remove an app).
 

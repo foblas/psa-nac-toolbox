@@ -41,6 +41,8 @@ case_init() {
     rm -rf "$C"
     mkdir -p "$C/media" "$C/custom/start.d" "$C/state" "$C/log" "$C/pkgs"
     export MEDIA=$C/media CUSTOM=$C/custom STATE=$C/state LOGDIR=$C/log SETTLE=0 INTERVAL=1
+    export MOUNTINFO=$C/mountinfo SYSBLOCK=$C/sys
+    : > "$MOUNTINFO"
     cp "$WS/updater.sh" "$CUSTOM/start.d/40-usbupdate.sh"
     N=0
 }
@@ -73,6 +75,18 @@ plug() {
     for f in "$@"; do
         cp "$C/pkgs/$f" "$S/"
     done
+}
+
+# mounted ID DEVNUM: the stick in $S is mounted, as mount ID from USB device
+# number DEVNUM (like /proc/self/mountinfo and /sys/class/block/sdx1, a link
+# into the USB device's folder); called again, it is a new plug-in of the
+# same stick at the same folder
+mounted() {
+    echo "$1 67 8:1 / $S ro,relatime shared:9 - vfat /dev/sdx1 ro" > "$MOUNTINFO"
+    rm -rf "$C/sys"
+    mkdir -p "$C/sys/usb3/3-1/host1/block/sdx1"
+    echo "$2" > "$C/sys/usb3/3-1/devnum"
+    ln -s usb3/3-1/host1/block/sdx1 "$C/sys/sdx1"
 }
 
 run_once() {
@@ -462,6 +476,23 @@ def test_selftest(r: Result) -> None:
 def test_a_stick_is_handled_once(r: Result) -> None:
     assert r.out.count("NAC USB update") == 1
     assert r.file("custom/update.log").count("NAC USB update") == 1
+
+
+@case("mkpkg a1; plug nac-update-a1.tar.gz; mounted 1183 5; run_once; run_once; "
+      "mounted 1190 6; run_once; run_once")
+def test_a_quick_replug_is_a_new_plug_in(r: Result) -> None:
+    # unplugged and plugged in again between two rounds: the same folder, a new mount
+    assert r.out.count("NAC USB update") == 2
+    has(r.out, "alpha: installed 1", "alpha: 1 is already installed")
+    assert r.file("state/nac-usbupdate.handled").strip().endswith("/media/STICK1|1190 6")
+
+
+@case("mkpkg a1; plug nac-update-a1.tar.gz; mounted 1183 5; echo $S > $STATE/nac-usbupdate.handled; "
+      "run_once; run_once")
+def test_an_older_updaters_handled_list_is_kept(r: Result) -> None:
+    # a path without "|" was written by the updater that handed over to this one
+    assert "NAC USB update" not in r.out
+    assert r.file("state/nac-usbupdate.handled").strip().endswith("/media/STICK1|1183 5")
 
 
 @case("mkpkg a1; plug nac-update-a1.tar.gz; ( sh $CUSTOM/start.d/40-usbupdate.sh > $C/loop.txt 2>&1 & ); "

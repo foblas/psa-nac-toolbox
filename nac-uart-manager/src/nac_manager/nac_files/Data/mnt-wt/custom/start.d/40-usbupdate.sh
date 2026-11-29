@@ -7,7 +7,8 @@
 #   nac-remove-<app>.txt                remove that app
 #   nac-remove-all.txt                  remove every app but this updater
 # and writes what it did to nac-update-result.txt on the stick (and to
-# /Data/mnt-wt/custom/update.log). A stick is handled once per plug-in.
+# /Data/mnt-wt/custom/update.log). A stick is handled once per plug-in, also
+# when it is plugged in again before the next round.
 #
 #   40-usbupdate.sh             the loop
 #   40-usbupdate.sh --once      one round, then exit
@@ -23,6 +24,8 @@ STATE=${STATE:-/tmp}
 LOGDIR=${LOGDIR:-/tmp/nac-custom}
 INTERVAL=${INTERVAL:-5}
 SETTLE=${SETTLE:-2}          # seconds to wait after a stick appears
+MOUNTINFO=${MOUNTINFO:-/proc/self/mountinfo}
+SYSBLOCK=${SYSBLOCK:-/sys/class/block}
 
 APPS=$CUSTOM/apps
 WORK=$CUSTOM/.update
@@ -52,6 +55,28 @@ valid_name() {
 valid_version() {
     case $1 in ""|*[!0-9]*) return 1 ;; esac
     return 0
+}
+
+# stick_id DIR: what tells this plug-in of the stick from the next one: the
+# mount's ID and the USB device number, which both change on every plug-in
+# (the folder doesn't: it is /media/<UUID> each time). Empty if not mounted.
+stick_id() {
+    local id parent mm root mnt rest dev p i
+    [ -r "$MOUNTINFO" ] || return 0
+    while read -r id parent mm root mnt rest; do
+        [ "$mnt" = "$1" ] || continue
+        dev=${rest##* - }
+        set -- $dev
+        dev=${2##*/}
+        p=$SYSBLOCK/$dev
+        i=0
+        while [ $i -lt 12 ] && [ -e "$p" ] && [ ! -f "$p/devnum" ]; do
+            p=$p/..
+            i=$((i + 1))
+        done
+        echo "$id $(cat "$p/devnum" 2>/dev/null)"
+        return 0
+    done < "$MOUNTINFO"
 }
 
 has_line() {                 # has_line LINE FILE
@@ -362,7 +387,7 @@ write_result() {             # write_result STICK
 handle_stick() {             # handle_stick DIR
     local stick f n i app base j a b self newself old_self
     stick=$1
-    echo "$stick" >> "$HANDLED"
+    echo "$stick|$(stick_id "$stick")" >> "$HANDLED"
     : > "$RES"
     say "NAC USB update, $(date '+%Y-%m-%d %H:%M:%S')"
     rm -rf "$WORK"
@@ -428,18 +453,26 @@ handle_stick() {             # handle_stick DIR
 }
 
 round() {
-    local d f found
-    # forget sticks that were unplugged
+    local d f found line id
+    # forget sticks that were unplugged, or unplugged and plugged in again
+    # (the same folder, a new mount); a line without "|" is from an older
+    # updater that handed over to this one: that stick counts as this mount
     if [ -f "$HANDLED" ]; then
         : > "$HANDLED.new"
-        while IFS= read -r d; do
-            [ -d "$d" ] && echo "$d" >> "$HANDLED.new"
+        while IFS= read -r line; do
+            d=${line%%|*}
+            [ -d "$d" ] || continue
+            id=$(stick_id "$d")
+            case $line in
+            *"|"*) [ "$line" = "$d|$id" ] || continue ;;
+            esac
+            echo "$d|$id" >> "$HANDLED.new"
         done < "$HANDLED"
         mv -f "$HANDLED.new" "$HANDLED"
     fi
     for d in "$MEDIA"/*; do
         [ -d "$d" ] || continue
-        has_line "$d" "$HANDLED" && continue
+        has_line "$d|$(stick_id "$d")" "$HANDLED" && continue
         found=
         for f in "$d"/nac-update-*.tar.gz "$d"/nac-remove-*.txt; do
             [ -f "$f" ] && found=1
