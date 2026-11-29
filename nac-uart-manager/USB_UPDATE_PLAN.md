@@ -66,6 +66,7 @@ programs become:
 | `usbupdate` | `start.d/40-usbupdate.sh` (the updater itself) |
 | `appserver` | `bin/nac-appserver`, `bin/nac-urlpsa`, `start.d/60-appserver.sh` |
 | `topswipe` | `bin/nac-topswipe`, `start.d/70-topswipe.sh`, `etc/topswipe.conf` (default) |
+| `aanav` | `bin/libnac-aanav.so`, `bin/nac-aanavmon`, `start.d/65-aanav.sh`, `etc/aanav.conf` (default) |
 
 The bench tools (`nac-liveview`, `nac-vucspy`) aren't apps: the manager
 copies them itself. SSH (`50-ssh.sh`, `ssh/`) isn't one either: it stays as

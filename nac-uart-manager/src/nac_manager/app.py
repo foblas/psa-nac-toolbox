@@ -38,6 +38,7 @@ import nac_manager.actions.liveview  # noqa: F401
 import nac_manager.actions.backup  # noqa: F401
 import nac_manager.actions.ssh_permanent  # noqa: F401
 import nac_manager.actions.topswipe  # noqa: F401
+import nac_manager.actions.aanav  # noqa: F401
 import nac_manager.actions.appserver  # noqa: F401
 import nac_manager.actions.usbupdate  # noqa: F401
 import nac_manager.actions.browser  # noqa: F401

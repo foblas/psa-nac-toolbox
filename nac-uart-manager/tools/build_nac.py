@@ -33,7 +33,9 @@ INSTALL = {"nac-topswipe": "/Data/mnt-wt/custom/bin/nac-topswipe",
            "nac-vucspy": "/Data/mnt-wt/custom/bin/nac-vucspy",
            "nac-liveview": "/Data/mnt-wt/custom/bin/nac-liveview",
            "nac-appserver": "/Data/mnt-wt/custom/bin/nac-appserver",
-           "nac-urlpsa": "/Data/mnt-wt/custom/bin/nac-urlpsa"}
+           "nac-urlpsa": "/Data/mnt-wt/custom/bin/nac-urlpsa",
+           "libnac-aanav.so": "/Data/mnt-wt/custom/bin/libnac-aanav.so",
+           "nac-aanavmon": "/Data/mnt-wt/custom/bin/nac-aanavmon"}
 
 sys.path.insert(0, str(ROOT / "src"))
 

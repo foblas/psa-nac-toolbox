@@ -34,6 +34,7 @@ APPS: dict[str, list[str]] = {
     "usbupdate": ["start.d/40-usbupdate.sh"],
     "appserver": ["bin/nac-appserver", "bin/nac-urlpsa", "start.d/60-appserver.sh"],
     "topswipe": ["bin/nac-topswipe", "start.d/70-topswipe.sh", "etc/topswipe.conf"],
+    "aanav": ["bin/libnac-aanav.so", "bin/nac-aanavmon", "start.d/65-aanav.sh", "etc/aanav.conf"],
 }
 
 # The version recorded for an app the manager installed: not a number, so any

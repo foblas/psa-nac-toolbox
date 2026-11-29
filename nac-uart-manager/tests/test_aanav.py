@@ -1,0 +1,217 @@
+"""Android Auto turn-by-turn (libnac-aanav.so): the settings file, the boot script
+start.d/65-aanav.sh run for real in a local sh (with fake systemctl, pidof,
+sleep and /proc), and the Tasks."""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from nac_manager import aanav as an
+from nac_manager import remote_files as rf
+
+SH = shutil.which("sh")
+needs_sh = pytest.mark.skipif(not SH or not shutil.which("sha256sum"), reason="no POSIX tools")
+
+
+def test_repo_default_file_is_the_rendered_defaults():
+    assert rf.read(an.CONF) == an.render_conf(an.AanavSettings())
+
+
+def test_parse_conf():
+    assert an.parse_conf(an.render_conf(an.AanavSettings(ENABLED=0, START=1)).decode()) == \
+        an.AanavSettings(ENABLED=0, START=1)
+    # the last one wins, junk is ignored, missing keys keep their defaults
+    assert an.parse_conf("ENABLED=0\nENABLED=1  # x\nSTART=yes\nfoo\n") == an.AanavSettings(ENABLED=1, START=0)
+    assert an.parse_conf("") == an.AanavSettings()
+    assert an.AanavSettings(ENABLED=2).errors() == {"ENABLED": "0 or 1"}
+
+
+def test_parse_status():
+    st = an.parse_status("AN_INSTALLED\nAN_SCRIPT\nAN_DROPIN\nAN_SERVICE=42\nAN_HOOKED=42\nAN_STATE=on: hooked into pid 42\n")
+    assert st.installed and st.script and st.dropin and st.hooked_pid == "42" and st.state.startswith("on:")
+    st = an.parse_status("AN_SERVICE=7\nAN_STATE=\n")
+    assert not st.installed and not st.hooked_pid and st.service_pid == "7"
+
+
+FAKE_SYSTEMCTL = r"""#!/bin/sh
+echo "systemctl $*" >> "$T/calls"
+case "$1" in
+  restart)
+    p=$(( $(cat "$T/pid") + 1 )); echo $p > "$T/pid"; mkdir -p "$T/proc/$p"
+    if [ -f "$T/dropin/50-aanav.conf" ]; then
+      echo "76f00000-76f10000 r-xp /x/libnac-aanav.so" > "$T/proc/$p/maps"
+      [ -f "$T/crash" ] && touch "$T/crashing"
+    else
+      : > "$T/proc/$p/maps"; rm -f "$T/crashing"
+    fi ;;
+  is-active) [ -f "$T/crashing" ] && { echo failed; exit 3; }; echo active ;;
+esac
+exit 0
+"""
+
+# A crashing service comes back with a new pid every time it is looked at
+FAKE_PIDOF = r"""#!/bin/sh
+p=$(cat "$T/pid")
+if [ -f "$T/crashing" ]; then
+  p=$((p + 1)); echo $p > "$T/pid"; mkdir -p "$T/proc/$p"; echo libnac-aanav > "$T/proc/$p/maps"
+fi
+echo $p
+"""
+
+
+class Nac:
+    """The boot script with its paths in a temp folder, and a fake service."""
+
+    def __init__(self, tmp: Path):
+        self.t = tmp
+        b = tmp / "bin"
+        b.mkdir()
+        for name, body in (("systemctl", FAKE_SYSTEMCTL), ("pidof", FAKE_PIDOF), ("sleep", "#!/bin/sh\nexit 0\n")):
+            (b / name).write_text(body, newline="\n")
+            (b / name).chmod(0o755)
+        (tmp / "pid").write_text("100\n")
+        (tmp / "proc" / "100").mkdir(parents=True)
+        (tmp / "proc" / "100" / "maps").write_text("")
+        self.lib = tmp / "libnac-aanav.so"
+        self.conf = tmp / "aanav.conf"
+        self.failed = tmp / "aanav.failed"
+        self.state = tmp / "state"
+        self.dropin = tmp / "dropin" / "50-aanav.conf"
+        p = lambda x: x.as_posix()  # noqa: E731
+        self.script = (rf.read(an.START).decode()
+                       .replace("L=/Data/mnt-wt/custom/bin/libnac-aanav.so", f"L={p(self.lib)}")
+                       .replace("C=/Data/mnt-wt/custom/etc/aanav.conf", f"C={p(self.conf)}")
+                       .replace("FAILED=/Data/mnt-wt/custom/etc/aanav.failed", f"FAILED={p(self.failed)}")
+                       .replace("D=/run/systemd/system/oip-pi-androidauto.service.d", f"D={p(tmp / 'dropin')}")
+                       .replace("STATE=/tmp/nac-aanav.state", f"STATE={p(self.state)}")
+                       .replace("PROC=/proc", f"PROC={p(tmp / 'proc')}"))
+        assert self.script.count(p(tmp)) >= 6, "the script's paths changed: update the test"
+        self.env = {"PATH": f"{p(b)}:/usr/bin:/bin", "T": p(tmp)}
+
+    def run(self) -> subprocess.CompletedProcess:
+        (self.t / "calls").write_text("")
+        return subprocess.run([SH, "-c", self.script], capture_output=True, text=True, env=self.env)
+
+    def calls(self) -> list[str]:
+        return (self.t / "calls").read_text().splitlines()
+
+    def restarts(self) -> int:
+        return sum(1 for c in self.calls() if c.startswith("systemctl restart"))
+
+
+@needs_sh
+def test_boot_script(tmp_path):
+    nac = Nac(tmp_path)
+    nac.lib.write_bytes(b"\x7fELF build 1")
+
+    # no settings file: on by default, the drop-in written, one restart, hooked
+    r = nac.run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert nac.dropin.read_text() == f"[Service]\nEnvironment=LD_PRELOAD={nac.lib.as_posix()}\n"
+    assert nac.restarts() == 1 and "systemctl daemon-reload" in nac.calls()
+    assert nac.state.read_text().startswith("on: hooked into pid 101")
+
+    # again: nothing to do, no restart
+    r = nac.run()
+    assert r.returncode == 0 and nac.restarts() == 0 and nac.state.read_text().startswith("on:")
+
+    # START=1: the drop-in changes, one restart
+    nac.conf.write_text("ENABLED=1\nSTART=1\n")
+    nac.run()
+    assert "Environment=NAC_AANAV_START=1" in nac.dropin.read_text() and nac.restarts() == 1
+
+    # ENABLED=0: drop-in removed, one restart, not hooked; again: nothing
+    nac.conf.write_text("ENABLED=0   # off\n")
+    r = nac.run()
+    assert not nac.dropin.exists() and nac.restarts() == 1 and r.returncode == 0
+    assert nac.state.read_text().startswith("off: ENABLED=0")
+    nac.run()
+    assert nac.restarts() == 0
+
+    # a broken settings file: the defaults (on)
+    nac.conf.write_text("garbage\nENABLED=maybe\n")
+    nac.run()
+    assert nac.dropin.exists() and nac.state.read_text().startswith("on:")
+
+    # the library missing: off, the drop-in taken out
+    nac.lib.unlink()
+    nac.run()
+    assert not nac.dropin.exists() and nac.state.read_text().startswith("off:") and "missing" in nac.state.read_text()
+
+
+@needs_sh
+def test_boot_script_takes_the_hook_out_when_the_service_fails(tmp_path):
+    nac = Nac(tmp_path)
+    nac.lib.write_bytes(b"\x7fELF bad build")
+    (tmp_path / "crash").write_text("")
+
+    r = nac.run()
+    assert r.returncode == 1
+    assert not nac.dropin.exists() and nac.restarts() == 2  # in with the hook, out again
+    assert nac.state.read_text().startswith("off: the Android Auto service didn't stay up")
+    sha = hashlib.sha256(nac.lib.read_bytes()).hexdigest()
+    assert nac.failed.read_text().strip() == sha
+
+    # the next boot: this build isn't tried again
+    r = nac.run()
+    assert r.returncode == 0 and nac.restarts() == 0 and not nac.dropin.exists()
+    assert "didn't stay up with this build" in nac.state.read_text()
+
+    # a new build is tried; and with the marker gone (the manager's apply) the old one too
+    (tmp_path / "crash").unlink()
+    nac.lib.write_bytes(b"\x7fELF good build")
+    nac.run()
+    assert nac.dropin.exists() and nac.state.read_text().startswith("on:")
+
+
+def test_commands():
+    assert an.START in an.apply_command()
+    assert f"rm -f {an.FAILED}" in an.apply_command(retry_failed=True)
+    assert f"rm -f {an.FAILED}" not in an.apply_command(retry_failed=False)
+    rm = an.remove_command(keep_settings=True)
+    assert an.DROPIN in rm and an.LIB in rm and an.MON in rm and an.CONF not in rm
+    assert an.CONF in an.remove_command(keep_settings=False)
+    assert "systemctl restart" in rm and "libnac-aanav" in rm  # restarts only a hooked service
+
+
+def test_files_are_binary_or_text_as_they_should_be():
+    assert rf.is_binary(an.LIB) and rf.is_binary(an.MON)
+    assert not rf.is_binary(an.START) and not rf.is_binary(an.CONF)
+    assert rf.read(an.START).startswith(b"#!/bin/sh\n") and b"\r" not in rf.read(an.START)
+
+
+def test_tasks_are_wired():
+    import nac_manager.app  # noqa: F401  registers the actions
+    from nac_manager.tasks import coerce_values, get_task
+
+    install = get_task("aanav_install")
+    assert install.category == "Custom" and [s.action_id for s in install.steps] == ["aanav_install"]
+    settings = get_task("aanav_settings")
+    assert settings.load_values is not None
+    values, errors = coerce_values(settings, {"enabled": False, "start": True})
+    assert errors == {}
+    plan = settings.plans(values, None)[0][1]  # type: ignore[arg-type]
+    assert any("ENABLED=0" in c for c in plan.nac_commands) and any("START=1" in c for c in plan.nac_commands)
+    assert get_task("aanav_remove").steps[0].action_id == "aanav_remove"
+
+
+def test_settings_are_read_from_the_nac():
+    from nac_manager.actions.aanav import load_settings_values
+    from nac_manager.models import CommandResult
+
+    class Runner:
+        def __init__(self, out):
+            self.out = out
+
+        def run(self, *a, **k):
+            return CommandResult(command="", stdout=self.out, exit_code=0)
+
+    values, note = load_settings_values(Runner("AN_CONF\nENABLED=0\nSTART=1\n"))
+    assert values == {"enabled": False, "start": True} and "loaded" in note
+    values, note = load_settings_values(Runner("AN_NO_CONF\n"))
+    assert values is None and "defaults" in note

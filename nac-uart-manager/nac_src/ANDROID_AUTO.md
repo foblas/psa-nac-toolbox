@@ -179,16 +179,51 @@ so it links against stubs with the NAC's sonames (`aanav/lib_stub.c`: `libc.so.6
 doesn't have, and a different `struct timespec`. Every import was checked
 against the firmware's `libc-2.18.so`, `libdl-2.18.so` and `libpthread-2.18.so`.
 
-**Loading it (bench, gone at reboot):** a runtime drop-in, no change to the
-read-only root filesystem:
+**Installed (Tasks → Custom → Android Auto turn-by-turn: install / settings /
+remove):** the library and nac-aanavmon go to `/Data/mnt-wt/custom/bin/`, with
+`start.d/65-aanav.sh` and the settings `etc/aanav.conf`:
+
+```
+ENABLED=1          # 1 = load the hook, so the phone sends its turns (nac-appserver: navigation.json)
+START=0            # 1 = also ask the phone to start the feed (not needed with the phones tried)
+```
+
+The script runs at every boot (after the App service's 60) and whenever the
+manager writes the settings; it can also be run by hand after editing the file:
+`sh /Data/mnt-wt/custom/start.d/65-aanav.sh`. It reads the file without
+sourcing it (KEY=0|1, the last one wins, a broken file gives the defaults) and
+makes the service match it:
+
+- **on:** it writes `/run/systemd/system/oip-pi-androidauto.service.d/50-aanav.conf`
+  (`Environment=LD_PRELOAD=/Data/mnt-wt/custom/bin/libnac-aanav.so`, and
+  `NAC_AANAV_START=1` with `START=1`), then `daemon-reload` and one restart of
+  the service. `/run` is tmpfs: nothing on the read-only root filesystem
+  changes, and nothing is left after a reboot.
+- **off:** it removes the drop-in and restarts the service only if it still
+  has the hook.
+- **nothing to change** (the drop-in and the running service already match):
+  no restart.
+- **self-healing:** after the restart the service must stay up with the same
+  pid for 20 s. If it doesn't, the drop-in is removed again, the service
+  restarted without it, and the library's SHA-256 written to
+  `etc/aanav.failed`: that build isn't tried again (at the next boot either)
+  until the library changes or the manager writes the settings (which also
+  clears the marker).
+- Its result is in `/tmp/nac-aanav.state` (`on: hooked into pid N` /
+  `off: <why>`), its log in `/tmp/nac-custom/65-aanav.log`.
+
+A restart drops a connected phone, which reconnects by itself. For a USB stick
+it is the app `aanav` (`nac-update-aanav-N.tar.gz`). Removing it with a stick
+deletes the files but can't take the drop-in out of a running service; the
+service keeps the deleted library mapped until its next restart (at the latest
+the next boot), and a drop-in pointing at a missing library is only a warning
+for `ld.so`.
+
+**By hand (bench, without installing):** the same drop-in, written yourself:
 
 ```sh
-cp libnac-aanav.so nac-aanavmon /tmp/; chmod 755 /tmp/libnac-aanav.so /tmp/nac-aanavmon
-/tmp/nac-aanavmon > /tmp/aanav-mon.txt &        # optional: something to receive it
 D=/run/systemd/system/oip-pi-androidauto.service.d; mkdir -p $D
-printf "[Service]
-Environment=LD_PRELOAD=/tmp/libnac-aanav.so
-" > $D/50-aanav.conf
+printf '[Service]\nEnvironment=LD_PRELOAD=/tmp/libnac-aanav.so\n' > $D/50-aanav.conf
 systemctl daemon-reload; systemctl restart oip-pi-androidauto.service
 # undo: rm $D/50-aanav.conf; systemctl daemon-reload; systemctl restart oip-pi-androidauto.service
 ```
@@ -273,12 +308,8 @@ ages under 1.5 s; nac-aanavmon got the copies. UTF-8 street names come through
 unchanged (`Ihász`: `c3 a1`). Tests: `test_navigation` in
 `appserver/test_appserver.py`.
 
-**Still open:** making the hook permanent (a `start.d` script can't do it
-alone: the drop-in must exist before the service starts, so either a drop-in on
-the root filesystem, like the CAN tap's, or a script that writes the `/run`
-drop-in and restarts the service once at boot); installing the hook with the
-App service (Task and USB package); a next-turn widget in the web app (bridge
-repo); whether to also feed the service's own D-Bus signals.
+**Still open:** a next-turn widget in the web app (bridge repo); whether to
+also feed the service's own D-Bus signals.
 
 ## Reading the logs (DLT)
 

@@ -18,6 +18,8 @@ from nac_manager.actions.base import ActionParam, ActionPlan
 from nac_manager.actions.registry import get_action, get_action_class
 from nac_manager.actions.backup import GROUP_PARAM_INFO, OUT_PARAM, USB_PARAM
 from nac_manager.actions.topswipe import SETTING_PARAMS, load_settings_values
+from nac_manager.actions.aanav import SETTING_PARAMS as AANAV_PARAMS
+from nac_manager.actions.aanav import load_settings_values as load_aanav_values
 from nac_manager.actions.appserver import INSTALL_PARAMS as APPSERVER_INSTALL_PARAMS
 from nac_manager.actions.appserver import REMOVE_PARAMS as APPSERVER_REMOVE_PARAMS
 from nac_manager.actions.appserver import ELM327_PARAMS, load_elm327_values
@@ -373,6 +375,49 @@ TASKS: list[Task] = [
         params=[ActionParam("keep_settings", "Keep the settings file", type="bool", required=False,
                             default=True)],
         steps=[TaskStep("topswipe_remove", "Stop and delete",
+                        params=lambda v: {"keep_settings": v.get("keep_settings", True)})],
+    ),
+    Task(
+        id="aanav_install",
+        name="Android Auto turn-by-turn: install",
+        category="Custom",
+        description=(
+            "Lets the NAC read the phone's turn-by-turn directions while Android Auto navigates: "
+            "the next turn (road, left/right, type) and the distance to it, for nac-appserver's "
+            "navigation.json. Copies libnac-aanav.so, a small hook for the NAC's Android Auto "
+            "service, and nac-aanavmon (built from nac_src/aanav, see nac_src/ANDROID_AUTO.md) with "
+            "its start-up script, writes the default settings (on) if there are none, and applies "
+            "them: the Android Auto service is restarted once with the hook (a connected phone "
+            "reconnects). If the service doesn't stay up with it, the hook is taken out again. "
+            "Nothing on the root filesystem changes. Applied again at every boot once the boot hook "
+            "is installed (Enable SSH access with 'Keep after reboot'). Needs SSH."
+        ),
+        steps=[TaskStep("aanav_install", "Install and apply")],
+    ),
+    Task(
+        id="aanav_settings",
+        name="Android Auto turn-by-turn: settings",
+        category="Custom",
+        description=(
+            "Switch the turn-by-turn hook on or off: writes /Data/mnt-wt/custom/etc/aanav.conf and "
+            "applies it. The Android Auto service is restarted only when this changes what it runs "
+            "(a connected phone reconnects). Saving also retries a hook build that was taken out "
+            "after the service failed with it. The form is filled from the NAC's settings."
+        ),
+        params=list(AANAV_PARAMS),
+        load_values=load_aanav_values,
+        steps=[TaskStep("aanav_settings", "Write the settings and apply",
+                        params=lambda v: {p.name: v[p.name] for p in AANAV_PARAMS})],
+    ),
+    Task(
+        id="aanav_remove",
+        name="Android Auto turn-by-turn: remove",
+        category="Custom",
+        description=("Take the hook out of the Android Auto service (restarting it only if it has "
+                     "the hook) and delete the library, nac-aanavmon and the start-up script."),
+        params=[ActionParam("keep_settings", "Keep the settings file", type="bool", required=False,
+                            default=True)],
+        steps=[TaskStep("aanav_remove", "Take out and delete",
                         params=lambda v: {"keep_settings": v.get("keep_settings", True)})],
     ),
     Task(

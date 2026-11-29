@@ -1,7 +1,8 @@
 # Updating the NAC's apps from a USB stick
 
 You can install, update and remove the extra apps on your NAC (the App
-service, Swipe volume and the USB updater itself) with a USB stick. You
+service, Swipe volume, Android Auto turn-by-turn and the USB updater itself)
+with a USB stick. You
 don't need a laptop in the car or any cables.
 
 ## Before you start
