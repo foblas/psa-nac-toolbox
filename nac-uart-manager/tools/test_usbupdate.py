@@ -202,14 +202,15 @@ class Case:
     name: str
     body: str
     check: Callable[[Result], None]
+    vm_only: bool = False
 
 
 CASES: list[Case] = []
 
 
-def case(body: str):
+def case(body: str, vm_only: bool = False):
     def deco(fn: Callable[[Result], None]) -> Callable[[Result], None]:
-        CASES.append(Case(fn.__name__.removeprefix("test_"), body, fn))
+        CASES.append(Case(fn.__name__.removeprefix("test_"), body, fn, vm_only))
         return fn
     return deco
 
@@ -477,6 +478,22 @@ def test_no_stick(r: Result) -> None:
     assert r.file("custom/update.log") is None
 
 
+# --- the real packages (tools/make_usb_update.py) ------------------------------------
+# Build machine only: their start.d scripts use the real /Data/mnt-wt/custom
+# paths, which don't exist there (on the NAC they could start the real service).
+
+REAL = {"appserver": "1", "topswipe": "1", "usbupdate": "2"}
+
+
+@case("for f in $WS/real/*; do cp $f $C/pkgs/; done; plug $(cd $C/pkgs && ls); run_once", vm_only=True)
+def test_real_packages(r: Result) -> None:
+    has(r.stick_result(), "appserver: installed 1", "topswipe: installed 1", "usbupdate: installed 2")
+    assert r.file("custom/apps/appserver/FILES").split() ==         ["bin/nac-appserver", "bin/nac-urlpsa", "start.d/60-appserver.sh"]
+    assert r.file("custom/apps/topswipe/FILES").split() ==         ["bin/nac-topswipe", "etc/topswipe.conf", "start.d/70-topswipe.sh"]
+    assert r.file("custom/etc/topswipe.conf") is not None
+    has(r.out, "running the new updater")
+
+
 # --- running ------------------------------------------------------------------------------
 
 def workspace_tar() -> bytes:
@@ -495,6 +512,15 @@ def workspace_tar() -> bytes:
             for path, text in files.items():
                 mode = 0o755 if path.endswith(".sh") or path.startswith("bin/") else 0o644
                 add(f"trees/{tree}/{path}", text.encode(), mode)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("make_usb_update", ROOT / "tools" / "make_usb_update.py")
+        mk = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mk)
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for app, version in REAL.items():
+                pkg = mk.build_package(app, version, Path(d), mtime=1_700_000_000)
+                add(f"real/{pkg.name}", pkg.read_bytes())
         for c in CASES:
             script = f". ./lib.sh\ncase_init {c.name}\n{c.body}\ndump\ncleanup\n"
             add(f"cases/{c.name}.sh", script.encode())
@@ -546,7 +572,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{'NAC' if args.nac else 'build machine'}: {out.strip()}")
 
     failed = 0
-    cases = [c for c in CASES if args.k in c.name]
+    cases = [c for c in CASES if args.k in c.name and not (args.nac and c.vm_only)]
     for c in cases:
         t = time.monotonic()
         rc, out = remote.run(f"cd {w} && if [ -d bb ]; then PATH=$PWD/bb:$PATH; export PATH; fi; "

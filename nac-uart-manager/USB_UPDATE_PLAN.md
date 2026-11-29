@@ -313,6 +313,31 @@ covers everything after that.
        refused update reads "failed its self-test, kept 1", not "installed".
 2. `tools/make_usb_update.py` (packages and remove files) and a test that a
    package has the right paths, modes and LF scripts.
+
+   **Done (2026-11-29):**
+   - `python tools/make_usb_update.py APP VERSION` →
+     `dist/nac-update-APP-VERSION.tar.gz`; `--remove APP` (or `all`) →
+     `dist/nac-remove-APP.txt` (a short note for the user, CRLF so Notepad
+     shows it; the updater only reads the name); `--list` shows the apps.
+     `dist/` is git-ignored.
+   - The app table is in the script: `usbupdate`, `appserver` (nac-appserver,
+     nac-urlpsa, `60-appserver.sh`), `topswipe` (nac-topswipe,
+     `70-topswipe.sh`, `etc/topswipe.conf`). `etc/elm327.conf` isn't shipped:
+     the service and the manager write it.
+   - It refuses programs that don't match `nac_src/manifest.json` (so a
+     package never carries an unbuilt or stale program), scripts with CRLF or
+     without `#!/bin/sh`, a version that isn't a whole number, an unknown app,
+     and a remove file for `usbupdate`.
+   - Owner root, mode 755 for `bin/` and `start.d/`, 644 for the rest; the
+     same input and time give the same bytes.
+   - Tests: `tests/test_make_usb_update.py` (16, pytest), including one that
+     fails when a new `start.d` script or program isn't given an app (or
+     listed as left out on purpose: `50-ssh.sh`, nac-liveview, nac-vucspy).
+     `tools/test_usbupdate.py` has a case installing the three real packages
+     (build machine only: their start scripts use the real
+     `/Data/mnt-wt/custom` paths). On the NAC, its `gzip -t` and `tar -tv`
+     read a built package (owner, modes, paths as above).
+   - Package sizes: appserver 331 KB, topswipe 224 KB, usbupdate 4.5 KB.
 3. The manager: the "USB updates: install" Task, and `apps/<app>/` written
    by the existing App service and Swipe volume installs (and removed by
    their removes). Add `40-usbupdate.sh` to `tests/test_nac_src.py`'s checks
