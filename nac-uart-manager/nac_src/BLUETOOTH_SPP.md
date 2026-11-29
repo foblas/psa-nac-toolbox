@@ -343,8 +343,12 @@ without `--adapter` and remembered; Bluetooth switched off → noticed at the
 next check, switched on, ready 10 s later; the pairing removed → paired again
 with the PIN, endpoint rediscovered, two unanswered and two refused connects,
 ready about 105 s after the removal; the link dropped → reconnected, the next
-session in 0.13 s. Not reproduced yet: `btsvc` stuck and the silent adapter
-(both need a PC to take the adapter), and a cold NAC boot.
+session in 0.13 s. A NAC reboot with the websocket setting on (2026-11-29):
+the firewall rules and the listener were back at 40 s, the service switched
+Bluetooth on at once, the first connect went unanswered, the second made the
+adapter ready at 74 s, and a session from the PC attached in 0.12 s. Not
+reproduced yet: `btsvc` stuck and the silent adapter (both need a PC to take
+the adapter).
 
 The protocol (`appserver/elm327_psa.c`):
 
