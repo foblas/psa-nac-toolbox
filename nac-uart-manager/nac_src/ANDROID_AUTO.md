@@ -624,8 +624,16 @@ a second and sending only changes:
   "Ugor u. 5"), and the end of guidance sent; no failed calls. The MATT showed
   the street names changing with the turns (seen by the owner).
 
-**Not tested yet:** a street name with non-ASCII letters on the MATT
-("Ihász u."), what a real instrument cluster (`CMB`) shows, and miles/yards
+**Non-ASCII street names** (route to Lámpagyár utca, 2026-11-30): all went
+out as UTF-8 ("Lámpagyár u." `4c c3 a1 6d ...`, "Kápolna tér", "Ihász u.",
+"Vaspálya u", "Kőér u" `4b c5 91 c3 a9 72 ...`). The MATT showed "á" and "é"
+correctly, but "Kőér" as "K_ér": its font seems to lack "ő" (U+0151, outside
+Latin-1; "á", "é" are in it), so "ű" most likely shows as "_" too. Possible
+fix: fold such letters before sending ("ő" -> "ö", "ű" -> "ü", other Latin
+Extended-A letters to their base letter). Not done: unknown whether TomTom's
+own names show the same, and a cluster with "ő" would then show "ö".
+
+**Not tested yet:** what a real instrument cluster (`CMB`) shows, and miles/yards
 (the distance is always sent as metres; the NAC's own export has imperial
 encoders for cars set to miles).
 
