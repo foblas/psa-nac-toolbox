@@ -461,9 +461,14 @@ of `SSignal = (id, 0, value bytes)`, one per field, in the document's order;
 | `0x1E9` | 0x99-0x9f (153-159) | VITESSE_LIMITE, VITESSE_CONSEIL, PICTO_POI_RADAR, DISPO_AFF_VIT, PICTO_POI_RADAR_2, DUREE_INFO_TRAFFIC, DISTANCE_INFO_TRAFFIC |
 | `0x129` | 0x15-0x1d (21-29) | CODE_PAYS, DIST_PROCHAINE_INTERS, DIST_PROCHAIN_RADAR, SOURCE_VITESSE, COTE_ROULAGE, TYPE_VOIE, ZONE_AGGLOMERATION, NBR_VOIES_SENS, NBR_VOIES_SENS_OPPOSE |
 
-The ID-to-field order is read from the constructors' loops and the
-document's field order; to be confirmed against a capture of NavigationApp's
-own `setSignals` during a TomTom route.
+**Confirmed (bench capture, 2026-11-30, see below):** NavigationApp's own log
+names every signal it sends, with these IDs and values: `ID_INFO_NAV(0x169).ETAT_NAV(90) = 0x00`
+... `ALT(93) = 0x3F 0xFF` (2-byte values high byte first) ... `MINUTE(99) = 0x3F`;
+`ID_INFO_NAV_2(0x1E9).VITESSE_LIMITE(153)` ... `PICTO_POI_RADAR_2(157)`;
+`ID_INFO_NAV_3(0x129).CODE_PAYS(21) = 0x00 0x00 0x00` ... `NBR_VOIES_SENS_OPPOSE(29)`;
+also `ID_EXPORT_NAV_LANE(0x229).TYPE_INFONAV(919)`, `LANE_GUID_1..8(920-927)`,
+`CARREFOUR(928)` ... `NOM_SORTIE(941)` (16 bytes) ... `PANNEAU(942)`, and
+`ID_EXPORT_NAV2_JV(0x0A9).TYPE_INFONAV(975)` ... .
 
 ### Sending Android Auto's turns in them
 
@@ -505,6 +510,39 @@ Open: what the cluster in a car does with them (whether it shows guidance at
 all depends on its own coding); whether NavigationApp sends "inactive" frames
 while Android Auto guides, which would overwrite ours; the meaning of
 `getCanVersion` = 2.
+
+### Bench capture during a TomTom route (2026-11-30)
+
+Three views at once, read-only, for 10 minutes while a TomTom route was started
+and cancelled on the bench NAC: the VUC link (`nac-vucspy`, through
+nac-appserver's copy), the bus as the bridge receives it from the NAC
+(`ws://<bridge>/ws?monitor=1`, network 2 = destination, direction 1 =
+incoming), and NavigationApp's DLT log.
+
+- **The frames are on the bus all the time.** Before the route the bridge saw
+  `0x169`, `0x129` (about 1 s) and `0x1E9` (about 0.5 s) with fixed values:
+  `0x169 = 84 3F FF 00 02 00 9C DE` (guidance active, picto 4, about 2 km
+  left: a state left from an earlier route), `0x1E9 = FF 30 00 00 FF FF`,
+  `0x129 = 00 00 00 FF FF 42 F8`. Nothing went from the NAC to the VUC for
+  them meanwhile. So **the VUC keeps sending the last values it got**, at the
+  document's period, and it keeps them across NAC reboots (the VUC stays
+  powered); Linux sends a frame only when a value changes.
+- **How the NAC hands a frame to the VUC:** channel `02`, type `01`, the CAN
+  frame as it is: `02 01 <ID, 2 bytes> 08 <8 data bytes>`, e.g.
+  `02 01 01 69 08 00 3f ff 3f ff ff ff ff`. (Also seen: `02 01 02 64 ...`
+  for `0x264` and a type `02` multi-frame for `0x328`.) This is the frame
+  SensorFramework built from the signals; the `setSignals` route above ends
+  here.
+- **What the route produced:** at one moment (19:31:40) NavigationApp sent
+  `0x169 = 00 3F FF 3F FF FF FF FF` (guidance inactive, everything invalid) and
+  `0x129` with the driving-side bit cleared; the bus showed both changes
+  within the same second. Its log lists the same values, plus `0x1E9`, `0x229`
+  and `0x0A9` resets. **No "guidance active" frame was sent:** the bench has no
+  GPS fix, so TomTom probably never got past calculating; what was captured is
+  NavigationApp resetting the export when the route ended.
+- So the encoding, the signal IDs, the path to the bus and the VUC's role are
+  confirmed; what NavigationApp sends *during* real guidance is still to be
+  seen (in a car, or on the bench with a route that actually guides).
 
 ## Reading the logs (DLT)
 
