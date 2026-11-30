@@ -155,8 +155,12 @@ static void json_escape(char *dst, int size, const char *src)
 
 /* ---- the callbacks the service left out --------------------------------- */
 
+/* The last two are the angle of the exit (degrees, counter-clockwise from the
+ * entry for a right-hand-traffic roundabout) and the exit number, in that
+ * order: 1st, 2nd and 3rd exits came as 90/1, 180/2 and 270/3 (bench,
+ * 2026-11-30). */
 static void on_next_turn(void *ctx, const char *road, int side, int event, const void *image,
-                         int image_len, int turn_number, int turn_angle)
+                         int image_len, int turn_angle, int turn_number)
 {
     char esc[512];
 

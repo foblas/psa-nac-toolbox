@@ -9,6 +9,11 @@
  *   0x229 ID_EXPORT_NAV_NOMRUE   943-945: the street name (UTF-8, at most 72
  *                                bytes with its 0; the VUC sends it as a
  *                                multi-frame message)
+ *   0x229 ID_EXPORT_NAV_ZOOM     946-974: instead of NOMRUE within 2.4 km of a
+ *                                roundabout: the roundabout with an arrow on
+ *                                the exit, the distance and the street name;
+ *                                one with FIN_CONSIGNE = 0 after it, else the
+ *                                MATT keeps the roundabout on the screen
  * (Not 0x0A9 ID_EXPORT_NAV2_NOMRUE: SensorFramework rejects its signals here.)
  *
  * Only changes are sent; when guidance ends, once the "inactive" values the
@@ -30,6 +35,14 @@
 /* NUM_PICTO_PRECONS for Android Auto's turn event and side */
 int cluster_picto(int event, int side);
 
+/* SEG_ANGLE_n of the exit for a roundabout (Android Auto's event 11 or 13),
+ * 0 for anything else. The MATT draws 15 segments 22.5 degrees apart,
+ * counter-clockwise from the entry at the bottom (segment 4 right, 8 straight
+ * on, 12 left); Android Auto's angle counts the same way for right-hand
+ * traffic (side 2: exits 1-3 came as 90, 180, 270). For side 1 (clockwise
+ * roundabouts) the angle is taken as counted clockwise: mirrored. */
+int cluster_segment(int event, int side, int angle);
+
 /* DISTANCE_PRECONS (13 bits) for a distance in metres: the nearest value of
  * PSA's table (10 m steps to 100 m, then 150 ... 400, 600, 800 m, 1 ... 3 km in
  * 0.2 km steps, 4 ... 8 km, then 1 km steps); 0x1FFF for "unknown" (< 0) */
@@ -46,12 +59,14 @@ struct cluster_state {
     unsigned distance;
     unsigned char street[72];
     size_t street_len;
+    int segment;  /* cluster_segment(); 0 also when the turn is over 2.4 km away */
 };
 void cluster_state_from(const struct nav_state *nav, struct cluster_state *out);
 
-/* The setSignals body, a(iiay): the 0x169 signals if with_info, the street
- * name signals if with_street. */
-void cluster_body(const struct cluster_state *s, int with_info, int with_street, struct dbus_buffer *body);
+/* The setSignals body, a(iiay), with the parts asked for: the 0x169 signals,
+ * the street name (NOMRUE), the roundabout (ZOOM), or the ZOOM that ends it. */
+enum { CLUSTER_INFO = 1, CLUSTER_STREET = 2, CLUSTER_ZOOM = 4, CLUSTER_ZOOM_END = 8 };
+void cluster_body(const struct cluster_state *s, int parts, struct dbus_buffer *body);
 
 /* CLUSTER=0|1 from a settings file (the last one wins; missing: 0) */
 int cluster_enabled(const char *conf_path);

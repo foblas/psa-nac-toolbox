@@ -38,6 +38,7 @@ char *nav_reply(uint32_t now_ms);
 struct nav_state {
     int active;          /* as "active" in navigation.json */
     int event, side;     /* Android Auto's turn event and side */
+    int number, angle;   /* roundabout: the exit number (1...) and its angle, degrees */
     int meters;          /* distance to the turn */
     char road[256];      /* the road of the next turn */
 };

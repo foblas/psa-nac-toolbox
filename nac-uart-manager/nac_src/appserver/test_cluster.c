@@ -61,12 +61,12 @@ int main(void)
     cluster_state_from(&nav, &st);
     struct dbus_buffer body;
     char got[sizeof body.data * 2 + 1];
-    cluster_body(&st, 1, 0, &body);
+    cluster_body(&st, CLUSTER_INFO, &body);
     hex(&body, got);
     CHECK(!strcmp(got, bench_body), "0x169 body\n got  %s\n want %s", got, bench_body);
 
     /* the street name signals, after the 0x169 ones */
-    cluster_body(&st, 1, 1, &body);
+    cluster_body(&st, CLUSTER_INFO | CLUSTER_STREET, &body);
     hex(&body, got);
     CHECK(strstr(got, "af030000000000000100000002") && strstr(got, "b1030000000000000b000000477265656e204c616e6500") &&
           !strstr(got, "e7030000"), "street name in 945 (0x229), not 999-1001 (0x0A9): %s", got);
@@ -74,10 +74,48 @@ int main(void)
     /* inactive: what the NAC's navigation sends itself */
     struct nav_state none = {.active = 0};
     cluster_state_from(&none, &st);
-    cluster_body(&st, 1, 0, &body);
+    cluster_body(&st, CLUSTER_INFO, &body);
     hex(&body, got);
     CHECK(strstr(got, "5a000000000000000100000000") && strstr(got, "6100000000000000020000001fff"),
           "inactive: ETAT_NAV 0, distance 1FFF");
+
+    /* roundabouts: the exit's segment, 22.5 degrees each, counter-clockwise from the entry */
+    CHECK(cluster_segment(13, 2, 90) == 4 && cluster_segment(13, 2, 180) == 8 && cluster_segment(13, 2, 270) == 12,
+          "1st-3rd exits as on the bench: right, straight on, left");
+    CHECK(cluster_segment(11, 2, 112) == 5 && cluster_segment(11, 2, 10) == 1 && cluster_segment(11, 2, 359) == 15,
+          "nearest segment, 1-15");
+    CHECK(cluster_segment(13, 1, 90) == 12 && cluster_segment(13, 1, 270) == 4, "side 1: mirrored");
+    CHECK(cluster_segment(12, 2, 90) == 0 && cluster_segment(13, 2, 0) == 0 && cluster_segment(4, 2, 90) == 0,
+          "roundabout exit event, no angle, not a roundabout: none");
+
+    struct nav_state rb = {.active = 1, .event = 13, .side = 2, .angle = 180, .number = 2, .meters = 100};
+    strcpy(rb.road, "Route 21");
+    cluster_state_from(&rb, &st);
+    CHECK(st.segment == 8 && st.picto == 5, "2nd exit: segment 8, 0x169 roundabout");
+    rb.meters = 3000;
+    cluster_state_from(&rb, &st);
+    CHECK(st.segment == 0, "over 2.4 km: no zoom (DISTANCE_CONS ends there)");
+    rb.meters = 100;
+    cluster_state_from(&rb, &st);
+
+    /* the zoom body: the one the bench MATT drew as a roundabout with the arrow on segment 4,
+     * here with segment 8 */
+    unsigned char want_zoom[29] = {1, 1, 10};
+    want_zoom[3 + 8 + 8 - 1] = 2;  /* SEG_ANGLE_8: arrow */
+    want_zoom[3 + 8 + 15] = 1;     /* SEG_MQ_RP */
+    cluster_body(&st, CLUSTER_ZOOM, &body);
+    hex(&body, got);
+    for (int i = 0; i < 28; i++) {
+        char sig[40];
+        sprintf(sig, "%02x%02x00000000000001000000%02x", (946 + i) & 0xff, (946 + i) >> 8, want_zoom[i]);
+        CHECK(strstr(got, sig), "zoom signal %d = %d", 946 + i, want_zoom[i]);
+    }
+    CHECK(strstr(got, "ce030000000000000900000052") && !strstr(got, "af030000"), "NOM_RUE in 974, no NOMRUE");
+    cluster_body(&st, CLUSTER_ZOOM_END, &body);
+    hex(&body, got);
+    CHECK(strstr(got, "b303000000000000010000000000") && strstr(got, "b403000000000000010000001b") &&
+          strstr(got, "cc030000000000000100000000") && strstr(got, "ce030000000000000100000000"),
+          "the end: FIN_CONSIGNE 0, distance invalid, no roundabout, no name: %s", got);
 
     /* the setting */
     const char *conf = "/tmp/test_cluster.conf";

@@ -168,7 +168,7 @@ as the context:
 ```c
 /* table + 0x68 */
 void fnNavigationNextTurn(void *ctx, const char *road, int turnSide, int turnEvent,
-                          const void *image, int imageLen, int turnNumber, int turnAngle);
+                          const void *image, int imageLen, int turnAngle, int turnNumber);
 /* table + 0x6c */
 void fnNavigationNextTurnDistance(void *ctx, int distanceMeters, int timeToTurnSeconds,
                                   int displayDistance, int displayUnit);
@@ -183,6 +183,13 @@ image's length from the string header). The enums are Android Auto's own
 | `turnSide` | 1 left, 2 right, **3 unspecified** (seen) |
 | `turnEvent` | 0 unknown, **1 depart** (seen), 2 name change, 3 slight turn, 4 turn, 5 sharp turn, 6 U-turn, 7 on-ramp, 8 off-ramp, 9 fork, 10 merge, 11 roundabout enter, 12 roundabout exit, 13 roundabout enter and exit, 14 straight, 16 ferry boat, 17 ferry train, 19 destination |
 | `displayUnit` | 0 unknown, **1 metres** (seen), 2 km, 3 km (one decimal), 4 miles, 5 miles (one decimal), 6 feet, 7 yards |
+
+**`turnAngle` comes before `turnNumber`** (the D-Bus signature's order is the
+other way round; the hook's first version followed it and had them swapped):
+on the bench's roundabouts the 1st, 2nd and 3rd exits came as angle 90, 180,
+270 with number 1, 2, 3 (side 2, events 13). The angle is that of the exit,
+counter-clockwise from the entry, for right-hand traffic. The hook's JSON
+(`"number"`, `"angle"`) has them right since 2026-11-30.
 
 `displayDistance` is ×1000. With `navigationType 2` (what the HMI configures)
 there is no image (`imageLen` 0).
@@ -322,8 +329,8 @@ NAC still on the bench). 91 events in 64 s, decoded:
   or no event for a few seconds" means no guidance.
 - The mock position moved unevenly (about 1 m per second towards the first turn,
   then jumps); the reroute is probably Maps reacting to that, not the hook.
-- **Not seen yet:** a roundabout (`number` and `angle` stayed 0, which they are
-  for other turns), km or miles, long distances, an image. The road text is
+- `number` and `angle` are 0 for everything but roundabouts (event 13 "enter
+  and exit" before one, 12 "exit" while in it, with 0 and 0). Not seen yet: km or miles, long distances, an image. The road text is
   Maps' own (`"toward ..."` for depart, and English `"Ugor Street"` for the
   destination next to Hungarian street names).
 - The HMI didn't visibly react to anything.
@@ -642,6 +649,46 @@ changed name is sent again at once. The manager's settings Task has a checkbox
 and the table as one line ("ő>ö Ő>Ö ű>ü Ű>Ü"). Bench (route to Lámpagyár
 utca): "Kőér u" went out as "Köér u" (`4b c3 b6 c3 a9 72 20 75`) and the MATT
 showed "Köér u"; names without those letters were unchanged.
+
+**Roundabouts: the exit on the MATT** (`ID_EXPORT_NAV_ZOOM`, 2026-11-30).
+`0x169`'s pictogram 5 is only a circle. The MATT also takes the zoom variant
+of `0x229` (TYPE_INFONAV 01, "Export Z2 combine"), which the NAC's own
+`NavZoomMsg` (libAfwNavExport.so) sends as 29 signals, **946-974**:
+TYPE_INFONAV, FIN_CONSIGNE (1 ongoing, 0 end of instruction), DISTANCE_CONS
+(5 bits, PSA's table to 2.4 km, the same codes as DISTANCE_PRECONS),
+SEG_DEC_1-8, **SEG_ANGLE_1-15** (957-971: 0 off, 1 basic, 2 arrow, 3 one way),
+SEG_MQ_RP (972, the roundabout), NUM_PICTO_CONS (973), NOM_RUE (974). By hand
+on the bench (photos by the owner):
+
+| Sent | The MATT showed |
+|---|---|
+| SEG_MQ_RP 1, segments 2-15 basic, 1 arrow, NUM_PICTO_CONS 5 | a circle with an arrow down: pictogram 5 is PSA's "U-turn at a roundabout", the segments ignored |
+| the same with only segment 5 an arrow | the same arrow down |
+| **NUM_PICTO_CONS 0**, segment 5 arrow | the roundabout drawn from the segments: the entry from the bottom, the arrow up-right (112.5°) |
+| NUM_PICTO_CONS 0, segments 4, 8, 12 arrows | an exact cross: right with the arrow head, up and left as plain spokes |
+| then `0x169` turn right and NOMRUE "BACK" | still the roundabout: NOMRUE doesn't replace the zoom |
+| a ZOOM with FIN_CONSIGNE 0, everything off, then NOMRUE "BACK" | the right arrow and "BACK" |
+
+So the segments are 22.5° apart, counter-clockwise from the entry (segment n
+at n × 22.5°: 4 right, 8 straight on, 12 left), the convention of Android
+Auto's angle. Only one arrow head is drawn (with several arrow segments, the
+first one); the others become spokes.
+
+nac-appserver does this since then (`cluster_segment`, `CLUSTER_ZOOM` in
+`cluster.c`): for event 11 or 13 with an angle and the turn at most 2.4 km
+away, the street name goes as the ZOOM (segment = the angle / 22.5, rounded,
+1-15, mirrored for side 1; arrow only, NUM_PICTO_CONS 0, SEG_MQ_RP 1, the
+distance, the street name) instead of NOMRUE, again when the distance code
+changes; once it's past (any other turn, or guidance ends), one ZOOM with
+FIN_CONSIGNE 0, SEG_MQ_RP 0, DISTANCE_CONS invalid (0x1B) and an empty name,
+then NOMRUE as before. `0x169` keeps pictogram 5. Side 1 (left-hand traffic)
+is a guess: not seen. SensorFramework accepts the ZOOM in a call of its own,
+like NOMRUE.
+
+A side note from the tests: the peer address `getSockAddress` hands out
+sometimes refuses the next connection ("auth: REJECTED EXTERNAL ...") and the
+one after works; nac-appserver keeps its connection and reconnects on a
+failure, so it isn't affected.
 
 **Not tested yet:** what a real instrument cluster (`CMB`) shows, and miles/yards
 (the distance is always sent as metres; the NAC's own export has imperial

@@ -15,9 +15,18 @@ enum {
     SIG_ETAT_NAV = 90, SIG_ETAT_CALCUL, SIG_NUM_PICTO_PRECONS, SIG_ALT, SIG_PICTO_DRAP_ARRIVEE,
     SIG_PICTO_HEURE_ARRIVEE, SIG_ARRIVEE, SIG_DISTANCE_PRECONS, SIG_HEURE, SIG_MINUTE,
     SIG_NAV_NOMRUE_TYPE = 943, SIG_NAV_NOMRUE_ZONE = 944, SIG_NAV_NOMRUE_NOM = 945,
+    /* ID_EXPORT_NAV_ZOOM (0x229): TYPE_INFONAV, FIN_CONSIGNE, DISTANCE_CONS,
+     * SEG_DEC_1-8, SEG_ANGLE_1-15, SEG_MQ_RP, NUM_PICTO_CONS, NOM_RUE */
+    SIG_ZOOM_TYPE = 946, SIG_ZOOM_FIN_CONSIGNE, SIG_ZOOM_DISTANCE, SIG_ZOOM_SEG_DEC_1,
+    SIG_ZOOM_SEG_ANGLE_1 = SIG_ZOOM_SEG_DEC_1 + 8, SIG_ZOOM_SEG_MQ_RP = SIG_ZOOM_SEG_ANGLE_1 + 15,
+    SIG_ZOOM_PICTO, SIG_ZOOM_NOM,
 };
+#define TYPE_INFONAV_ZOOM 0x01    /* "export Z2 combine" */
 #define TYPE_INFONAV_STREET 0x02  /* "nom rue en cours" */
 #define DISTANCE_UNKNOWN 0x1FFF
+#define ZOOM_DISTANCE_MAX 26      /* DISTANCE_CONS: PSA's table up to 2.4 km, as DISTANCE_PRECONS */
+#define ZOOM_DISTANCE_INVALID 0x1B
+#define SEGMENT_ARROW 0x02        /* SEG_ANGLE_n: 0 off, 1 basic, 2 arrow, 3 one way */
 
 /* Android Auto's turn events (NavigationNextTurnEvent) and sides */
 enum { AA_LEFT = 1, AA_RIGHT = 2 };
@@ -38,6 +47,18 @@ int cluster_picto(int event, int side)
     default:                              /* depart, name change, straight, ferry, unknown */
         return 0;                         /* straight road */
     }
+}
+
+int cluster_segment(int event, int side, int angle)
+{
+    if ((event != 11 && event != 13) || angle <= 0 || angle >= 360)
+        return 0;
+    int segment = (angle * 2 + 22) / 45;  /* the nearest 22.5 degrees */
+    if (segment < 1)
+        segment = 1;
+    if (segment > 15)
+        segment = 15;
+    return side == AA_LEFT ? 16 - segment : segment;
 }
 
 /* PSA's DISTANCE_PRECONS table up to 8 km: code -> metres */
@@ -83,6 +104,8 @@ void cluster_state_from(const struct nav_state *nav, struct cluster_state *out)
         out->picto = cluster_picto(nav->event, nav->side);
         out->distance = cluster_distance_code(nav->meters);
         out->street_len = cluster_street(nav->road, out->street);
+        if (out->distance <= ZOOM_DISTANCE_MAX)
+            out->segment = cluster_segment(nav->event, nav->side, nav->angle);
     } else {
         out->distance = DISTANCE_UNKNOWN;
         out->street_len = 1;  /* "" */
@@ -109,13 +132,33 @@ static void put2(struct dbus_buffer *b, int id, unsigned value)
     put_signal(b, id, v, 2);
 }
 
-void cluster_body(const struct cluster_state *s, int with_info, int with_street, struct dbus_buffer *body)
+static void put_zoom(struct dbus_buffer *b, const struct cluster_state *s, int end)
+{
+    put1(b, SIG_ZOOM_TYPE, TYPE_INFONAV_ZOOM);
+    put1(b, SIG_ZOOM_FIN_CONSIGNE, end ? 0 : 1);  /* 0: end of instruction, 1: ongoing */
+    put1(b, SIG_ZOOM_DISTANCE, end ? ZOOM_DISTANCE_INVALID : s->distance);
+    for (int i = 0; i < 8; i++)
+        put1(b, SIG_ZOOM_SEG_DEC_1 + i, 0);
+    for (int i = 1; i <= 15; i++)
+        put1(b, SIG_ZOOM_SEG_ANGLE_1 + i - 1, !end && i == s->segment ? SEGMENT_ARROW : 0);
+    put1(b, SIG_ZOOM_SEG_MQ_RP, end ? 0 : 1);  /* the roundabout */
+    put1(b, SIG_ZOOM_PICTO, 0);  /* none: the MATT draws its own from the segments (5 would be
+                                  * PSA's fixed "U-turn at a roundabout") */
+    if (end) {
+        unsigned char none = 0;
+        put_signal(b, SIG_ZOOM_NOM, &none, 1);
+    } else {
+        put_signal(b, SIG_ZOOM_NOM, s->street, s->street_len);
+    }
+}
+
+void cluster_body(const struct cluster_state *s, int parts, struct dbus_buffer *body)
 {
     memset(body, 0, sizeof *body);
     dbus_put_u32(body, 0);  /* the array's length, set at the end */
     dbus_pad(body, 8);
     size_t start = body->size;
-    if (with_info) {
+    if (parts & CLUSTER_INFO) {
         put1(body, SIG_ETAT_NAV, s->active ? 1 : 0);
         put1(body, SIG_ETAT_CALCUL, 0);
         put1(body, SIG_NUM_PICTO_PRECONS, (unsigned)s->picto);
@@ -127,13 +170,15 @@ void cluster_body(const struct cluster_state *s, int with_info, int with_street,
         put1(body, SIG_HEURE, 0x1F);               /* invalid */
         put1(body, SIG_MINUTE, 0x3F);              /* invalid */
     }
-    if (with_street) {
+    if (parts & CLUSTER_STREET) {
         put1(body, SIG_NAV_NOMRUE_TYPE, TYPE_INFONAV_STREET);
         put1(body, SIG_NAV_NOMRUE_ZONE, s->active ? 1 : 0);
         put_signal(body, SIG_NAV_NOMRUE_NOM, s->street, s->street_len);
         /* Not ID_EXPORT_NAV2_NOMRUE (0x0A9, 999-1001): SensorFramework rejects the
          * whole call with them on this NAC ("One or more signals are not supported"). */
     }
+    if (parts & (CLUSTER_ZOOM | CLUSTER_ZOOM_END))
+        put_zoom(body, s, !(parts & CLUSTER_ZOOM));
     dbus_set_u32(body, 0, (uint32_t)(body->size - start));
 }
 
@@ -332,6 +377,14 @@ static int same_street(const struct cluster_state *a, const struct cluster_state
     return a->street_len == b->street_len && !memcmp(a->street, b->street, a->street_len);
 }
 
+/* One setSignals call, or the sink line; 0 when it went */
+static int send_body(const struct cluster_state *s, int parts)
+{
+    struct dbus_buffer body;
+    cluster_body(s, parts, &body);
+    return body.bad ? -1 : sink_file ? write_sink(&body) : send_signals(&body);
+}
+
 static void *sender_thread(void *arg)
 {
     (void)arg;
@@ -374,18 +427,21 @@ static void *sender_thread(void *arg)
 
         int info = !info_valid || want.active != last.active || want.picto != last.picto ||
                    want.distance != last.distance;
-        int street = !street_valid || want.active != street_active || !same_street(&want, &last);
+        int street = !street_valid || want.active != street_active || !same_street(&want, &last) ||
+                     want.segment != last.segment || (want.segment && want.distance != last.distance);
         if ((!info && !street) || (int32_t)(now - retry_at) < 0)
             continue;
 
         /* Two calls, never one: with the 0x169 signals in the same call, SensorFramework
          * accepts the street name but never sends the multi-frame 0x229 (bench,
          * 2026-11-30); on its own it goes out. */
-        struct dbus_buffer body;
+        /* The street name goes as ID_EXPORT_NAV_NOMRUE, or, before a roundabout, as
+         * ID_EXPORT_NAV_ZOOM with the exit's segment. The MATT keeps showing the
+         * roundabout (whatever 0x169 and NOMRUE say) until a ZOOM with
+         * FIN_CONSIGNE = 0 ends it (bench, 2026-11-30). */
         int ok = 1, was_guiding = guiding;
         if (info) {
-            cluster_body(&want, 1, 0, &body);
-            if ((body.bad ? -1 : sink_file ? write_sink(&body) : send_signals(&body)) < 0) {
+            if (send_body(&want, CLUSTER_INFO) < 0) {
                 ok = 0;
             } else {
                 last.active = want.active;
@@ -395,13 +451,19 @@ static void *sender_thread(void *arg)
                 guiding = want.active;
             }
         }
+        if (street && ok && !want.segment && last.segment) {
+            if (send_body(&want, CLUSTER_ZOOM_END) < 0)
+                ok = 0;
+            else
+                last.segment = 0;
+        }
         if (street && ok) {
-            cluster_body(&want, 0, 1, &body);
-            if ((body.bad ? -1 : sink_file ? write_sink(&body) : send_signals(&body)) < 0) {
+            if (send_body(&want, want.segment ? CLUSTER_ZOOM : CLUSTER_STREET) < 0) {
                 ok = 0;
             } else {
                 memcpy(last.street, want.street, sizeof last.street);
                 last.street_len = want.street_len;
+                last.segment = want.segment;
                 street_active = want.active;
                 street_valid = 1;
             }

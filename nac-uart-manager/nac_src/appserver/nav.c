@@ -173,6 +173,8 @@ void nav_snapshot(struct nav_state *s, uint32_t now)
                 !(focus_set && focus_mode == 1 && (int32_t)(focus_ms - turn.ms) >= 0);
     s->event = turn.set ? json_int(turn.json, "event") : -1;
     s->side = turn.set ? json_int(turn.json, "side") : -1;
+    s->number = turn.set ? json_int(turn.json, "number") : -1;
+    s->angle = turn.set ? json_int(turn.json, "angle") : -1;
     s->meters = distance.set ? json_int(distance.json, "meters") : -1;
     s->road[0] = 0;
     if (turn.set)

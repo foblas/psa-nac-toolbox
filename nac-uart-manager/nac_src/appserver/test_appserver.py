@@ -1001,6 +1001,36 @@ def test_cluster_sender():
             check(calls[9].get("90") == "00" and calls[10].get("945") == "00", f"switched off: {calls[9:11]}")
             time.sleep(1.5)
             check(len(sink_calls(sink)) == 11, "switched off: nothing more")
+
+            # a roundabout, 2nd exit at 180 degrees: 0x169 with the roundabout pictogram,
+            # then ID_EXPORT_NAV_ZOOM (946-974) with the arrow on segment 8, not NOMRUE
+            with open(conf, "w") as f:
+                f.write("ENABLED=1\nCLUSTER=1\n")
+            nav_send(sock, dict(turn, t=9, road="Route 21", event=13, angle=180, number=2))
+            check(wait_for(lambda: len(sink_calls(sink)) == 13, 4), "roundabout sent")
+            calls = sink_calls(sink) + [{}] * 13
+            check(calls[11].get("92") == "05" and calls[11].get("90") == "01", f"0x169 roundabout: {calls[11]}")
+            zoom = calls[12]
+            segments = [zoom.get(str(957 + i)) for i in range(15)]
+            check("945" not in zoom and zoom.get("946") == "01" and zoom.get("947") == "01" and
+                  zoom.get("948") == "04" and segments == ["00"] * 7 + ["02"] + ["00"] * 7 and
+                  zoom.get("972") == "01" and zoom.get("973") == "00" and
+                  zoom.get("974") == "52,6f,75,74,65,20,32,31,00", f"the zoom, arrow on segment 8: {zoom}")
+
+            # closer: the zoom again with the new distance
+            nav_send(sock, dict(dist, t=10, meters=20))
+            check(wait_for(lambda: len(sink_calls(sink)) == 15, 4), "closer: sent")
+            calls = sink_calls(sink) + [{}] * 15
+            check(calls[13].get("97") == "00,02" and calls[14].get("948") == "02", f"distance: {calls[13:15]}")
+
+            # past it, a normal turn: 0x169, the zoom ended (FIN_CONSIGNE 0), then NOMRUE
+            nav_send(sock, dict(turn, t=11, road="Ihász u."))
+            check(wait_for(lambda: len(sink_calls(sink)) == 18, 4), "after the roundabout: sent")
+            calls = sink_calls(sink) + [{}] * 18
+            check(calls[15].get("92") == "07", f"0x169 turn right: {calls[15]}")
+            check(calls[16].get("947") == "00" and calls[16].get("972") == "00" and calls[16].get("974") == "00" and
+                  "945" not in calls[16], f"the zoom ended: {calls[16]}")
+            check(calls[17].get("945") == name and "946" not in calls[17], f"NOMRUE again: {calls[17]}")
         finally:
             p.terminate()
             p.wait(5)
