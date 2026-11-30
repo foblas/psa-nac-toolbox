@@ -639,7 +639,9 @@ means the defaults `ő>ö`, `Ő>Ö`, `ű>ü`, `Ű>Ü` (`CLUSTER_DEFAULT_MAP` in
 `cluster.h`, `DEFAULT_MAP` in the manager); `MAP=` alone means no replacements.
 A `#` after a blank starts a comment. Re-read when the file changes, and a
 changed name is sent again at once. The manager's settings Task has a checkbox
-and the table as one line ("ő>ö Ő>Ö ű>ü Ű>Ü").
+and the table as one line ("ő>ö Ő>Ö ű>ü Ű>Ü"). Bench (route to Lámpagyár
+utca): "Kőér u" went out as "Köér u" (`4b c3 b6 c3 a9 72 20 75`) and the MATT
+showed "Köér u"; names without those letters were unchanged.
 
 **Not tested yet:** what a real instrument cluster (`CMB`) shows, and miles/yards
 (the distance is always sent as metres; the NAC's own export has imperial
