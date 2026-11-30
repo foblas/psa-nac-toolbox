@@ -32,6 +32,29 @@ def test_parse_conf():
     assert an.AanavSettings(ENABLED=2).errors() == {"ENABLED": "0 or 1"}
 
 
+def test_street_map():
+    # the defaults, on: as cluster.h's CLUSTER_DEFAULT_MAP
+    s = an.AanavSettings()
+    assert s.STREET_MAP == 1 and s.MAP == (("ő", "ö"), ("Ő", "Ö"), ("ű", "ü"), ("Ű", "Ü"))
+    header = (Path(__file__).resolve().parents[1] / "nac_src" / "appserver" / "cluster.h").read_text(encoding="utf-8")
+    assert 'CLUSTER_DEFAULT_MAP {{"ő", "ö"}, {"Ő", "Ö"}, {"ű", "ü"}, {"Ű", "Ü"}}' in header
+    # round trip, comments after values, invalid lines skipped
+    custom = an.AanavSettings(STREET_MAP=0, MAP=(("ß", "ss"), ("č", "c")))
+    assert an.parse_conf(an.render_conf(custom).decode()) == custom
+    assert an.parse_conf("MAP=ő>ö   # hu\nMAP=bad\nMAP=>x\n").MAP == (("ő", "ö"),)
+    # no MAP line: the defaults; an empty table is written as MAP= and read back empty
+    assert an.parse_conf("CLUSTER=1\n").MAP == an.DEFAULT_MAP
+    empty = an.AanavSettings(MAP=())
+    assert "\nMAP=" in an.render_conf(empty).decode() and an.parse_conf(an.render_conf(empty).decode()).MAP == ()
+    # the form's text
+    assert an.map_from_text("ő>ö  ű>ü") == (("ő", "ö"), ("ű", "ü")) and an.map_to_text(an.DEFAULT_MAP) == "ő>ö Ő>Ö ű>ü Ű>Ü"
+    with pytest.raises(ValueError):
+        an.map_from_text("ő=ö")
+    assert "MAP" in an.AanavSettings(MAP=(("", "x"),)).errors()
+    assert "MAP" in an.AanavSettings(MAP=(("a#", "x"),)).errors()
+    assert "MAP" in an.AanavSettings(MAP=(("x" * 16, "y"),)).errors()
+
+
 def test_parse_status():
     st = an.parse_status("AN_INSTALLED\nAN_SCRIPT\nAN_DROPIN\nAN_SERVICE=42\nAN_HOOKED=42\nAN_STATE=on: hooked into pid 42\n")
     assert st.installed and st.script and st.dropin and st.hooked_pid == "42" and st.state.startswith("on:")
@@ -213,7 +236,8 @@ def test_settings_are_read_from_the_nac():
         def run(self, *a, **k):
             return CommandResult(command="", stdout=self.out, exit_code=0)
 
-    values, note = load_settings_values(Runner("AN_CONF\nENABLED=0\nSTART=1\nCLUSTER=1\n"))
-    assert values == {"enabled": False, "start": True, "cluster": True} and "loaded" in note
+    values, note = load_settings_values(Runner("AN_CONF\nENABLED=0\nSTART=1\nCLUSTER=1\nSTREET_MAP=0\nMAP=ő>ö\n"))
+    assert values == {"enabled": False, "start": True, "cluster": True, "street_map": False, "map": "ő>ö"}
+    assert "loaded" in note
     values, note = load_settings_values(Runner("AN_NO_CONF\n"))
     assert values is None and "defaults" in note

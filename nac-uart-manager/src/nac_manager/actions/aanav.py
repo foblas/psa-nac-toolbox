@@ -4,7 +4,6 @@ nac_manager.aanav."""
 from __future__ import annotations
 
 import time
-from dataclasses import fields
 from typing import Any
 
 from nac_manager import aanav as an
@@ -30,10 +29,13 @@ def _fail(journal: JournalEntry, start: float, error: str) -> JournalEntry:
 
 def _settings_from(kwargs: dict[str, Any]) -> an.AanavSettings:
     s = an.AanavSettings()
-    for f in fields(s):
-        value = kwargs.get(f.name.lower())
+    for key in an.SWITCHES:
+        value = kwargs.get(key.lower())
         if value not in (None, ""):
-            setattr(s, f.name, int(bool(value)) if isinstance(value, bool) else int(value))
+            setattr(s, key, int(bool(value)) if isinstance(value, bool) else int(value))
+    text = kwargs.get("map")
+    if text is not None:
+        s.MAP = an.map_from_text(str(text))  # ValueError for an item without '>'
     return s
 
 
@@ -43,7 +45,8 @@ def load_settings_values(runner: Any) -> tuple[dict[str, Any] | None, str]:
     s = an.parse_read_conf(r.stdout)
     if s is None:
         return None, f"{an.CONF} isn't on the NAC (turn-by-turn not installed?): showing the defaults"
-    return ({"enabled": bool(s.ENABLED), "start": bool(s.START), "cluster": bool(s.CLUSTER)},
+    return ({"enabled": bool(s.ENABLED), "start": bool(s.START), "cluster": bool(s.CLUSTER),
+             "street_map": bool(s.STREET_MAP), "map": an.map_to_text(s.MAP)},
             f"loaded from the NAC ({an.CONF})")
 
 
@@ -158,6 +161,9 @@ SETTING_PARAMS = [
     ActionParam("enabled", f"ENABLED: {an.HELP['ENABLED']}", type="bool", required=False, default=True),
     ActionParam("start", f"START: {an.HELP['START']}", type="bool", required=False, default=False),
     ActionParam("cluster", f"CLUSTER: {an.HELP['CLUSTER']}", type="bool", required=False, default=False),
+    ActionParam("street_map", f"STREET_MAP: {an.HELP['STREET_MAP']}", type="bool", required=False, default=True),
+    ActionParam("map", "MAP: the replacements, from>to separated by spaces (UTF-8; empty = none)",
+                type="str", required=False, default=an.map_to_text(an.DEFAULT_MAP)),
 ]
 
 
@@ -212,6 +218,8 @@ class AanavSettingsAction(Action):
             "turn-by-turn": _describe(st),
             "car's displays": ("on: nac-appserver sends Android Auto's turns while it guides "
                                "(needs the App service with this feature)") if settings.CLUSTER else "off",
+            "street names": (f"replaced: {an.map_to_text(settings.MAP) or '(no replacements)'}"
+                             if settings.STREET_MAP else "sent as they are"),
         }
         if res.backup:
             journal.after_state["previous settings kept as"] = res.backup

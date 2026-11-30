@@ -56,6 +56,27 @@ void cluster_body(const struct cluster_state *s, int with_info, int with_street,
 /* CLUSTER=0|1 from a settings file (the last one wins; missing: 0) */
 int cluster_enabled(const char *conf_path);
 
+/* The street name replacements, for letters a display can't draw (the bench
+ * MATT shows "ő" as "_"). From the settings file:
+ *   STREET_MAP=1|0     apply the table (missing: 1)
+ *   MAP=from>to        one replacement per line, UTF-8, each side at most
+ *                      CLUSTER_MAP_TEXT - 1 bytes, "from" not empty; no MAP
+ *                      line at all: the default table (CLUSTER_DEFAULT_MAP)
+ * A "#" after a space starts a comment, as everywhere in the file. */
+#define CLUSTER_MAP_MAX 64
+#define CLUSTER_MAP_TEXT 16
+#define CLUSTER_DEFAULT_MAP {{"ő", "ö"}, {"Ő", "Ö"}, {"ű", "ü"}, {"Ű", "Ü"}}
+struct cluster_map {
+    int enabled;
+    int count;
+    struct { char from[CLUSTER_MAP_TEXT], to[CLUSTER_MAP_TEXT]; } entry[CLUSTER_MAP_MAX];
+};
+void cluster_read_map(const char *conf_path, struct cluster_map *map);
+
+/* Applies the table (when enabled) to a street name: each "from" found, left
+ * to right, is replaced by its "to"; out gets at most size - 1 bytes and a 0. */
+void cluster_apply_map(const struct cluster_map *map, const char *in, char *out, size_t size);
+
 /* Starts the sender thread. sink_path: write each setSignals as a text line
  * there instead of sending it (tests); NULL to send. */
 void cluster_start(const char *conf_path, const char *sink_path);

@@ -628,10 +628,18 @@ a second and sending only changes:
 out as UTF-8 ("Lámpagyár u." `4c c3 a1 6d ...`, "Kápolna tér", "Ihász u.",
 "Vaspálya u", "Kőér u" `4b c5 91 c3 a9 72 ...`). The MATT showed "á" and "é"
 correctly, but "Kőér" as "K_ér": its font seems to lack "ő" (U+0151, outside
-Latin-1; "á", "é" are in it), so "ű" most likely shows as "_" too. Possible
-fix: fold such letters before sending ("ő" -> "ö", "ű" -> "ü", other Latin
-Extended-A letters to their base letter). Not done: unknown whether TomTom's
-own names show the same, and a cluster with "ő" would then show "ö".
+Latin-1; "á", "é" are in it), so "ű" most likely shows as "_" too.
+
+**Street name replacements** (`STREET_MAP`, `MAP` in `etc/aanav.conf`): with
+`STREET_MAP=1` (the default) nac-appserver replaces text in the street name
+before sending it, as the `MAP=from>to` lines say (one per line, UTF-8, each
+side at most 15 bytes, at most 64; the first match from the left wins at each
+position); with `STREET_MAP=0` names go as they are. No `MAP` line at all
+means the defaults `ő>ö`, `Ő>Ö`, `ű>ü`, `Ű>Ü` (`CLUSTER_DEFAULT_MAP` in
+`cluster.h`, `DEFAULT_MAP` in the manager); `MAP=` alone means no replacements.
+A `#` after a blank starts a comment. Re-read when the file changes, and a
+changed name is sent again at once. The manager's settings Task has a checkbox
+and the table as one line ("ő>ö Ő>Ö ű>ü Ű>Ü").
 
 **Not tested yet:** what a real instrument cluster (`CMB`) shows, and miles/yards
 (the distance is always sent as metres; the NAC's own export has imperial

@@ -18,7 +18,7 @@ On the NAC:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 
 from nac_manager.shell.quoting import shell_quote
 
@@ -36,7 +36,15 @@ HELP = {
     "ENABLED": "1 = load the hook, so the phone sends its turns (nac-appserver: navigation.json)",
     "START": "1 = also ask the phone to start the feed (not needed with the phones tried)",
     "CLUSTER": "1 = also show the turns on the car's displays (CAN 0x169, street name; nac-appserver)",
+    "STREET_MAP": "1 = in street names for the displays, replace letters as the MAP lines say",
 }
+SWITCHES = tuple(HELP)
+
+# Street name replacements, for letters a display can't draw (the bench MATT shows
+# "ő" as "_"): the same defaults as CLUSTER_DEFAULT_MAP in nac_src/appserver/cluster.h.
+DEFAULT_MAP: tuple[tuple[str, str], ...] = (("ő", "ö"), ("Ő", "Ö"), ("ű", "ü"), ("Ű", "Ü"))
+MAP_MAX = 64          # CLUSTER_MAP_MAX
+MAP_TEXT_BYTES = 15   # CLUSTER_MAP_TEXT - 1
 
 
 @dataclass
@@ -44,9 +52,45 @@ class AanavSettings:
     ENABLED: int = 1
     START: int = 0
     CLUSTER: int = 0
+    STREET_MAP: int = 1
+    MAP: tuple[tuple[str, str], ...] = DEFAULT_MAP
 
     def errors(self) -> dict[str, str]:
-        return {f.name: "0 or 1" for f in fields(self) if getattr(self, f.name) not in (0, 1)}
+        errs = {k: "0 or 1" for k in SWITCHES if getattr(self, k) not in (0, 1)}
+        problems = [p for p in (map_problem(f, t) for f, t in self.MAP) if p]
+        if len(self.MAP) > MAP_MAX:
+            problems.append(f"at most {MAP_MAX} replacements")
+        if problems:
+            errs["MAP"] = "; ".join(problems)
+        return errs
+
+
+def map_problem(src: str, dst: str) -> str:
+    """Why a replacement can't be written to the file ('' if it can)."""
+    if not src:
+        return "an empty 'from'"
+    for side in (src, dst):
+        if len(side.encode()) > MAP_TEXT_BYTES:
+            return f"{side!r} is longer than {MAP_TEXT_BYTES} bytes"
+        if any(c in side for c in ">#\n\r\t ") or any(ord(c) < 32 for c in side):
+            return f"{side!r} has a space, '>', '#' or a control character"
+    return ""
+
+
+def map_to_text(entries) -> str:
+    """The table as one line for a form: 'ő>ö Ő>Ö ...'."""
+    return " ".join(f"{a}>{b}" for a, b in entries)
+
+
+def map_from_text(text: str) -> tuple[tuple[str, str], ...]:
+    """'ő>ö Ő>Ö' -> (('ő', 'ö'), ('Ő', 'Ö')); ValueError for an item without '>'."""
+    out = []
+    for item in text.split():
+        if ">" not in item:
+            raise ValueError(f"{item!r}: write replacements as from>to, e.g. ő>ö")
+        a, b = item.split(">", 1)
+        out.append((a, b))
+    return tuple(out)
 
 
 def render_conf(s: AanavSettings) -> bytes:
@@ -57,23 +101,53 @@ def render_conf(s: AanavSettings) -> bytes:
         "# Written by nac-uart-manager (Tasks > Android Auto turn-by-turn: settings); edits by hand are fine.",
         "",
     ]
-    for f in fields(s):
-        line = f"{f.name}={getattr(s, f.name)}"
-        lines.append(f"{line:<18} # {HELP[f.name]}")
+    for key in SWITCHES:
+        line = f"{key}={getattr(s, key)}"
+        lines.append(f"{line:<18} # {HELP[key]}")
+    lines += [
+        "",
+        "# Street name replacements (with STREET_MAP=1), one per line: MAP=from>to, UTF-8. For letters",
+        "# a display can't draw: the bench MATT shows \"ő\" as \"_\". No MAP line at all: these defaults.",
+    ]
+    lines += [f"MAP={a}>{b}" for a, b in s.MAP] or ["MAP=               # (no replacements)"]
     return ("\n".join(lines) + "\n").encode()
 
 
+def _value(raw: str) -> tuple[str, str] | None:
+    """KEY, value of a line as the C side reads it: a '#' after a blank starts a comment."""
+    line = raw.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        return None
+    for i in range(1, len(line)):
+        if line[i] == "#" and line[i - 1] in " \t":
+            line = line[:i]
+            break
+    key, value = line.split("=", 1)
+    return key.strip(), value.strip()
+
+
 def parse_conf(text: str) -> AanavSettings:
-    """Read the file the way the script does: KEY=0|1, the last one wins, anything
-    else ignored (the defaults stay)."""
+    """Read the file the way the script and nac-appserver do: KEY=0|1, the last one
+    wins, anything else ignored (the defaults stay); MAP=from>to lines replace the
+    default table (only valid ones count)."""
     s = AanavSettings()
+    entries: list[tuple[str, str]] = []
+    seen_map = False
     for raw in text.splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if "=" not in line:
+        kv = _value(raw)
+        if not kv:
             continue
-        key, value = (p.strip() for p in line.split("=", 1))
-        if key in HELP and value[:1] in ("0", "1"):
+        key, value = kv
+        if key in SWITCHES and value[:1] in ("0", "1"):
             setattr(s, key, int(value[0]))
+        elif key == "MAP":
+            seen_map = True
+            if ">" in value:
+                a, b = value.split(">", 1)
+                if a and len(a.encode()) <= MAP_TEXT_BYTES and len(b.encode()) <= MAP_TEXT_BYTES                         and len(entries) < MAP_MAX:
+                    entries.append((a, b))
+    if seen_map:
+        s.MAP = tuple(entries)
     return s
 
 

@@ -164,11 +164,103 @@ int cluster_enabled(const char *conf_path)
     return on;
 }
 
+/* "KEY = value" of one settings line, or NULL: the value without its comment
+ * (" #" or "\t#") and surrounding blanks, copied to value */
+static const char *setting_value(const char *line, const char *key, char *value, size_t size)
+{
+    const char *p = line;
+    size_t keylen = strlen(key);
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (strncmp(p, key, keylen))
+        return NULL;
+    p += keylen;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (*p++ != '=')
+        return NULL;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    size_t n = 0;
+    while (p[n] && p[n] != '\n' && p[n] != '\r' &&
+           !(p[n] == '#' && n > 0 && (p[n - 1] == ' ' || p[n - 1] == '\t')))
+        n++;
+    while (n > 0 && (p[n - 1] == ' ' || p[n - 1] == '\t'))
+        n--;
+    if (n >= size)
+        n = size - 1;
+    memcpy(value, p, n);
+    value[n] = 0;
+    return value;
+}
+
+void cluster_read_map(const char *conf_path, struct cluster_map *map)
+{
+    static const struct { const char *from, *to; } defaults[] = CLUSTER_DEFAULT_MAP;
+    FILE *f = conf_path && *conf_path ? fopen(conf_path, "r") : NULL;
+    char line[256], value[128];
+    int seen_map = 0;
+    memset(map, 0, sizeof *map);
+    map->enabled = 1;
+    while (f && fgets(line, sizeof line, f)) {
+        if (setting_value(line, "STREET_MAP", value, sizeof value)) {
+            if (value[0] == '0' || value[0] == '1')
+                map->enabled = value[0] == '1';
+        } else if (setting_value(line, "MAP", value, sizeof value)) {
+            seen_map = 1;
+            char *gt = strchr(value, '>');
+            if (!gt || gt == value || map->count >= CLUSTER_MAP_MAX)
+                continue;
+            *gt = 0;
+            if (strlen(value) >= CLUSTER_MAP_TEXT || strlen(gt + 1) >= CLUSTER_MAP_TEXT)
+                continue;
+            strcpy(map->entry[map->count].from, value);
+            strcpy(map->entry[map->count].to, gt + 1);
+            map->count++;
+        }
+    }
+    if (f)
+        fclose(f);
+    if (!seen_map)
+        for (size_t i = 0; i < sizeof defaults / sizeof defaults[0]; i++) {
+            strcpy(map->entry[i].from, defaults[i].from);
+            strcpy(map->entry[i].to, defaults[i].to);
+            map->count++;
+        }
+}
+
+void cluster_apply_map(const struct cluster_map *map, const char *in, char *out, size_t size)
+{
+    size_t n = 0;
+    while (*in && n + 1 < size) {
+        int hit = -1;
+        if (map && map->enabled)
+            for (int i = 0; i < map->count; i++)
+                if (!strncmp(in, map->entry[i].from, strlen(map->entry[i].from))) {
+                    hit = i;
+                    break;
+                }
+        if (hit >= 0) {
+            const char *to = map->entry[hit].to;
+            size_t len = strlen(to);
+            if (n + len >= size)
+                break;
+            memcpy(out + n, to, len);
+            n += len;
+            in += strlen(map->entry[hit].from);
+        } else {
+            out[n++] = *in++;
+        }
+    }
+    out[n] = 0;
+}
+
 /* --- the sender ------------------------------------------------------------------ */
 
 static const char *conf_file;
 static const char *sink_file;
 static struct dbus_bus peer = {.fd = -1};
+static struct cluster_map map;
 
 static uint32_t now_ms(void)
 {
@@ -260,11 +352,15 @@ static void *sender_thread(void *arg)
             if (on != enabled)
                 fprintf(stderr, "cluster: %s (%s)\n", on ? "on" : "off", conf_file);
             enabled = on;
+            cluster_read_map(conf_file, &map);
             seen = st;
         }
 
         struct nav_state nav;
+        char road[sizeof nav.road];
         nav_snapshot(&nav, now);
+        cluster_apply_map(&map, nav.road, road, sizeof road);
+        memcpy(nav.road, road, sizeof road);
         cluster_state_from(&nav, &want);
         int ours = guiding || street_active;  /* something of ours is still on the displays */
         if (!enabled) {

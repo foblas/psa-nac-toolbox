@@ -406,7 +406,9 @@ TASKS: list[Task] = [
             "distance, street name) on the car's displays: nac-appserver sends it on the CAN bus "
             "(0x169, 0x229, 0x0A9) through the NAC's own sensor service while Android Auto guides, "
             "and ends it when guidance ends; it needs the App service with this feature and takes "
-            "effect without a restart. The form is filled from the NAC's settings."
+            "effect without a restart. STREET_MAP replaces letters a display can't draw in the "
+            "street names, as MAP says (from>to, e.g. ő>ö: the bench MATT shows ő as _); off, "
+            "names go as they are. The form is filled from the NAC's settings."
         ),
         params=list(AANAV_PARAMS),
         load_values=load_aanav_values,

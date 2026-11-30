@@ -92,6 +92,40 @@ int main(void)
     remove(conf);
     CHECK(cluster_enabled(conf) == 0 && cluster_enabled("") == 0 && cluster_enabled(NULL) == 0, "no file: off");
 
+    /* the street name replacements */
+    struct cluster_map map;
+    char out[256];
+    f = fopen(conf, "w");
+    fputs("CLUSTER=1\nSTREET_MAP=1   # on\nMAP=ő>ö  # Hungarian\nMAP=ű>ü\nMAP=ß>ss\nMAP=bad\nMAP=>x\n", f);
+    fclose(f);
+    cluster_read_map(conf, &map);
+    CHECK(map.enabled && map.count == 3, "three valid MAP lines (%d)", map.count);
+    cluster_apply_map(&map, "Kőér u. Fűzfa Straße", out, sizeof out);
+    CHECK(!strcmp(out, "Köér u. Füzfa Strasse"), "replaced: %s", out);
+    f = fopen(conf, "w");
+    fputs("STREET_MAP=0\nMAP=ő>ö\n", f);
+    fclose(f);
+    cluster_read_map(conf, &map);
+    cluster_apply_map(&map, "Kőér u.", out, sizeof out);
+    CHECK(!map.enabled && !strcmp(out, "Kőér u."), "STREET_MAP=0: as it is (%s)", out);
+    f = fopen(conf, "w");
+    fputs("CLUSTER=1\n", f);
+    fclose(f);
+    cluster_read_map(conf, &map);
+    cluster_apply_map(&map, "Őrház köz, Ű", out, sizeof out);
+    CHECK(map.enabled && map.count == 4 && !strcmp(out, "Örház köz, Ü"), "no MAP line: defaults, on (%s)", out);
+    f = fopen(conf, "w");
+    fputs("MAP=\n", f);
+    fclose(f);
+    cluster_read_map(conf, &map);
+    cluster_apply_map(&map, "Kőér", out, sizeof out);
+    CHECK(map.count == 0 && !strcmp(out, "Kőér"), "MAP= alone: no replacements");
+    cluster_apply_map(&map, "abc", out, 3);
+    CHECK(!strcmp(out, "ab"), "output cut to its size");
+    remove(conf);
+    cluster_read_map("/nonexistent", &map);
+    CHECK(map.enabled && map.count == 4, "no file: the defaults");
+
     if (failures) {
         printf("%d cluster test(s) failed\n", failures);
         return 1;

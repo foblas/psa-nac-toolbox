@@ -967,32 +967,40 @@ def test_cluster_sender():
             third = (sink_calls(sink) + [{}] * 3)[2]
             check(third.get("97") == "00,04" and "945" not in third, f"only 0x169 for a distance: {third}")
 
-            # a new road: only the street name
-            nav_send(sock, dict(turn, t=6, road="Kelemen u."))
+            # a new road: only the street name, with the default replacements (ő -> ö)
+            nav_send(sock, dict(turn, t=6, road="Kőér u."))
             check(wait_for(lambda: len(sink_calls(sink)) == 4, 4), "road change sent")
             fourth = (sink_calls(sink) + [{}] * 4)[3]
-            check("90" not in fourth and fourth.get("945", "").startswith("4b,65"), f"only the name: {fourth}")
+            check("90" not in fourth and fourth.get("945") == "4b,c3,b6,c3,a9,72,20,75,2e,00",
+                  f"only the name, 'Köér u.': {fourth}")
+
+            # STREET_MAP=0: the name again, as it is
+            with open(conf, "w") as f:
+                f.write("ENABLED=1\nCLUSTER=1\nSTREET_MAP=0\n")
+            check(wait_for(lambda: len(sink_calls(sink)) == 5, 4), "map switched off: name sent again")
+            fifth = (sink_calls(sink) + [{}] * 5)[4]
+            check(fifth.get("945") == "4b,c5,91,c3,a9,72,20,75,2e,00", f"'Kőér u.' as it is: {fifth}")
 
             # guidance ends (focus released): the inactive values and an empty name, once
             nav_send(sock, {"t": 7, "type": "focus", "mode": 1})
-            check(wait_for(lambda: len(sink_calls(sink)) == 6, 4), "end sent")
-            calls = sink_calls(sink) + [{}] * 6
-            check(calls[4].get("90") == "00" and calls[4].get("92") == "00" and calls[4].get("97") == "1f,ff",
-                  f"inactive: {calls[4]}")
-            check(calls[5].get("945") == "00" and calls[5].get("944") == "00", f"name cleared: {calls[5]}")
+            check(wait_for(lambda: len(sink_calls(sink)) == 7, 4), "end sent")
+            calls = sink_calls(sink) + [{}] * 7
+            check(calls[5].get("90") == "00" and calls[5].get("92") == "00" and calls[5].get("97") == "1f,ff",
+                  f"inactive: {calls[5]}")
+            check(calls[6].get("945") == "00" and calls[6].get("944") == "00", f"name cleared: {calls[6]}")
             time.sleep(1.5)
-            check(len(sink_calls(sink)) == 6, "after the end: nothing more")
+            check(len(sink_calls(sink)) == 7, "after the end: nothing more")
 
             # guidance again, then switched off while guiding: ended once
             nav_send(sock, dict(turn, t=8))
-            check(wait_for(lambda: len(sink_calls(sink)) == 8, 4), "guidance again")
+            check(wait_for(lambda: len(sink_calls(sink)) == 9, 4), "guidance again")
             with open(conf, "w") as f:
                 f.write("ENABLED=1\nCLUSTER=0  # off again\n")
-            check(wait_for(lambda: len(sink_calls(sink)) == 10, 4), "switched off while guiding: ended")
-            calls = sink_calls(sink) + [{}] * 10
-            check(calls[8].get("90") == "00" and calls[9].get("945") == "00", f"switched off: {calls[8:10]}")
+            check(wait_for(lambda: len(sink_calls(sink)) == 11, 4), "switched off while guiding: ended")
+            calls = sink_calls(sink) + [{}] * 11
+            check(calls[9].get("90") == "00" and calls[10].get("945") == "00", f"switched off: {calls[9:11]}")
             time.sleep(1.5)
-            check(len(sink_calls(sink)) == 10, "switched off: nothing more")
+            check(len(sink_calls(sink)) == 11, "switched off: nothing more")
         finally:
             p.terminate()
             p.wait(5)
