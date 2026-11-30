@@ -561,7 +561,18 @@ signals twice, while the bridge recorded the NAC's side of the bus:
   repeated it once a second until the next change.
 - So **anything on the NAC can put Android Auto's next turn into `0x169`**
   through SensorFramework, with the NAC building, timing and repeating the
-  frame itself. Not yet seen: what a real cluster shows for it.
+  frame itself.
+- **The display shows it:** the bench's MATT display (a consumer of `0x169`
+  in PSA's document) showed **a right arrow and 100 m** (seen by the owner).
+- It also showed the street name **"Green Lane"**, which this test didn't send:
+  most likely the last street name NavigationApp exported during the TomTom
+  route before (`ID_EXPORT_NAV_NOMRUE` `0x229` / `ID_EXPORT_NAV2_NOMRUE`
+  `0x0A9`, multi-frame, `NOM_RUE` up to 16 bytes), kept by the VUC or the
+  display. The bridge's monitor showed neither ID (maybe it doesn't show
+  multi-frame messages): not confirmed. Android Auto gives the next turn's road
+  name with every turn, so that could be sent too (the NOMRUE signal IDs are in
+  NavigationApp's log format, `ID_EXPORT_NAV_LANE(0x229)...` shows the lane
+  variant from 919; the NOMRUE variant's IDs are still to be read).
 - The VUC-link copy (`nac-vucspy`) recorded no NAC-to-VUC message during this
   test, although NavigationApp's sends were recorded the same way earlier and
   the frames reached the bus; possibly copies dropped by the driver's queue
