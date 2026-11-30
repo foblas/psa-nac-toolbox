@@ -544,6 +544,30 @@ incoming), and NavigationApp's DLT log.
   confirmed; what NavigationApp sends *during* real guidance is still to be
   seen (in a car, or on the bench with a route that actually guides).
 
+### First own frame: setSignals by hand (bench, 2026-11-30, with the owner's OK)
+
+A small test client (`sigset`: connects to the system bus, gets a peer address
+with `getSockAddress`, authenticates EXTERNAL, calls `setSignals` with
+`(id, 0, bytes)` structs; standalone C, no libdbus) sent the ten `0x169`
+signals twice, while the bridge recorded the NAC's side of the bus:
+
+| Time | Sent (IDs 90-99) | On the bus, `0x169` |
+|---|---|---|
+| 19:41:42 | ETAT_NAV 1, ETAT_CALCUL 0, picto 7 (turn right), ALT 3F FF, flags 0 0, ARRIVEE 3F FF, DISTANCE_PRECONS 00 0A (100 m), HEURE 1F, MINUTE 3F | from 19:41:44.5: **`87 3F FF 3F FF 00 57 FF`**, 16 times in 15 s |
+| 19:41:57 | the inactive set NavigationApp sends (90-92 = 0, DISTANCE_PRECONS 1F FF) | from 19:41:59.6: `00 3F FF 3F FF FF FF FF` again |
+
+- Both calls answered `ok`; the frame on the bus is exactly the one worked out
+  from the document's bit layout, about 2 s after the call, and the VUC then
+  repeated it once a second until the next change.
+- So **anything on the NAC can put Android Auto's next turn into `0x169`**
+  through SensorFramework, with the NAC building, timing and repeating the
+  frame itself. Not yet seen: what a real cluster shows for it.
+- The VUC-link copy (`nac-vucspy`) recorded no NAC-to-VUC message during this
+  test, although NavigationApp's sends were recorded the same way earlier and
+  the frames reached the bus; possibly copies dropped by the driver's queue
+  (it drops the oldest when full). Not explained yet.
+- The bench was left as NavigationApp had set it (`0x169` inactive).
+
 ## Reading the logs (DLT)
 
 The services log to `dlt-daemon` (TCP 3490), which keeps up to 10 MB while
