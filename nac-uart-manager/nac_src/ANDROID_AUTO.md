@@ -621,7 +621,8 @@ a second and sending only changes:
   (a hand-sent "TEST STREET" replaced the "Green Lane" a TomTom route had left).
 - A whole route on the bench: every turn and distance on `0x169`, every road on
   `0x229` ("toward Kelemen u.", "Gergely u.", "Kelemen u.", "Mongol u.",
-  "Ugor u. 5"), and the end of guidance sent; no failed calls.
+  "Ugor u. 5"), and the end of guidance sent; no failed calls. The MATT showed
+  the street names changing with the turns (seen by the owner).
 
 **Not tested yet:** a street name with non-ASCII letters on the MATT
 ("Ihász u."), what a real instrument cluster (`CMB`) shows, and miles/yards
