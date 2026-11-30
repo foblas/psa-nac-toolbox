@@ -373,6 +373,139 @@ unchanged (`Ihász`: `c3 a1`). Tests: `test_navigation` in
 **Still open:** a next-turn widget in the web app (bridge repo); whether to
 also feed the service's own D-Bus signals.
 
+## The NAC's guidance frames for the cluster: 0x169, 0x1E9, 0x129 (2026-11-30)
+
+Question: with the built-in TomTom navigation the NAC can put guidance on the
+CAN bus for the instrument cluster. Does the hook make that work for Android
+Auto, and if not, can we send Android Auto's turns in those frames?
+
+**Short answer:** the hook doesn't do it (nothing of Android Auto reaches the
+NAC's own export), but **we can send them**, through the same supported path
+the NAC's navigation uses: SensorFramework's `setSignals`, which builds the
+frames and hands them to the VUC. Nothing has been sent yet: it puts frames on
+the car's bus, so it waits for an explicit go-ahead and a bench test.
+
+### The frames (PSA MESSAGERIE_HABITACLE_AEE2010 3.44, pp. 1398-1411)
+
+All on the INFODIV network, "P1000+E" or "P500+E" (periodic plus on change),
+the NAC (`OVIP`) one of the producers, the cluster (`CMB`) a consumer of the
+first two:
+
+| Frame | Name | Fields |
+|---|---|---|
+| `0x169`, 8 bytes, 1000 ms | ID_INFO_NAV | `ETAT_NAV` (guidance active), `ETAT_CALCUL` (route being calculated), `NUM_PICTO_PRECONS` (6 bits: 0 straight road, 1/2 fork left/right, 3/4 U-turn left/right, 5 roundabout, 6/7 turn left/right, 8...23 heading S...SSW in 16 steps, 24 flag, 25 stage flag, 26...37 stage flags 1-12), `ALT` (altitude, 14 bits, -999 offset), `PICTO_DRAP_ARRIVEE`, `PICTO_HEURE_ARRIVEE`, `ARRIVEE` (distance to destination, a coded table: 0-9999 km or mile, 0x2710... = 10 m ... 2.8 km steps), `DISTANCE_PRECONS` (13 bits, distance to the next instruction: 0x00 = 0 m, 0x01...0x0A = 10...100 m, then 150, 200 ... 800 m, 1 km, 1.2 ... 3 km, 4 ... 8 km, then 1 km steps; 0x1FFF invalid), `HEURE`/`MINUTE` of arrival |
+| `0x1E9`, 6 bytes, 500 ms | ID_INFO_NAV_2 | **`VITESSE_LIMITE`** (speed limit, km/h, 0xFF invalid), `VITESSE_CONSEIL` (advised speed), `PICTO_POI_RADAR` and `_2` (speed camera and danger zone types), `DISPO_AFF_VIT` (speed display allowed), `DUREE_INFO_TRAFFIC` / `DISTANCE_INFO_TRAFFIC` (next traffic jam: minutes, km) |
+| `0x129`, 7 bytes, 1000 ms | ID_INFO_NAV_3 | `CODE_PAYS` (ISO 3166 alpha-3, ASCII), `DIST_PROCHAINE_INTERS` (next intersection, 10 m units), `DIST_PROCHAIN_RADAR`, `SOURCE_VITESSE` (speed limit implicit/explicit), `COTE_ROULAGE` (driving side), `TYPE_VOIE` (road type), `ZONE_AGGLOMERATION` (built-up area), `NBR_VOIES_SENS` / `_OPPOSE` (lanes) |
+
+### Who sends them on the NAC
+
+```
+TomTom NavKit -> NavigationApp (/usr/bin/ovip/Nav/NavigationApp)
+   libNavigationAppLogicLib.so: CNavExport, CNavExportFSM, CNavExportDisplayProxy, ...
+   -> libAfwNavExport.so (afw::sensor::navexport): InfoNavMsg, InfoNav2Msg, InfoNav3Msg, ...
+   -> SensorFwkService -> SensorFramework: ISensorServer.setSignals(a(iiay))
+   -> libCanPlugIn.so -> /dev/vuc_can -> VUC -> CAN (INFODIV)
+```
+
+- `libAfwNavExport.so` knows more than the three frames: `0x229`
+  ID_EXPORT_NAV_ZOOM / _NOMRUE (street name) / _LANE (lane guidance), `0x0A9`
+  ID_EXPORT_NAV2_JV (junction view) / _NOMRUE / _ZOOM, `0x3A1`
+  ID_EXPORT_NAV_ROSACE (compass rose), `0x35A` ID_CDE_CMM_PHEV. Only
+  NavigationApp loads it (bench: pid 4255).
+- The parts are gated by coding (`CNavExportBaseState::setInstructionPictogramIfAllowed(..., ETelecodingUsageStatus)`,
+  "telecoding checking"). The coding keys, each one byte (public PCL keys
+  `ERG_OVIP_<name>`), read on the bench with the PCL reader from
+  `SELF_TELECODING.md`: `D9G_BTEL_ATT_DG_EXP_NAV_CSR_000` 00,
+  `D9H_..._EXP_NAV_CAR_000` 01, `D9I_..._EXP_NAV_JVAR_000` 01,
+  `DLD_BTEL_DG_EXP_NAV_JVRP16_000` 01, `DM4_..._EXP_NAV_ILV_000` 01 (ILV =
+  the speed limit information). So the export is coded on here.
+- **Not sent while TomTom isn't guiding:** a 15 s `vuc_spy` capture with no
+  route had no CAN frame at all from the NAC to the VUC (only link acks), so
+  NavigationApp sends only while its own guidance runs. Not yet captured during
+  a TomTom route (to do: start one and capture direction 0, channel 02).
+- **Android Auto doesn't feed it:** the Android Auto HMI logic talks to the
+  navigation only through `com.ovip.NavigationApplicationService.IGuidanceSync`
+  (`sltIsExternalGuidanceActive`, `sltRequestStopExternalGuidance`,
+  `sltInternalGuidanceStopped`): arbitration, so that TomTom and the phone don't
+  guide at the same time. No Android Auto turn goes into the export.
+
+### SensorFramework's API (system bus and peer-to-peer)
+
+`com.contiautomotive.sensor`, `/com/contiautomotive/sensor`,
+`ISensorConnection.getSockAddress()` returns a fresh peer-to-peer address
+(`unix:path=/tmp/ovip-SensorServer<N>`, one connection each). On it,
+`/com/contiautomotive/sensorserver`, interface
+`com.contiautomotive.sensor.ISensorServer`:
+
+| Member | Signature |
+|---|---|
+| `setSignals` | `a(iiay) signalList` in |
+| `getSignals` | `ai signalIdList` in, `a(iiay)` out (received signals only: export IDs give "do not exist or not supported for reception") |
+| `getHistory`, `registerFor`, `unRegisterFor` | by signal ID |
+| `getSensorInfo`, `getSensorList`, `getDrivingState`, `getCanVersion` (bench: `2`), `getControllerList` | |
+| signals `newSignalNotification(a(iiay))`, `sensorStateChanged`, `drivingStateChanged` | |
+
+`dbus-send --peer=<address> --print-reply /com/contiautomotive/sensorserver ...`
+works on the NAC. SensorFramework checks every ID it is asked to send
+(`CSensorDataProvider::isValidTxSignalId`, against the coded CAN catalogue) and
+packs the frame (`CCanProvider::mSendFrames`: `mSendUudtFrame` /
+`mSendUsdtFrame`).
+
+**The signals navexport sends** (from its constructors: each message is a list
+of `SSignal = (id, 0, value bytes)`, one per field, in the document's order;
+2-byte values big-endian, as `setPreInstructionDistance` writes them):
+
+| Frame | Signal IDs | In order |
+|---|---|---|
+| `0x169` | 0x5a-0x63 (90-99) | ETAT_NAV, ETAT_CALCUL, NUM_PICTO_PRECONS, ALT (2 bytes), PICTO_DRAP_ARRIVEE, PICTO_HEURE_ARRIVEE, ARRIVEE (2 bytes), DISTANCE_PRECONS (2 bytes), HEURE, MINUTE |
+| `0x1E9` | 0x99-0x9f (153-159) | VITESSE_LIMITE, VITESSE_CONSEIL, PICTO_POI_RADAR, DISPO_AFF_VIT, PICTO_POI_RADAR_2, DUREE_INFO_TRAFFIC, DISTANCE_INFO_TRAFFIC |
+| `0x129` | 0x15-0x1d (21-29) | CODE_PAYS, DIST_PROCHAINE_INTERS, DIST_PROCHAIN_RADAR, SOURCE_VITESSE, COTE_ROULAGE, TYPE_VOIE, ZONE_AGGLOMERATION, NBR_VOIES_SENS, NBR_VOIES_SENS_OPPOSE |
+
+The ID-to-field order is read from the constructors' loops and the
+document's field order; to be confirmed against a capture of NavigationApp's
+own `setSignals` during a TomTom route.
+
+### Sending Android Auto's turns in them
+
+Only `0x169` has something to carry: Android Auto 1.5 has no speed limit,
+destination distance, ETA, country, lanes or cameras (see the list above), so
+`0x1E9` and `0x129` stay unsent (or invalid). For `0x169`, from
+`navigation.json`:
+
+| `0x169` field | From Android Auto |
+|---|---|
+| ETAT_NAV | 1 while `active`, 0 when it ends |
+| ETAT_CALCUL | 0 |
+| NUM_PICTO_PRECONS | event + side: depart/straight/name change -> 0 (straight road); turn, slight turn, sharp turn -> 6 left / 7 right; U-turn -> 3 left / 4 right; fork, on-ramp, off-ramp, merge -> 1 left / 2 right; roundabout enter/exit -> 5; destination -> 24 (flag) |
+| DISTANCE_PRECONS | metres -> the document's code (0x00 = 0 m, 10 m steps to 100 m, then 150, 200 ... 800 m, 1 km, 1.2 ... 3.0 km, 4 ... 8 km, then 1 km steps) |
+| ALT, ARRIVEE, HEURE, MINUTE, arrival pictos | invalid / not asked (0x3FFF, 0x3FFF, 0x1F, 0x3F, 0, 0) |
+
+**How:** a small sender, best inside nac-appserver next to `nav.c` (it already
+has the turns and a D-Bus implementation for the ELM327 work), that opens its
+own peer connection and calls `setSignals` with those ten signals when the turn
+changes, and once more with ETAT_NAV = 0 when guidance ends. The NAC then
+builds and times the frame itself, exactly as for TomTom. Writing raw frames to
+`/dev/vuc_can` instead would bypass SensorFramework's checks and fight its own
+frame handling: not recommended.
+
+**Before anything is sent** (needs your OK, bench first):
+
+1. Capture what NavigationApp itself sends during a TomTom route:
+   `vuc_spy` direction 0, channel 02 (the frames as they go to the VUC), and
+   the bridge's CAN monitor on its outgoing side (the frames as they reach the
+   bus). This confirms the ID order and encoding above, and that the VUC passes
+   these frames on with this coding.
+2. One `setSignals` call by hand with ETAT_NAV = 1 and a picto, watched in the
+   same two places, then ETAT_NAV = 0.
+3. Only then the sender in nac-appserver, switched by a setting (like
+   `aanav.conf`), and only while TomTom isn't guiding (its own frames would
+   otherwise alternate with ours).
+
+Open: what the cluster in a car does with them (whether it shows guidance at
+all depends on its own coding); whether NavigationApp sends "inactive" frames
+while Android Auto guides, which would overwrite ours; the meaning of
+`getCanVersion` = 2.
+
 ## Reading the logs (DLT)
 
 The services log to `dlt-daemon` (TCP 3490), which keeps up to 10 MB while
