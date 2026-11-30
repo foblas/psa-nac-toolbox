@@ -19,6 +19,68 @@ with a hook (2026-11-30, on the bench).
   a turn and a distance about every 1-2 s while a route runs. See "The hook"
   below.
 
+## What else the phone can tell the NAC (2026-11-30)
+
+Everything the phone can send the head unit in Android Auto 1.5, and where it
+stands on this NAC. From the service's D-Bus API (all of
+`com.contiautomotive.AAPService`), the message types compiled into Cinemo's
+`libNmeAndroidAuto.so`, which Cinemo endpoints the NAC's log shows as skipped
+(`CheckPrerequisites() Missing ... will not be registered`), and the callback
+table the service builds (`0x45240`, the offsets below are Cinemo's view of it).
+
+**Already delivered over D-Bus, nothing to add** (system bus,
+`com.contiautomotive.AAPService`, object `/com/contiautomotive/AAPService`; a
+D-Bus listener such as `nac-dbusmon` can read them today):
+
+| What | Signal | Contents | Seen on the bench |
+|---|---|---|---|
+| **Now playing: track, artist, album** | `Media.newPlaybackMetadata` | `s deviceID, s song, s album, s artist, s album_art, s playlist, u duration_seconds, u rating`. `album_art` is a file path: the HMI turns the feed on with images in `/tmp/androidauto/media` (`getMediaStatusActivation`: activation 1, `(10000, "/tmp/androidauto/media")`; "kB reached, image not saved" in the service suggests a size limit in kB) | not yet (no track playing then) |
+| **Player status** | `Media.newPlaybackStatus` | `s deviceID, i playbackState, s mediaSource (the app, e.g. "AIMP"), u playback_seconds, b shuffle, b repeat, b repeat_one` | yes: `"" 2 "AIMP" 0 false false false` |
+| Media feed on/off | `Media.newMediaStatus` | `s deviceID, i mediaStatus` | |
+| **Phone battery** | `CEDevice.newBatteryStatus` | `s deviceID, (ubu) batteryStatus, i error`: probably level, charging, time left (Android Auto's `BatteryStatusNotification`); Cinemo's battery callback (+0x30) is set | not yet |
+| Connection | `CEDevice.newConnectionState` | `s deviceID, i connType (1 USB), i connState (1 connecting ... 4 gone), i errorCode` | yes |
+| Phone details | `CEDevice.getCEDevProperties(deviceID)` (a method) | `(sss)`: probably name, manufacturer, model (not called yet) | |
+| Phone's Bluetooth address | `Phone.newBluetoothPairingRequest` | `s deviceID, s btAddress, i pairingMethod` | yes: `D0:49:7C:41:C1:3C` |
+| What is playing through the car | `ResourceSynchronization.newAudioStatus`, `newAudioFocusReq` | stream type (media, guidance, voice, call), direction, active or not; the phone asking for audio focus (e.g. a guidance prompt starting) | focus request yes |
+| Assistant | `ResourceSynchronization.newVoiceRecognitionSession` | voice session started or stopped | |
+| Projection | `ResourceSynchronization.newVideoStatus`, `newVideoFocusReq`, `CEDevice.newVideoProperties` | the projected screen on or off, its size and frame rate | yes |
+| Navigation focus | `ResourceSynchronization.newNavigationFocusReq`, `newNavigationStatus` | the phone's navigation wants the car's guidance (route started) | yes (focus) |
+
+**Delivered with our hook:** the next turn and the distance to it
+(`navigation.json`, see below). The service's own `newNavigationNextTurn` /
+`...Distance` signals still stay silent, since the hook doesn't feed them.
+
+**In the protocol, but the NAC switched it off** (the endpoint isn't
+registered, so the phone never sends it). The same trick as for the turns
+would enable each one: fill its callbacks in the table before the link starts.
+Each still needs its callback's arguments read from Cinemo, as was done for the
+turns.
+
+| What | Cinemo endpoint, callbacks (table offset) | What the phone would send | Worth it? |
+|---|---|---|---|
+| **Calls** | PhoneStatus: `fnPhoneStatus` (+0x7c) | `PhoneStatus`: the list of calls (`PhoneStatus_Call`: state such as ringing, in call, on hold; duration; number; caller name; contact photo) and signal strength. Cinemo passes a struct with the call list, its length and one more value (`FUN_00046a3c`) | partly: the NAC already gets calls over Bluetooth HFP (its phone app shows the caller); Android Auto would add the contact name as the phone shows it and the photo |
+| **Notifications** | Notification: `fnNotificationAck`, `fnNotificationNotification`, `fnNotificationSubscriptionStatus` (+0x70 ... +0x78) | `GenericNotificationMessage`: an id, a text, an icon. Cinemo calls it with `(ctx, id, ?, text, flag, icon, icon length)` (`FUN_00045c24`) | unknown: what Google's app sends on this channel isn't known (messages are normally read out by the Assistant instead) |
+| Phone's music library | MediaBrowser: `fnMediaBrowserRootNode`, `...SourceNode`, `...ListNode`, `...SongNode` (+0x48 ... +0x58) | the tree of sources, playlists and songs, but only for nodes the head unit asks for (`MediaGetNode`): a hook would also have to send requests | a larger project |
+| Radio | Radio: 12 callbacks (+0x80 ... +0xac) | the other way round: the phone controls the car's radio (tune, seek, presets) | no (nothing to read) |
+| Vendor extension | VEC: `fnVendorExtensionDataAvailable` (+0xb0) | a private data channel to an app of the car maker on the phone | no (needs such an app) |
+
+**Not in Android Auto 1.5 at all** (whatever the phone shows on its own
+screen): the speed limit, lane guidance, the destination, ETA and the distance
+left, traffic, the current road (only the road of the next turn), the phone's
+GPS position, and message texts (SMS reach the NAC over Bluetooth MAP, if at
+all). Newer Android Auto versions added some of these for instrument clusters,
+but the NAC's Cinemo stack is 1.5 and the phone talks 1.5 to it.
+
+**The other direction, for completeness:** the NAC sends the phone car data
+(`SensorSourceService`: speed, RPM, gear, fuel, odometer, night mode, driving
+status, parking brake, location, compass, gyro and more, as configured with
+`Configuration.setSensorConfiguration`), and its keys and touches.
+
+**Next steps, cheapest first:** a D-Bus listener in nac-appserver for the media
+and battery signals (`nac-dbusmon`'s wire code is already in nac-appserver for
+the ELM327 work), as `media.json`; checking `getCEDevProperties`; then, if
+wanted, the phone status endpoint through the hook.
+
 ## The pieces
 
 | Piece | What |
