@@ -913,6 +913,91 @@ def test_navigation():
         check(out.splitlines() == ['{"t":5,"type":"turn","road":"x"}'], f"nac-aanavmon alone: {out!r}")
 
 
+# --- the turns on the car's displays (cluster.c), through the -y sink ------------
+
+def sink_calls(path):
+    try:
+        with open(path) as f:
+            return [dict(item.split(":", 1) for item in line.split()[1:]) for line in f if line.startswith("setSignals")]
+    except FileNotFoundError:
+        return []
+
+
+def test_cluster_sender():
+    with tempfile.TemporaryDirectory() as www:
+        sock, conf, sink = (os.path.join(www, n) for n in ("aanav.sock", "aanav.conf", "sink"))
+        with open(conf, "w") as f:
+            f.write("ENABLED=1\nCLUSTER=0\n")
+        p, port = start(www, "-s", "", "-A", sock, "-K", conf, "-y", sink)
+        try:
+            check(wait_for(lambda: os.path.exists(sock)), "nav socket created")
+            turn = {"t": 1, "type": "turn", "road": "Ihász u.", "side": 2, "event": 4, "number": 0,
+                    "angle": 0, "imageLen": 0}
+            dist = {"t": 2, "type": "distance", "meters": 100, "seconds": 9, "display": 100000, "unit": 1}
+
+            # CLUSTER=0: guidance, but nothing goes to the displays
+            nav_send(sock, turn)
+            nav_send(sock, dist)
+            time.sleep(1.5)
+            check(sink_calls(sink) == [], "CLUSTER=0: nothing sent")
+
+            # switched on: the turn, then the street name, in two calls (in one call
+            # SensorFramework never sends the multi-frame 0x229)
+            with open(conf, "w") as f:
+                f.write("ENABLED=1\nCLUSTER=1   # on\n")
+            check(wait_for(lambda: len(sink_calls(sink)) == 2, 4), "CLUSTER=1: sent")
+            calls = sink_calls(sink) + [{}, {}]
+            first, street = calls[0], calls[1]
+            check(first.get("90") == "01" and first.get("92") == "07" and first.get("97") == "00,0a" and
+                  first.get("93") == "3f,ff" and first.get("99") == "3f" and "945" not in first,
+                  f"0x169 signals alone: {first}")
+            name = "49,68,c3,a1,73,7a,20,75,2e,00"  # "Ihász u." in UTF-8, with its 0
+            check(set(street) == {"943", "944", "945"} and street["945"] == name and street["943"] == "02" and
+                  street["944"] == "01", f"the street name alone, in UTF-8: {street}")
+
+            # the same values again: nothing new
+            nav_send(sock, dict(turn, t=3))
+            nav_send(sock, dict(dist, t=4))
+            time.sleep(1.5)
+            check(len(sink_calls(sink)) == 2, "no change: nothing sent")
+
+            # a new distance: only the 0x169 signals
+            nav_send(sock, dict(dist, t=5, meters=40))
+            check(wait_for(lambda: len(sink_calls(sink)) == 3, 4), "distance change sent")
+            third = (sink_calls(sink) + [{}] * 3)[2]
+            check(third.get("97") == "00,04" and "945" not in third, f"only 0x169 for a distance: {third}")
+
+            # a new road: only the street name
+            nav_send(sock, dict(turn, t=6, road="Kelemen u."))
+            check(wait_for(lambda: len(sink_calls(sink)) == 4, 4), "road change sent")
+            fourth = (sink_calls(sink) + [{}] * 4)[3]
+            check("90" not in fourth and fourth.get("945", "").startswith("4b,65"), f"only the name: {fourth}")
+
+            # guidance ends (focus released): the inactive values and an empty name, once
+            nav_send(sock, {"t": 7, "type": "focus", "mode": 1})
+            check(wait_for(lambda: len(sink_calls(sink)) == 6, 4), "end sent")
+            calls = sink_calls(sink) + [{}] * 6
+            check(calls[4].get("90") == "00" and calls[4].get("92") == "00" and calls[4].get("97") == "1f,ff",
+                  f"inactive: {calls[4]}")
+            check(calls[5].get("945") == "00" and calls[5].get("944") == "00", f"name cleared: {calls[5]}")
+            time.sleep(1.5)
+            check(len(sink_calls(sink)) == 6, "after the end: nothing more")
+
+            # guidance again, then switched off while guiding: ended once
+            nav_send(sock, dict(turn, t=8))
+            check(wait_for(lambda: len(sink_calls(sink)) == 8, 4), "guidance again")
+            with open(conf, "w") as f:
+                f.write("ENABLED=1\nCLUSTER=0  # off again\n")
+            check(wait_for(lambda: len(sink_calls(sink)) == 10, 4), "switched off while guiding: ended")
+            calls = sink_calls(sink) + [{}] * 10
+            check(calls[8].get("90") == "00" and calls[9].get("945") == "00", f"switched off: {calls[8:10]}")
+            time.sleep(1.5)
+            check(len(sink_calls(sink)) == 10, "switched off: nothing more")
+        finally:
+            p.terminate()
+            p.wait(5)
+
+
 main()
 test_keeping_the_copy()
 test_car_data()
@@ -922,6 +1007,7 @@ test_refresh_wait()
 test_bridge_down_is_remembered()
 test_large_relay()
 test_navigation()
+test_cluster_sender()
 if failures:
     print(f"{len(failures)} appserver test(s) failed")
     sys.exit(1)

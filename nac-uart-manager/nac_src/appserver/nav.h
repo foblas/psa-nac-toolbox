@@ -33,4 +33,14 @@ int nav_feed(const char *msg, int len, uint32_t now_ms);
 /* The reply to GET navigation.json, {"ok":true,"data":{...}}; malloc'd. */
 char *nav_reply(uint32_t now_ms);
 
+/* The latest turn and distance, decoded (for the cluster sender, cluster.c).
+ * -1 where nothing has arrived. road is UTF-8. */
+struct nav_state {
+    int active;          /* as "active" in navigation.json */
+    int event, side;     /* Android Auto's turn event and side */
+    int meters;          /* distance to the turn */
+    char road[256];      /* the road of the next turn */
+};
+void nav_snapshot(struct nav_state *s, uint32_t now_ms);
+
 #endif

@@ -1,0 +1,101 @@
+/* Unit tests for cluster.c: the encodings and the setSignals body (built natively). */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cluster.h"
+
+static int failures;
+#define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
+                              printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+/* The body of the bench test that put a right arrow and 100 m on the MATT
+ * (ANDROID_AUTO.md, "First own frame"): IDs 90-99, active, picto 7, 100 m. */
+static const char *bench_body =
+    "9d00000000000000" "5a00000000000000" "0100000001000000" "5b00000000000000" "0100000000000000"
+    "5c00000000000000" "0100000007000000" "5d00000000000000" "020000003fff0000" "5e00000000000000"
+    "0100000000000000" "5f00000000000000" "0100000000000000" "6000000000000000" "020000003fff0000"
+    "6100000000000000" "02000000000a0000" "6200000000000000" "010000001f000000" "6300000000000000"
+    "010000003f";
+
+static void hex(const struct dbus_buffer *b, char *out)
+{
+    for (size_t i = 0; i < b->size; i++)
+        sprintf(out + 2 * i, "%02x", b->data[i]);
+}
+
+int main(void)
+{
+    /* pictograms */
+    CHECK(cluster_picto(4, 2) == 7 && cluster_picto(4, 1) == 6, "turn right/left");
+    CHECK(cluster_picto(3, 2) == 7 && cluster_picto(5, 1) == 6, "slight and sharp turns");
+    CHECK(cluster_picto(6, 1) == 3 && cluster_picto(6, 2) == 4, "U-turns");
+    CHECK(cluster_picto(9, 1) == 1 && cluster_picto(8, 2) == 2 && cluster_picto(10, 3) == 0, "forks, ramps, merge");
+    CHECK(cluster_picto(11, 3) == 5 && cluster_picto(13, 1) == 5, "roundabouts");
+    CHECK(cluster_picto(19, 3) == 24, "destination: the flag");
+    CHECK(cluster_picto(1, 3) == 0 && cluster_picto(14, 3) == 0 && cluster_picto(-1, -1) == 0, "straight on");
+
+    /* distances */
+    struct { int m; unsigned code; } d[] = {
+        {-1, 0x1FFF}, {0, 0}, {93, 9}, {100, 10}, {120, 10}, {130, 11}, {400, 16}, {700, 17}, {950, 19},
+        {1290, 20}, {2950, 29}, {3400, 29}, {3600, 30}, {8000, 34}, {9000, 35}, {9499, 35}, {10000000, 0x1FFE},
+    };
+    for (size_t i = 0; i < sizeof d / sizeof d[0]; i++)
+        CHECK(cluster_distance_code(d[i].m) == d[i].code, "%d m -> 0x%x, not 0x%x", d[i].m, d[i].code,
+              cluster_distance_code(d[i].m));
+
+    /* street names: UTF-8 as it is, cut at a character boundary, 72 bytes with the 0 */
+    unsigned char s[72];
+    CHECK(cluster_street("Ihász u.", s) == 10 && !memcmp(s, "Ih\xc3\xa1sz u.\0", 10), "UTF-8 kept, 0 added");
+    char longname[100];
+    memset(longname, 'a', 70);
+    strcpy(longname + 70, "\xc3\xa1\xc3\xa1");  /* a 2-byte character across byte 71 */
+    size_t n = cluster_street(longname, s);
+    CHECK(n == 71 && s[70] == 0, "cut before the character that doesn't fit (%zu)", n);
+    CHECK(cluster_street("", s) == 1 && s[0] == 0, "empty name");
+
+    /* the body: exactly the one the bench test sent */
+    struct nav_state nav = {.active = 1, .event = 4, .side = 2, .meters = 100};
+    strcpy(nav.road, "Green Lane");
+    struct cluster_state st;
+    cluster_state_from(&nav, &st);
+    struct dbus_buffer body;
+    char got[sizeof body.data * 2 + 1];
+    cluster_body(&st, 1, 0, &body);
+    hex(&body, got);
+    CHECK(!strcmp(got, bench_body), "0x169 body\n got  %s\n want %s", got, bench_body);
+
+    /* the street name signals, after the 0x169 ones */
+    cluster_body(&st, 1, 1, &body);
+    hex(&body, got);
+    CHECK(strstr(got, "af030000000000000100000002") && strstr(got, "b1030000000000000b000000477265656e204c616e6500") &&
+          !strstr(got, "e7030000"), "street name in 945 (0x229), not 999-1001 (0x0A9): %s", got);
+
+    /* inactive: what the NAC's navigation sends itself */
+    struct nav_state none = {.active = 0};
+    cluster_state_from(&none, &st);
+    cluster_body(&st, 1, 0, &body);
+    hex(&body, got);
+    CHECK(strstr(got, "5a000000000000000100000000") && strstr(got, "6100000000000000020000001fff"),
+          "inactive: ETAT_NAV 0, distance 1FFF");
+
+    /* the setting */
+    const char *conf = "/tmp/test_cluster.conf";
+    FILE *f = fopen(conf, "w");
+    fputs("ENABLED=1\nCLUSTER=1   # on\n", f);
+    fclose(f);
+    CHECK(cluster_enabled(conf) == 1, "CLUSTER=1");
+    f = fopen(conf, "w");
+    fputs("CLUSTER=1\nCLUSTER = 0\nCLUSTERX=1\n", f);
+    fclose(f);
+    CHECK(cluster_enabled(conf) == 0, "the last one wins, other keys ignored");
+    remove(conf);
+    CHECK(cluster_enabled(conf) == 0 && cluster_enabled("") == 0 && cluster_enabled(NULL) == 0, "no file: off");
+
+    if (failures) {
+        printf("%d cluster test(s) failed\n", failures);
+        return 1;
+    }
+    printf("cluster tests passed\n");
+    return 0;
+}

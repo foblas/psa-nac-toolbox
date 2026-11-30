@@ -16,6 +16,9 @@ struct dbus_message {
 };
 
 int dbus_open(struct dbus_bus *bus);
+/* A peer-to-peer connection to address ("unix:path=..."): authenticated, no Hello;
+ * dbus_call with destination NULL on it. */
+int dbus_open_peer(struct dbus_bus *bus, const char *address);
 void dbus_close(struct dbus_bus *bus);
 int dbus_add_match(struct dbus_bus *bus, const char *rule);
 int dbus_call(struct dbus_bus *bus, const char *destination, const char *path,
@@ -24,6 +27,9 @@ int dbus_call(struct dbus_bus *bus, const char *destination, const char *path,
 /* Returns 1 for a message, 0 at the deadline, or -1 for a failed connection. */
 int dbus_read(struct dbus_bus *bus, struct dbus_message *message, int timeout_ms);
 void dbus_free(struct dbus_message *message);
+void dbus_pad(struct dbus_buffer *b, size_t alignment);
+/* Overwrites 4 bytes already written at offset (an array length known only at the end). */
+void dbus_set_u32(struct dbus_buffer *b, size_t offset, uint32_t value);
 void dbus_put_u32(struct dbus_buffer *b, uint32_t value);
 void dbus_put_string(struct dbus_buffer *b, const char *value);
 void dbus_put_bytes(struct dbus_buffer *b, const unsigned char *value, size_t count);

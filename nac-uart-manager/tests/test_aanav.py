@@ -28,6 +28,7 @@ def test_parse_conf():
     # the last one wins, junk is ignored, missing keys keep their defaults
     assert an.parse_conf("ENABLED=0\nENABLED=1  # x\nSTART=yes\nfoo\n") == an.AanavSettings(ENABLED=1, START=0)
     assert an.parse_conf("") == an.AanavSettings()
+    assert an.parse_conf("CLUSTER=1\n").CLUSTER == 1 and an.AanavSettings().CLUSTER == 0  # off by default
     assert an.AanavSettings(ENABLED=2).errors() == {"ENABLED": "0 or 1"}
 
 
@@ -193,10 +194,11 @@ def test_tasks_are_wired():
     assert install.category == "Custom" and [s.action_id for s in install.steps] == ["aanav_install"]
     settings = get_task("aanav_settings")
     assert settings.load_values is not None
-    values, errors = coerce_values(settings, {"enabled": False, "start": True})
+    values, errors = coerce_values(settings, {"enabled": False, "start": True, "cluster": True})
     assert errors == {}
     plan = settings.plans(values, None)[0][1]  # type: ignore[arg-type]
     assert any("ENABLED=0" in c for c in plan.nac_commands) and any("START=1" in c for c in plan.nac_commands)
+    assert any("CLUSTER=1" in c for c in plan.nac_commands)
     assert get_task("aanav_remove").steps[0].action_id == "aanav_remove"
 
 
@@ -211,7 +213,7 @@ def test_settings_are_read_from_the_nac():
         def run(self, *a, **k):
             return CommandResult(command="", stdout=self.out, exit_code=0)
 
-    values, note = load_settings_values(Runner("AN_CONF\nENABLED=0\nSTART=1\n"))
-    assert values == {"enabled": False, "start": True} and "loaded" in note
+    values, note = load_settings_values(Runner("AN_CONF\nENABLED=0\nSTART=1\nCLUSTER=1\n"))
+    assert values == {"enabled": False, "start": True, "cluster": True} and "loaded" in note
     values, note = load_settings_values(Runner("AN_NO_CONF\n"))
     assert values is None and "defaults" in note

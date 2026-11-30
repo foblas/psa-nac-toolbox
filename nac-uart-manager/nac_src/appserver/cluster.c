@@ -1,0 +1,341 @@
+#include "cluster.h"
+
+#include <errno.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+/* The NAC's navigation export (libAfwNavExport.so) uses these signal IDs; the
+ * values below are those it sends for "no guidance" (ANDROID_AUTO.md). */
+enum {
+    SIG_ETAT_NAV = 90, SIG_ETAT_CALCUL, SIG_NUM_PICTO_PRECONS, SIG_ALT, SIG_PICTO_DRAP_ARRIVEE,
+    SIG_PICTO_HEURE_ARRIVEE, SIG_ARRIVEE, SIG_DISTANCE_PRECONS, SIG_HEURE, SIG_MINUTE,
+    SIG_NAV_NOMRUE_TYPE = 943, SIG_NAV_NOMRUE_ZONE = 944, SIG_NAV_NOMRUE_NOM = 945,
+};
+#define TYPE_INFONAV_STREET 0x02  /* "nom rue en cours" */
+#define DISTANCE_UNKNOWN 0x1FFF
+
+/* Android Auto's turn events (NavigationNextTurnEvent) and sides */
+enum { AA_LEFT = 1, AA_RIGHT = 2 };
+
+int cluster_picto(int event, int side)
+{
+    switch (event) {
+    case 3: case 4: case 5:               /* slight turn, turn, sharp turn */
+        return side == AA_LEFT ? 6 : side == AA_RIGHT ? 7 : 0;
+    case 6:                               /* U-turn */
+        return side == AA_RIGHT ? 4 : 3;
+    case 7: case 8: case 9: case 10:      /* on-ramp, off-ramp, fork, merge */
+        return side == AA_LEFT ? 1 : side == AA_RIGHT ? 2 : 0;
+    case 11: case 12: case 13:            /* roundabout enter, exit, enter and exit */
+        return 5;
+    case 19:                              /* destination */
+        return 24;                        /* arrival flag */
+    default:                              /* depart, name change, straight, ferry, unknown */
+        return 0;                         /* straight road */
+    }
+}
+
+/* PSA's DISTANCE_PRECONS table up to 8 km: code -> metres */
+static const int distance_table[] = {
+    0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 150, 200, 250, 300, 350, 400, 600, 800,
+    1000, 1200, 1400, 1600, 1800, 2000, 2200, 2400, 2600, 2800, 3000, 4000, 5000, 6000, 7000, 8000,
+};
+#define DISTANCE_TABLE_LEN ((int)(sizeof distance_table / sizeof distance_table[0]))
+
+unsigned cluster_distance_code(int meters)
+{
+    if (meters < 0)
+        return DISTANCE_UNKNOWN;
+    if (meters > 8000) {
+        long code = DISTANCE_TABLE_LEN - 1 + (meters - 8000 + 500) / 1000;  /* 1 km steps */
+        return code > 0x1FFE ? 0x1FFE : (unsigned)code;
+    }
+    int best = 0;
+    for (int i = 1; i < DISTANCE_TABLE_LEN; i++)
+        if (abs(distance_table[i] - meters) < abs(distance_table[best] - meters))
+            best = i;
+    return (unsigned)best;
+}
+
+size_t cluster_street(const char *road, unsigned char *out)
+{
+    size_t n = strlen(road);
+    if (n > 71) {
+        n = 71;
+        while (n > 0 && ((unsigned char)road[n] & 0xc0) == 0x80)  /* don't cut a character */
+            n--;
+    }
+    memcpy(out, road, n);
+    out[n] = 0;
+    return n + 1;
+}
+
+void cluster_state_from(const struct nav_state *nav, struct cluster_state *out)
+{
+    memset(out, 0, sizeof *out);
+    out->active = nav->active;
+    if (nav->active) {
+        out->picto = cluster_picto(nav->event, nav->side);
+        out->distance = cluster_distance_code(nav->meters);
+        out->street_len = cluster_street(nav->road, out->street);
+    } else {
+        out->distance = DISTANCE_UNKNOWN;
+        out->street_len = 1;  /* "" */
+    }
+}
+
+static void put_signal(struct dbus_buffer *b, int id, const unsigned char *value, size_t count)
+{
+    dbus_pad(b, 8);  /* a struct */
+    dbus_put_u32(b, (uint32_t)id);
+    dbus_put_u32(b, 0);
+    dbus_put_bytes(b, value, count);
+}
+
+static void put1(struct dbus_buffer *b, int id, unsigned value)
+{
+    unsigned char v = (unsigned char)value;
+    put_signal(b, id, &v, 1);
+}
+
+static void put2(struct dbus_buffer *b, int id, unsigned value)
+{
+    unsigned char v[2] = {(unsigned char)(value >> 8), (unsigned char)value};  /* high byte first */
+    put_signal(b, id, v, 2);
+}
+
+void cluster_body(const struct cluster_state *s, int with_info, int with_street, struct dbus_buffer *body)
+{
+    memset(body, 0, sizeof *body);
+    dbus_put_u32(body, 0);  /* the array's length, set at the end */
+    dbus_pad(body, 8);
+    size_t start = body->size;
+    if (with_info) {
+        put1(body, SIG_ETAT_NAV, s->active ? 1 : 0);
+        put1(body, SIG_ETAT_CALCUL, 0);
+        put1(body, SIG_NUM_PICTO_PRECONS, (unsigned)s->picto);
+        put2(body, SIG_ALT, 0x3FFF);               /* invalid */
+        put1(body, SIG_PICTO_DRAP_ARRIVEE, 0);
+        put1(body, SIG_PICTO_HEURE_ARRIVEE, 0);
+        put2(body, SIG_ARRIVEE, 0x3FFF);           /* invalid: Android Auto 1.5 doesn't say */
+        put2(body, SIG_DISTANCE_PRECONS, s->distance);
+        put1(body, SIG_HEURE, 0x1F);               /* invalid */
+        put1(body, SIG_MINUTE, 0x3F);              /* invalid */
+    }
+    if (with_street) {
+        put1(body, SIG_NAV_NOMRUE_TYPE, TYPE_INFONAV_STREET);
+        put1(body, SIG_NAV_NOMRUE_ZONE, s->active ? 1 : 0);
+        put_signal(body, SIG_NAV_NOMRUE_NOM, s->street, s->street_len);
+        /* Not ID_EXPORT_NAV2_NOMRUE (0x0A9, 999-1001): SensorFramework rejects the
+         * whole call with them on this NAC ("One or more signals are not supported"). */
+    }
+    dbus_set_u32(body, 0, (uint32_t)(body->size - start));
+}
+
+int cluster_enabled(const char *conf_path)
+{
+    FILE *f = conf_path && *conf_path ? fopen(conf_path, "r") : NULL;
+    int on = 0;
+    char line[256];
+    if (!f)
+        return 0;
+    while (fgets(line, sizeof line, f)) {
+        const char *p = line;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (strncmp(p, "CLUSTER", 7))
+            continue;
+        p += 7;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p++ != '=')
+            continue;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p == '0' || *p == '1')
+            on = *p == '1';
+    }
+    fclose(f);
+    return on;
+}
+
+/* --- the sender ------------------------------------------------------------------ */
+
+static const char *conf_file;
+static const char *sink_file;
+static struct dbus_bus peer = {.fd = -1};
+
+static uint32_t now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000u);
+}
+
+static int connect_sensor(void)
+{
+    struct dbus_bus bus;
+    struct dbus_message reply;
+    char address[128];
+    if (dbus_open(&bus) < 0)
+        return -1;
+    int rc = dbus_call(&bus, "com.contiautomotive.sensor", "/com/contiautomotive/sensor",
+                       "com.contiautomotive.sensor.ISensorConnection", "getSockAddress", NULL, NULL, &reply);
+    dbus_close(&bus);
+    if (rc < 0)
+        return -1;
+    const char *a = dbus_string(&reply.body);
+    snprintf(address, sizeof address, "%s", a && !reply.body.bad ? a : "");
+    dbus_free(&reply);
+    return dbus_open_peer(&peer, address);
+}
+
+/* One setSignals call; on a failed connection, connects again once */
+static int send_signals(const struct dbus_buffer *body)
+{
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (peer.fd < 0 && connect_sensor() < 0)
+            continue;
+        if (dbus_call(&peer, NULL, "/com/contiautomotive/sensorserver", "com.contiautomotive.sensor.ISensorServer",
+                      "setSignals", "a(iiay)", body, NULL) == 0)
+            return 0;
+        dbus_close(&peer);
+    }
+    return -1;
+}
+
+/* Tests: the call as a text line, "setSignals <id>:<hex>,<hex> ..." */
+static int write_sink(const struct dbus_buffer *body)
+{
+    FILE *f = fopen(sink_file, "a");
+    if (!f)
+        return -1;
+    fprintf(f, "setSignals");
+    struct rd r = {.d = body->data, .n = body->size};
+    struct rd array = dbus_array(&r, 8);
+    while (!array.bad && array.i < array.n) {
+        dbus_align(&array, 8);
+        uint32_t id = dbus_u32(&array);
+        dbus_u32(&array);
+        size_t count = 0;
+        const unsigned char *v = dbus_bytes(&array, &count);
+        if (array.bad)
+            break;
+        fprintf(f, " %u:", (unsigned)id);
+        for (size_t i = 0; i < count; i++)
+            fprintf(f, "%s%02x", i ? "," : "", v[i]);
+    }
+    fprintf(f, "\n");
+    fclose(f);
+    return 0;
+}
+
+static int same_street(const struct cluster_state *a, const struct cluster_state *b)
+{
+    return a->street_len == b->street_len && !memcmp(a->street, b->street, a->street_len);
+}
+
+static void *sender_thread(void *arg)
+{
+    (void)arg;
+    struct cluster_state last, want;
+    int info_valid = 0, street_valid = 0, street_active = 0, guiding = 0, enabled = -1, failing = 0;
+    uint32_t retry_at = 0;
+    struct stat seen = {0};
+    memset(&last, 0, sizeof last);
+    for (;;) {
+        usleep(500 * 1000);
+        uint32_t now = now_ms();
+
+        struct stat st;
+        if (stat(conf_file, &st) != 0)
+            memset(&st, 0, sizeof st);
+        if (enabled < 0 || st.st_mtime != seen.st_mtime || st.st_size != seen.st_size || st.st_ino != seen.st_ino) {
+            int on = cluster_enabled(conf_file);
+            if (on != enabled)
+                fprintf(stderr, "cluster: %s (%s)\n", on ? "on" : "off", conf_file);
+            enabled = on;
+            seen = st;
+        }
+
+        struct nav_state nav;
+        nav_snapshot(&nav, now);
+        cluster_state_from(&nav, &want);
+        int ours = guiding || street_active;  /* something of ours is still on the displays */
+        if (!enabled) {
+            if (!ours)
+                continue;
+            struct nav_state none = {.active = 0};
+            cluster_state_from(&none, &want);  /* switched off while guiding: end it once */
+        }
+        if (!want.active && !ours)
+            continue;  /* not ours: leave the frames to the NAC's own navigation */
+
+        int info = !info_valid || want.active != last.active || want.picto != last.picto ||
+                   want.distance != last.distance;
+        int street = !street_valid || want.active != street_active || !same_street(&want, &last);
+        if ((!info && !street) || (int32_t)(now - retry_at) < 0)
+            continue;
+
+        /* Two calls, never one: with the 0x169 signals in the same call, SensorFramework
+         * accepts the street name but never sends the multi-frame 0x229 (bench,
+         * 2026-11-30); on its own it goes out. */
+        struct dbus_buffer body;
+        int ok = 1, was_guiding = guiding;
+        if (info) {
+            cluster_body(&want, 1, 0, &body);
+            if ((body.bad ? -1 : sink_file ? write_sink(&body) : send_signals(&body)) < 0) {
+                ok = 0;
+            } else {
+                last.active = want.active;
+                last.picto = want.picto;
+                last.distance = want.distance;
+                info_valid = 1;
+                guiding = want.active;
+            }
+        }
+        if (street && ok) {
+            cluster_body(&want, 0, 1, &body);
+            if ((body.bad ? -1 : sink_file ? write_sink(&body) : send_signals(&body)) < 0) {
+                ok = 0;
+            } else {
+                memcpy(last.street, want.street, sizeof last.street);
+                last.street_len = want.street_len;
+                street_active = want.active;
+                street_valid = 1;
+            }
+        }
+        if (!ok) {
+            if (!failing)
+                fprintf(stderr, "cluster: setSignals failed, retrying every 2 s\n");
+            failing = 1;
+            retry_at = now + 2000;
+            continue;
+        }
+        if (failing || guiding != was_guiding)
+            fprintf(stderr, "cluster: guidance %s\n", guiding ? "shown" : "ended");
+        failing = 0;
+    }
+    return NULL;
+}
+
+void cluster_start(const char *conf_path, const char *sink_path)
+{
+    if (!conf_path || !*conf_path)
+        return;
+    conf_file = conf_path;
+    sink_file = sink_path && *sink_path ? sink_path : NULL;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 64 * 1024);
+    pthread_t t;
+    if (pthread_create(&t, &attr, sender_thread, NULL) != 0)
+        fprintf(stderr, "cluster: no thread\n");
+    pthread_attr_destroy(&attr);
+}

@@ -402,7 +402,11 @@ TASKS: list[Task] = [
             "Switch the turn-by-turn hook on or off: writes /Data/mnt-wt/custom/etc/aanav.conf and "
             "applies it. The Android Auto service is restarted only when this changes what it runs "
             "(a connected phone reconnects). Saving also retries a hook build that was taken out "
-            "after the service failed with it. The form is filled from the NAC's settings."
+            "after the service failed with it. CLUSTER also shows Android Auto's next turn (arrow, "
+            "distance, street name) on the car's displays: nac-appserver sends it on the CAN bus "
+            "(0x169, 0x229, 0x0A9) through the NAC's own sensor service while Android Auto guides, "
+            "and ends it when guidance ends; it needs the App service with this feature and takes "
+            "effect without a restart. The form is filled from the NAC's settings."
         ),
         params=list(AANAV_PARAMS),
         load_values=load_aanav_values,

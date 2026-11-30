@@ -36,6 +36,17 @@ static void pad(struct dbus_buffer *b, size_t alignment)
     append(b, zero, (alignment - b->size % alignment) % alignment);
 }
 
+void dbus_pad(struct dbus_buffer *b, size_t alignment)
+{
+    pad(b, alignment);
+}
+
+void dbus_set_u32(struct dbus_buffer *b, size_t offset, uint32_t value)
+{
+    if (offset + 4 <= b->size)
+        memcpy(b->data + offset, &value, 4);
+}
+
 void dbus_put_u32(struct dbus_buffer *b, uint32_t value)
 {
     pad(b, 4);
@@ -274,7 +285,8 @@ int dbus_call(struct dbus_bus *bus, const char *destination, const char *path,
     field(&request, 1, "o", path);
     field(&request, 2, "s", interface);
     field(&request, 3, "s", member);
-    field(&request, 6, "s", destination);
+    if (destination)  /* none on a peer-to-peer connection */
+        field(&request, 6, "s", destination);
     if (sig && *sig)
         field(&request, 8, "g", sig);
     uint32_t fields = (uint32_t)(request.size - 16);
@@ -326,11 +338,9 @@ void dbus_close(struct dbus_bus *bus)
     bus->fd = -1;
 }
 
-int dbus_open(struct dbus_bus *bus)
+/* Connects to the socket at path and authenticates (EXTERNAL); on a bus, also Hello. */
+static int open_path(struct dbus_bus *bus, const char *path, int hello)
 {
-    const char *address = getenv("DBUS_SYSTEM_BUS_ADDRESS");
-    const char *path = address && strncmp(address, "unix:path=", 10) == 0 ? address + 10 :
-                       "/run/dbus/system_bus_socket";
     *bus = (struct dbus_bus){.fd = -1, .serial = 1};
     struct sockaddr_un endpoint = {.sun_family = AF_UNIX};
     size_t length = strcspn(path, ",;");
@@ -362,11 +372,26 @@ int dbus_open(struct dbus_bus *bus)
     }
     line[used] = '\0';
     if (strncmp(line, "OK ", 3) || send_all(bus->fd, "BEGIN\r\n", 7) < 0 ||
-        dbus_call(bus, BUS_NAME, BUS_PATH, BUS_NAME, "Hello", NULL, NULL, NULL) < 0)
+        (hello && dbus_call(bus, BUS_NAME, BUS_PATH, BUS_NAME, "Hello", NULL, NULL, NULL) < 0))
         goto failed;
     return 0;
 
 failed:
     dbus_close(bus);
     return -1;
+}
+
+int dbus_open(struct dbus_bus *bus)
+{
+    const char *address = getenv("DBUS_SYSTEM_BUS_ADDRESS");
+    const char *path = address && strncmp(address, "unix:path=", 10) == 0 ? address + 10 :
+                       "/run/dbus/system_bus_socket";
+    return open_path(bus, path, 1);
+}
+
+int dbus_open_peer(struct dbus_bus *bus, const char *address)
+{
+    if (strncmp(address, "unix:path=", 10) != 0)
+        return -1;
+    return open_path(bus, address + 10, 0);
 }

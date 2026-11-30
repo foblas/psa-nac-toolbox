@@ -123,6 +123,63 @@ char *nav_reply(uint32_t now)
     return out;
 }
 
+/* "key":123 in one of the hook's objects; -1 when missing */
+static int json_int(const char *json, const char *key)
+{
+    char k[48];
+    snprintf(k, sizeof k, "\"%s\":", key);
+    const char *p = strstr(json, k);
+    return p ? atoi(p + strlen(k)) : -1;
+}
+
+static void put_utf8(char *out, size_t size, size_t *n, unsigned cp)
+{
+    unsigned char b[4];
+    size_t len = cp < 0x80 ? 1 : cp < 0x800 ? 2 : 3;
+    if (len == 1) b[0] = (unsigned char)cp;
+    else if (len == 2) { b[0] = (unsigned char)(0xc0 | cp >> 6); b[1] = (unsigned char)(0x80 | (cp & 0x3f)); }
+    else { b[0] = (unsigned char)(0xe0 | cp >> 12); b[1] = (unsigned char)(0x80 | ((cp >> 6) & 0x3f));
+           b[2] = (unsigned char)(0x80 | (cp & 0x3f)); }
+    if (*n + len < size) { memcpy(out + *n, b, len); *n += len; }
+}
+
+/* "key":"text" with its escapes undone (\" \\ \/ \uXXXX; UTF-8 passes as it is) */
+static void json_str(const char *json, const char *key, char *out, size_t size)
+{
+    char k[48];
+    size_t n = 0;
+    snprintf(k, sizeof k, "\"%s\":\"", key);
+    const char *p = strstr(json, k);
+    if (p)
+        for (p += strlen(k); *p && *p != '"'; p++) {
+            if (*p == '\\' && p[1] == 'u' && p[2] && p[3] && p[4] && p[5]) {
+                char hex[5] = {p[2], p[3], p[4], p[5], 0};
+                put_utf8(out, size, &n, (unsigned)strtoul(hex, NULL, 16));
+                p += 5;
+                continue;
+            }
+            if (*p == '\\' && p[1])
+                p++;
+            if (n + 1 < size)
+                out[n++] = *p;
+        }
+    out[n] = 0;
+}
+
+void nav_snapshot(struct nav_state *s, uint32_t now)
+{
+    pthread_mutex_lock(&lock);
+    s->active = turn.set && now - turn.ms < NAV_STALE_MS &&
+                !(focus_set && focus_mode == 1 && (int32_t)(focus_ms - turn.ms) >= 0);
+    s->event = turn.set ? json_int(turn.json, "event") : -1;
+    s->side = turn.set ? json_int(turn.json, "side") : -1;
+    s->meters = distance.set ? json_int(distance.json, "meters") : -1;
+    s->road[0] = 0;
+    if (turn.set)
+        json_str(turn.json, "road", s->road, sizeof s->road);
+    pthread_mutex_unlock(&lock);
+}
+
 static void *reader_thread(void *arg)
 {
     int fd = (int)(intptr_t)arg;

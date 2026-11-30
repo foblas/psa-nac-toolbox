@@ -579,6 +579,55 @@ signals twice, while the bridge recorded the NAC's side of the bus:
   (it drops the oldest when full). Not explained yet.
 - The bench was left as NavigationApp had set it (`0x169` inactive).
 
+### The sender in nac-appserver (built, works on the bench, 2026-11-30)
+
+`appserver/cluster.c`. While Android Auto guides (`navigation.json`'s
+`active`), it gives SensorFramework the export signals, in its own peer
+connection (`dbus_open_peer` in `dbusmon/wire.c`), polling the turn state twice
+a second and sending only changes:
+
+- **`0x169`** (90-99): ETAT_NAV 1, the pictogram from Android Auto's event and
+  side (table above), DISTANCE_PRECONS from the metres (the nearest value of
+  PSA's table, `cluster_distance_code`), the rest invalid.
+- **The street name, `0x229` ID_EXPORT_NAV_NOMRUE** (943 TYPE_INFONAV = 02,
+  944 ZONE_CARTO = 1, 945 NOM_RUE): Android Auto's road of the next turn, UTF-8
+  as PSA's document asks (`NOM_RUE`: "Unicode field over 72 bytes max, UTF8"),
+  cut at a character boundary, with its 0.
+- When guidance ends (focus released or 5 s without a turn), or `CLUSTER` is
+  switched off while guiding: the "inactive" values once, and an empty name.
+  Nothing is sent while it isn't guiding, so the NAC's own navigation is left
+  alone.
+- **Switched by `CLUSTER=1`** in `etc/aanav.conf` (off by default; Tasks →
+  Custom → Android Auto turn-by-turn: settings), re-read when the file
+  changes, no restart. `-K` names the file (`""` = never), `-y` writes the
+  calls to a file instead (tests).
+
+**What the bench taught (each found by a route test with the MATT):**
+
+- **`0x0A9` (ID_EXPORT_NAV2_NOMRUE, 999-1001) is rejected here:** with those
+  IDs in a call, SensorFramework answers "One or more signals are not supported
+  by setSignals" (and still sends the `0x169` part). Only `0x229` is used.
+- **The street name needs a call of its own.** In one call with the `0x169`
+  signals it was accepted (no error) but `0x229` never reached the bus; alone,
+  it goes out at once, as an ISO-TP message the VUC builds: e.g.
+  `10 0C 81 47 65 72 67 65` / `21 6C 79 20 75 2E 00` = 12 bytes, `0x81` (type 2
+  "current street", mapped) + "Gergely u.\0". On the VUC link that is channel
+  02, type 02: `02 02 02 29 <length> <data>`. SensorFramework's log string
+  "setSignals buildUSDTFrame with first ID" suggests the multi-frame decision
+  is taken from the first ID of a call.
+- **The MATT** (the bench's display, a consumer of `0x169` and `0x229`) showed
+  the arrows (right `87`, left `86`, the flag `98` at the destination) and the
+  distance counting down in PSA's steps, and took the street name from `0x229`
+  (a hand-sent "TEST STREET" replaced the "Green Lane" a TomTom route had left).
+- A whole route on the bench: every turn and distance on `0x169`, every road on
+  `0x229` ("toward Kelemen u.", "Gergely u.", "Kelemen u.", "Mongol u.",
+  "Ugor u. 5"), and the end of guidance sent; no failed calls.
+
+**Not tested yet:** a street name with non-ASCII letters on the MATT
+("Ihász u."), what a real instrument cluster (`CMB`) shows, and miles/yards
+(the distance is always sent as metres; the NAC's own export has imperial
+encoders for cars set to miles).
+
 ## Reading the logs (DLT)
 
 The services log to `dlt-daemon` (TCP 3490), which keeps up to 10 MB while

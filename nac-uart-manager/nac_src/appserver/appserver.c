@@ -58,13 +58,16 @@
  *
  * Usage: nac-appserver [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa]
  *                      [-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket]
- *                      [-A nav-socket] [-E auto|bench|bluetooth-address] [-D port]
+ *                      [-A nav-socket] [-K settings] [-y sink] [-E auto|bench|bluetooth-address] [-D port]
  *                      [-n] [-c] [-o] [-v] [-V]
  *   -D  also listen on all addresses at this port for PC tools: /ws speaks the bridge's
  *       diagnostic protocol over the ELM327 (PyPSADiag's Websocket mode; needs -E)
  *   -s  the spy device (default /dev/vuc_spy; "" = no car data)
  *   -S  the socket nac-vucspy reads the copies from (default SPY_SOCKET)
  *   -A  the socket the Android Auto hook sends turns to (default NAV_SOCKET; "" = none)
+ *   -K  the settings file whose CLUSTER=1 shows the turns on the car's displays
+ *       (default CLUSTER_CONF; "" = never; cluster.h)
+ *   -y  write those setSignals calls to this file instead of sending them (tests)
  *   -n  never download the app: serve the copy in www as it is (testing a
  *       local build); the start page still names the bridge to relay to
  *   -i  seconds between checks (default 300; 0: only at start and on request)
@@ -92,6 +95,7 @@
 
 #include "frames.h"
 #include "nav.h"
+#include "cluster.h"
 #include "elm327_api.h"
 #include "elm327_psa.h"
 #include "elm327_link.h"
@@ -136,6 +140,8 @@ static volatile sig_atomic_t stop;
 static const char *spy_path = "/dev/vuc_spy";
 static const char *spy_socket = SPY_SOCKET;
 static const char *nav_socket = NAV_SOCKET;
+static const char *cluster_conf = CLUSTER_CONF;
+static const char *cluster_sink = NULL;
 static int interval = DEFAULT_INTERVAL;
 static int no_download;  /* -n: serve the copy in www as it is (bench tests of a local build) */
 static volatile sig_atomic_t refresh_requested;
@@ -1324,7 +1330,7 @@ int main(int argc, char **argv)
 {
     const char *address = DEFAULT_ADDRESS, *pidfile = DEFAULT_PIDFILE;
     int port = DEFAULT_PORT, opt, once = 0;
-    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:A:E:D:ncovV")) != -1) {
+    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:A:K:y:E:D:ncovV")) != -1) {
         switch (opt) {
         case 'l': address = optarg; break;
         case 'P': port = atoi(optarg); break;
@@ -1337,6 +1343,8 @@ int main(int argc, char **argv)
         case 's': spy_path = optarg; break;
         case 'S': spy_socket = optarg; break;
         case 'A': nav_socket = optarg; break;
+        case 'K': cluster_conf = optarg; break;
+        case 'y': cluster_sink = optarg; break;
         case 'E':
             elm327_enabled = 1;
             elm327_bench = strcmp(optarg, "bench") == 0;
@@ -1349,7 +1357,7 @@ int main(int argc, char **argv)
         case 'V': printf("nac-appserver %s\n", VERSION); return 0;
         default:
             fprintf(stderr, "usage: %s [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa] "
-                    "[-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket] [-A nav-socket] "
+                    "[-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket] [-A nav-socket] [-K settings] [-y sink] "
                     "[-E auto|bench|bluetooth-address] [-D port] [-n] [-c] [-o] [-v] [-V]\n", argv[0]);
             return 2;
         }
@@ -1412,6 +1420,8 @@ int main(int argc, char **argv)
     if (spy_path && *spy_path)
         spy_start(spy_path, spy_socket);
     nav_start(nav_socket);
+    if (nav_socket && *nav_socket)
+        cluster_start(cluster_conf, cluster_sink);
     say("nac-appserver %s on %s:%d, www %s", VERSION, address, port, www);
     if (psa_port) {
         say("ELM327 for PC tools on ws://<NAC>:%d/ws", psa_port);

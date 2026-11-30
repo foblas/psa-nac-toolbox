@@ -35,6 +35,7 @@ UNIT = "oip-pi-androidauto.service"
 HELP = {
     "ENABLED": "1 = load the hook, so the phone sends its turns (nac-appserver: navigation.json)",
     "START": "1 = also ask the phone to start the feed (not needed with the phones tried)",
+    "CLUSTER": "1 = also show the turns on the car's displays (CAN 0x169, street name; nac-appserver)",
 }
 
 
@@ -42,6 +43,7 @@ HELP = {
 class AanavSettings:
     ENABLED: int = 1
     START: int = 0
+    CLUSTER: int = 0
 
     def errors(self) -> dict[str, str]:
         return {f.name: "0 or 1" for f in fields(self) if getattr(self, f.name) not in (0, 1)}
@@ -70,7 +72,7 @@ def parse_conf(text: str) -> AanavSettings:
         if "=" not in line:
             continue
         key, value = (p.strip() for p in line.split("=", 1))
-        if key in ("ENABLED", "START") and value[:1] in ("0", "1"):
+        if key in HELP and value[:1] in ("0", "1"):
             setattr(s, key, int(value[0]))
     return s
 

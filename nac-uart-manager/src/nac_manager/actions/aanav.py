@@ -43,7 +43,8 @@ def load_settings_values(runner: Any) -> tuple[dict[str, Any] | None, str]:
     s = an.parse_read_conf(r.stdout)
     if s is None:
         return None, f"{an.CONF} isn't on the NAC (turn-by-turn not installed?): showing the defaults"
-    return {"enabled": bool(s.ENABLED), "start": bool(s.START)}, f"loaded from the NAC ({an.CONF})"
+    return ({"enabled": bool(s.ENABLED), "start": bool(s.START), "cluster": bool(s.CLUSTER)},
+            f"loaded from the NAC ({an.CONF})")
 
 
 def _describe(st: an.AanavStatus) -> str:
@@ -156,6 +157,7 @@ class InstallAanav(Action):
 SETTING_PARAMS = [
     ActionParam("enabled", f"ENABLED: {an.HELP['ENABLED']}", type="bool", required=False, default=True),
     ActionParam("start", f"START: {an.HELP['START']}", type="bool", required=False, default=False),
+    ActionParam("cluster", f"CLUSTER: {an.HELP['CLUSTER']}", type="bool", required=False, default=False),
 ]
 
 
@@ -208,6 +210,8 @@ class AanavSettingsAction(Action):
         journal.after_state = {
             "settings": an.CONF + (" (unchanged)" if not res.changed else ""),
             "turn-by-turn": _describe(st),
+            "car's displays": ("on: nac-appserver sends Android Auto's turns while it guides "
+                               "(needs the App service with this feature)") if settings.CLUSTER else "off",
         }
         if res.backup:
             journal.after_state["previous settings kept as"] = res.backup
