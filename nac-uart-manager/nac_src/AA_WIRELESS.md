@@ -1,0 +1,104 @@
+# Wireless Android Auto on the NAC (research, branch aa-wireless)
+
+The NAC (firmware 42.01.72.32) does Android Auto over USB only. These notes
+collect what it would take to add wireless, piece by piece, and what is known
+about each. Nothing here is built yet.
+
+## How wireless Android Auto works
+
+1. The head unit advertises an RFCOMM service over Bluetooth, UUID
+   `4de17a00-52cb-11e6-bdf4-0800200c9a66`, to an already paired phone.
+2. On that RFCOMM channel the head unit sends `WifiStartRequest` (its IP
+   address and TCP port, usually 5288); the phone asks with
+   `WifiInfoRequest`, the head unit answers `WifiInfoResponse` (SSID, key,
+   BSSID, security mode, access point type).
+3. The phone joins the head unit's Wi-Fi access point (5 GHz in most
+   regions) and opens TCP to that address and port.
+4. The Android Auto session runs over TCP: the same message stream as over
+   USB, so the protocol stack itself doesn't change.
+
+## What the NAC has (2026-12-01)
+
+### Android Auto stack: USB only
+
+Cinemo's `libNmeAndroidAuto.so` v1.5 has one transport,
+`NmeAndroidAutoUSBTransport` (`ThreadSetupUSBTransport`, `ThreadProcUSB`), no
+TCP transport, and no Wi-Fi settings among its ~90 metapool entries (only
+`TRANSPORT_USB_READ_SIZE`; the Bluetooth ones are for pairing). Google's
+receiver library inside it contains `WifiProjectionEndpoint` and the
+`WifiCredentialsRequest`/`Response` messages, but nothing in Cinemo sets them
+up. The HMI and service know a `CE_DEV_CONN_TYPE_WLAN` connection type (an
+enum shared with CarPlay); the service always uses `CE_DEV_CONN_TYPE_USB(1)`.
+It's closed source: no recompiling.
+
+**Plan:** redirect, don't rebuild. Hook the USB transport's open, read and
+write (as `libnac-aanav.so` hooks the callbacks) onto a TCP socket. Seen in
+the DLT log: `NmeAndroidAutoUSBTransport ... ->read()`,
+`->Delete(/dev/bus/usb/001/002)`. To map next: the transport's vtable and the
+calls it makes (libusb? its own ioctl?).
+
+### Starting the session without a USB device
+
+A USB attach (`USBM`) starts everything today; the HMI then calls the
+service's connect with `usb:///dev/bus/usb/001/<n>`
+(`CAAPCEDeviceConnectionManager::sltConnect`, `CDevice::onConnect`,
+`SetURL`, then `CE_DEV_CONN_CONNECTING` ... `CONNECTED`). Something must
+make that happen when the phone arrives over Wi-Fi: unknown how yet (fake
+the device-detected path, or call the service's D-Bus connect directly).
+
+### Wi-Fi access point: probably fine
+
+- The chip is a CSR UniFi (`unifi_sdio.ko`), 802.11a/b/g/n, two
+  interfaces: `unifi0` (client; on the bench, 2.4 GHz to the home network,
+  which SSH uses) and `unifi1`.
+- `unifi1` lists 5 GHz channels 36, 40, 44, 48.
+- `wifimgr` already runs a hotspot ("tethering") with the standard
+  `hostapd` v2.0 on `unifi1`; `dnsmasq` is there too. Its config is
+  `/Data/mnt-wt/public/efs/wifi/shim-hostapd.conf` (`hw_mode=g`, `channel=0`,
+  WPA2 CCMP, SSID `System_Name...`).
+- **Risk:** one radio. A 5 GHz access point while `unifi0` is a 2.4 GHz
+  client may not work at the same time; on the bench that would cut SSH
+  (the UART on COM21 stays). In the car the client connection isn't needed.
+
+### Bluetooth: the open question
+
+- No BlueZ. The stack is CSR Synergy (`btsvc_main_9300`), on the chip over
+  a UART, with a D-Bus API: `com.contiautomotive.Bluetooth.MgrService`,
+  `/com/contiautomotive/Bluetooth/BtObject` (`com.contiautomotive.Bluetooth.Manager`:
+  `ActivateService(u)`, `Connect(ay, u)` ... services by number only, no
+  "register this UUID").
+- **Serial ports (SPP):** `/com/contiautomotive/Serial/Manager/BtSppObject`
+  (`com.contiautomotive.Serial.Manager`: `GetDevices`, `SelectPeers(local,
+  remote)`, **`GetPortPty(port) -> pty`**; `com.contiautomotive.Serial.Device`:
+  `Reconfigure(dte, name)`, `GetStatus`, `GetDte`, signals `Connected`,
+  `Disconnected`). Objects: `/com/contiautomotive/serial/spp/local/{CEA,COM1,IAP,PSA}`
+  and, for the paired phone, `/com/contiautomotive/serial/spp/<address>/SPP_slave`.
+  So the stack does serial ports with their data on a pseudo-terminal.
+- Config `/Data/mnt-rd/bluetooth/node/btsvc.conf`: `BTSVC_SPP_SUPPORT TRUE`,
+  `BTSVC_SPP_PORT 1` ("number of ports supported by BTSVC locally"),
+  `BTSVC_SPP_PROFILE_UUID TRUE`. No UUIDs in it.
+- 128-bit UUIDs compiled into `btsvc_main_9300` (file offset ~0x25791c):
+  `2dbc0db6-023e-43b8-add3-df8e82aa5795`, `00000000-deca-fade-deca-deafdecacafe`
+  (Apple iAP2), `f7cc5d80-61eb-11e1-b86c-0800200c9a66`. In the stack's own
+  HCI capture (`/Data/mnt-rd/bluetooth/node/sched_003.pcap`) iAP2 and
+  `f7cc5d80` appear 330 times together with `9c551414-03eb-11e7-93ae-92361f002671`:
+  that looks like the NAC **searching the phone** for those services (the NAC
+  as client).
+- Wireless Android Auto needs the NAC as the **server** of
+  `4de17a00-...`. Whether this stack can host a custom-UUID RFCOMM server
+  (the `local` ports, `Reconfigure(dte, ...)` suggest DTE/DCE roles), or
+  whether one of the compiled-in UUIDs could be patched to Android Auto's
+  and served, is the question that decides the project.
+
+## Next experiments, in order
+
+1. **Bluetooth server:** which of the `local` ports is a server (`GetDte`,
+   `GetStatus`, `GetName`; SDP browse from a phone or PC shows what the NAC
+   advertises now). If one is, try serving Android Auto's UUID on it and
+   watch the phone (it should try to start wireless Android Auto).
+2. **Access point:** start `hostapd` on `unifi1` on channel 36 with our own
+   config (with the UART as the fallback console) and see whether `unifi0`
+   survives.
+3. **Transport:** map `NmeAndroidAutoUSBTransport` (Ghidra) and hook it onto
+   a TCP socket; test first with a USB-connected phone forwarded over TCP.
+4. **Session start** without a USB attach.
