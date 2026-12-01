@@ -90,6 +90,41 @@ the device-detected path, or call the service's D-Bus connect directly).
   whether one of the compiled-in UUIDs could be patched to Android Auto's
   and served, is the question that decides the project.
 
+### Bluetooth: what the serial ports are (2026-12-01)
+
+`BLUETOOTH_SPP.md` already maps this API (from the ELM327 work). New:
+
+- The four `local` ports are the **application ends**: each is a pty that
+  `libbt-spp.so`'s `PortWatch` bridges to an RFCOMM link. All four are DTE
+  (`GetDte` true). A remote link appears as its own object
+  (`/com/contiautomotive/serial/spp/<address>/SPP_slave`) and `SelectPeers`
+  joins it to a local port. On the bench `COM1` is in use: `nac-appserver`'s
+  ELM327 link (`A85806A51D00` = the "OBDII" dongle).
+- `libbt-spp.so` can also **serve** a port: `spell_spp_activate`
+  ("activating SPP queue ID %d ... for port/service '%s'"), CSR's
+  `CsrBtSppActivateReq` with an SDP record built by `spell_fillSRVREC`, and
+  a "MIP Service" branch that passes its own record. Which ports are
+  activated as servers, and from what table, isn't known yet (the boot log
+  that says so had dropped out of DLT's buffer).
+- **`CEA`'s UUID is coding:** `btsvc_read_config_data` reads
+  `pclKeyReadData(0, "ERG_OIP_BT_SPP_CEA_UID", 16 bytes)` (logged as "BRAND
+  INFO: Brand UID is ..."). On the bench it's
+  `9c551414-03eb-11e7-93ae-92361f002671`. The stack's message log
+  (`/Data/mnt-rd/bluetooth/node/sched_003.pcap`: CSR scheduler messages, not
+  HCI) has the Connection Manager searching a remote device 330 times for
+  that UUID, Apple's iAP2 (`00000000-deca-fade-deca-deafdecacafe`) and
+  `f7cc5d80-61eb-11e1-b86c-0800200c9a66` (`csr_bt_cm_lib.c`, a
+  UUID128 search list): the NAC as **client** of services on the phone
+  ("smartapp" UUIDs, `game_smartapp_uuids`).
+- So the cheapest experiment: **if in wireless Android Auto the phone offers
+  `4de17a00-...` and the car connects to it**, setting
+  `ERG_OIP_BT_SPP_CEA_UID` to Android Auto's UUID would make the NAC connect
+  to it on its own, with the data on `CEA`'s pty, without touching any
+  binary. The direction is the open point: public write-ups disagree on
+  which side serves the RFCOMM channel (to check against a known working
+  implementation before writing the key). Writing the key is a coding
+  change: back up `9c551414-...` first, and only with the owner's OK.
+
 ## Next experiments, in order
 
 1. **Bluetooth server:** which of the `local` ports is a server (`GetDte`,
