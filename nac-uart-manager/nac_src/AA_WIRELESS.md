@@ -125,6 +125,44 @@ the device-detected path, or call the service's D-Bus connect directly).
   implementation before writing the key). Writing the key is a coding
   change: back up `9c551414-...` first, and only with the owner's OK.
 
+### Bluetooth: the direction, and a server to borrow (2026-12-01)
+
+**The car is the RFCOMM server.** The open-source WirelessAndroidAutoDongle
+(`aa_wireless_dongle/package/aawg/src/bluetoothHandler.cpp`) registers
+`4de17a00-...` as a BlueZ profile with `Role` "server" on RFCOMM channel 8;
+the phone connects to it. The dongle only keeps an ordinary connection to the
+phone (HSP towards the phone's audio gateway, retried every 20 s). On the
+channel (`bluetoothProfiles.cpp`): the car sends `WifiStartRequest` (1: IP,
+port) at once, reads `WifiInfoRequest` (2), answers `WifiInfoResponse` (3:
+SSID, key, BSSID, security mode, access point type), then reads two more
+messages (probably `WifiStartResponse` 7 and `WifiConnectStatus` 6). Each
+message: 2 bytes length (payload only) and 2 bytes ID, big-endian, then the
+protobuf payload. So the `CEA` coding key (a client search) points the wrong
+way.
+
+**The NAC's ports are servers.** `libbt-spp.so`'s `spell_activate_all_ports`
+activates all four ports at start-up (`BTSPP_activate_port`, then a pty
+each); `BTSPP_InitInstances` gives `COM1` the SPP class `0x1101` and the
+others `0x1501`-`0x1503`. One special case (`FUN_0001a82c`): a port named
+**`MIP`** gets a fixed 55-byte SDP record from the library's constants
+(file offset `0x19ef8`):
+
+```
+09 0001 35 11 1c 3d92d640-ad7f-11e0-b780-0002a5d5c51b   service class (UUID128)
+09 0004 35 0c 35 03 19 0100  35 05 19 0003 08 00          L2CAP, RFCOMM channel (filled in)
+09 0100 25 03 "MIP"                                       service name
+09 0005 35 03 19 1002                                     public browse group
+```
+
+No port is called `MIP` (the names are `COM1` 0x1d384, `CEA` 0x1d3a0,
+`IAP` 0x1d3a4, `PSA` 0x1d3a8), so it's unused. **Patch idea:** in a copy of
+`libbt-spp.so.1.0`, rename `PSA` to `MIP` and put Android Auto's UUID
+(`4de17a0052cb11e6bdf40800200c9a66`) in the record: 7 bytes. The stack
+should then serve Android Auto's service, with the phone's connection on
+that port's pty. To try it: bind-mount the copy over
+`/usr/lib/libbt-spp.so.1.0` and restart `btsvc` (a reboot without the mount
+undoes it).
+
 ## Next experiments, in order
 
 1. **Bluetooth server:** which of the `local` ports is a server (`GetDte`,
