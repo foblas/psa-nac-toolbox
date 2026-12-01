@@ -361,6 +361,8 @@ with EADDRINUSE).
   session from uptime 147535 (17:59:03) to 147774.6 (18:03:03), the whole
   4 minutes; it ended only when the script switched the hotspot off. The
   watchdog saw one 1.5 s gap. The client reconnected in 20 s afterwards.
+  The owner watched the NAC's screen: Android Auto stayed up and usable
+  for the whole 4 minutes.
 
 So wireless Android Auto works on this NAC as long as the Wi-Fi client
 isn't using the radio. In a car the client is normally idle; if the NAC is
