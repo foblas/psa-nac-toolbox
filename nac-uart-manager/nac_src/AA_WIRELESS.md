@@ -266,6 +266,71 @@ transport is on this socket. **The Wi-Fi and Bluetooth sides are done as
 far as the phone is concerned;** what's left is getting the Android Auto
 stream between this socket and Cinemo, and starting the session.
 
+### Cinemo over TCP: Android Auto on the screen without a cable (2026-12-01)
+
+**Where Cinemo touches USB.** `libNmeAndroidAuto.so`'s transport
+(`NmeAndroidAutoUSBTransport`, set-up in `FUN_001290f4`) uses two functions
+it imports from `libNmeBaseClasses.so`: `NmeClassFactory::CreateUSBLib`
+(the USB library object, kept at transport `+0x4c`) and
+`NmeUSBLibAOAP::LaunchAOA(lib, path, accessory info, callbacks, int, int,
+NmeString &path out, IfaceInfo &, NmeUSBAutoDeviceHandle &)`. `IfaceInfo`
+is 10 bytes: byte 1 the interface, byte 2 the IN endpoint (transport
+`+0x5c`), byte 6 the OUT endpoint (`+0x5d`). `NmeUSBAutoDeviceHandle` is
+`{lib, handle}`; its destructor calls the library's slot `0x3c`. The USB
+library's vtable, from the call sites: `0x38` open(path), `0x3c` close,
+`0x44` (called on stop: probably cancel), `0x5c`/`0x60` get/set
+configuration, `0x64` claim interface, `0x68` release interface, `0x70`
+bulk transfer `(lib, handle, endpoint, buffer, length, int *done, timeout
+ms)` (the transport's write, `FUN_00128ea0`), `0x74` the same with timeout
+-1 (its reader thread), `0x84` detach kernel driver. Results: 0 done, -7
+timeout, other negatives errors.
+
+**The hook, `libnac-aawifi.so`** (`aawifi/hook.c`, preloaded next to
+`libnac-aanav.so` by a `/run` drop-in with `AAWIFI_PORT=5288`): a TCP
+listener inside the service keeps the newest connection; its
+`LaunchAOA`, for a device path containing `/dev/bus/usb/999/`, takes that
+connection (waiting up to 20 s), returns endpoints `0x81`/`0x01`, interface
+0 and a marker handle, after wrapping the USB library's vtable slots
+`0x3c`-`0xa0` (marker handle: `0x70`/`0x74` on the socket, the rest
+"done"; real handles go to the original functions; any other path goes to
+the real `LaunchAOA`, so wired Android Auto is untouched).
+
+**Starting the session:** `com.contiautomotive.AAPService`,
+`/com/contiautomotive/AAPService`, `...CEDevice.connect(s deviceURL, i
+connType)` with `usb:///dev/bus/usb/999/001`, 1: returns 0 and
+`AAP_DEVICE_usb:///dev/bus/usb/999/001`, and the service runs its usual
+session start into the hook. `aawifi/wireless.sh` does the whole chain on
+the NAC (hook drop-in and service restart, test hotspot, firewall, the
+Bluetooth handshake on `MIP`, `connect` as soon as the phone opens `MIP`)
+and puts everything back; `aawifi/aa-restore.sh` does only the putting
+back.
+
+**Bench, 17:37:** the phone did the handshake, joined, connected TCP, and
+Cinemo ran the protocol over it:
+
+```
+-> phone 10 bytes: 00 03 00 06 00 01 00 01 00 05            version request 1.5
+phone -> 12 bytes: 00 03 00 08 00 02 00 01 00 07 00 00      version response 1.7, OK
+-> phone 194 bytes: 00 03 00 be 00 03 16 03 01 ...          TLS client hello
+phone -> 1448 + 590 bytes: 00 03 07 f2 00 03 16 03 03 ...   TLS server hello, certificate
+-> phone 1413 bytes: ...                                    TLS client certificate etc.
+phone -> 57 bytes                                           TLS finished
+-> phone 8 bytes: 00 03 00 04 00 04 08 00                   authentication complete
+session closed: 1444340 bytes from the phone, 11293 to it   (about 34 s)
+```
+
+**The NAC's screen showed Android Auto** (seen by the owner). Five
+sessions in 4 minutes, each closed by the service after 9-34 s (1.4 MB,
+119 KB, 49 KB, 483 KB, 38 KB from the phone), not by a socket error: why
+is the next question. Earlier runs: the first `connect` came after the
+handshake had finished and the phone had dropped its idle socket; one hook
+build reached the NAC with the compiler's output in front of it (ld.so:
+"cannot be preloaded"); one answered slot `0x74` with "done" and no data
+(141,503 calls in 7 s). After an aborted session the phone opened `MIP`
+twice without answering `WifiStartRequest`, then worked again. Children of
+the service inherit `LD_PRELOAD` and load the hook too (their listen fails
+with EADDRINUSE).
+
 ## Next experiments, in order
 
 1. **Bluetooth server:** which of the `local` ports is a server (`GetDte`,

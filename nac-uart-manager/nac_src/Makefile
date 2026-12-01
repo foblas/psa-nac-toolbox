@@ -17,7 +17,7 @@ NAC_CFLAGS := $(CFLAGS) $(ARCH_FLAGS) -static -DVERSION=\"$(VERSION)\"
 
 OUT := out
 PROGRAMS := $(OUT)/nac-topswipe $(OUT)/nac-hello $(OUT)/nac-vucspy $(OUT)/nac-dbusmon $(OUT)/nac-liveview $(OUT)/nac-appserver $(OUT)/nac-urlpsa \
-            $(OUT)/libnac-aanav.so $(OUT)/nac-aanavmon $(OUT)/nac-aawifi
+            $(OUT)/libnac-aanav.so $(OUT)/nac-aanavmon $(OUT)/nac-aawifi $(OUT)/libnac-aawifi.so
 
 TOPSWIPE_SRC := topswipe/topswipe.c topswipe/gesture.c
 TOPSWIPE_HDR := topswipe/gesture.h
@@ -105,6 +105,15 @@ $(OUT)/libnac-aanav.so: aanav/aanav.c $(AANAV_STUBS) | $(OUT)
 	  -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -U_TIME_BITS -U_FILE_OFFSET_BITS -nostdlib \
 	  -o $@ aanav/aanav.c -L$(OUT)/stub -l:libc.so.6 -l:libdl.so.2 -l:libpthread.so.0 -lgcc \
 	  -Wl,-soname,libnac-aanav.so -Wl,--hash-style=sysv -Wl,-z,now -Wl,-z,defs
+	$(STRIP) --strip-unneeded $@
+
+# libnac-aawifi.so: wireless Android Auto research (AA_WIRELESS.md), preloaded
+# next to libnac-aanav.so; built the same way.
+$(OUT)/libnac-aawifi.so: aawifi/hook.c $(AANAV_STUBS) | $(OUT)
+	$(CC) $(CFLAGS) $(ARCH_FLAGS) -fPIC -shared -fno-stack-protector \
+	  -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -U_TIME_BITS -U_FILE_OFFSET_BITS -nostdlib \
+	  -o $@ aawifi/hook.c -L$(OUT)/stub -l:libc.so.6 -l:libdl.so.2 -l:libpthread.so.0 -lgcc \
+	  -Wl,-soname,libnac-aawifi.so -Wl,--hash-style=sysv -Wl,-z,now -Wl,-z,defs
 	$(STRIP) --strip-unneeded $@
 
 $(OUT)/nac-aanavmon: aanav/aanavmon.c | $(OUT)

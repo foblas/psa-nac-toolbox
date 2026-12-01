@@ -1,5 +1,5 @@
 /* Link-time stand-ins for the NAC's libc.so.6, libdl.so.2 and libpthread.so.0:
- * only the names libnac-aanav.so uses, so the build needs nothing from the
+ * only the names libnac-aanav.so and libnac-aawifi.so use, so the build needs nothing from the
  * firmware and can't pick up a symbol version newer than the NAC's glibc 2.18.
  * Built three times, once per soname (-DSTUB_LIBC, -DSTUB_LIBDL,
  * -DSTUB_LIBPTHREAD); at run time the NAC's real libraries are used. Never
@@ -28,6 +28,18 @@ STUB(snprintf)
 STUB(vsnprintf)
 STUB(clock_gettime)
 STUB(usleep)
+/* also for libnac-aawifi.so (aawifi/hook.c) */
+STUB(bind)
+STUB(listen)
+STUB(accept)
+STUB(setsockopt)
+STUB(poll)
+STUB(recv)
+STUB(send)
+STUB(mprotect)
+STUB(sysconf)
+STUB(strstr)
+STUB(__errno_location)
 #endif
 
 #ifdef STUB_LIBDL
