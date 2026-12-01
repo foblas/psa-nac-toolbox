@@ -956,6 +956,20 @@ def test_navturn():
             p.wait(5)
 
 
+def test_media():
+    with tempfile.TemporaryDirectory() as www:
+        p, port = start(www, "-s", "", "-A", "", "-M")
+        try:
+            got = api(port, "media.json")
+            aa = ((got or {}).get("data") or {}).get("androidAuto") or {}
+            check(got and got.get("ok") is True and got["data"].get("source") is None and
+                  aa.get("connectionState") is None and aa.get("song") is None and aa.get("playing") is None,
+                  f"-M: answered by the NAC, nothing known: {got}")
+        finally:
+            p.terminate()
+            p.wait(5)
+
+
 def test_cluster_sender():
     with tempfile.TemporaryDirectory() as www:
         sock, conf, sink = (os.path.join(www, n) for n in ("aanav.sock", "aanav.conf", "sink"))
@@ -1079,6 +1093,7 @@ test_bridge_down_is_remembered()
 test_large_relay()
 test_navigation()
 test_navturn()
+test_media()
 test_cluster_sender()
 if failures:
     print(f"{len(failures)} appserver test(s) failed")

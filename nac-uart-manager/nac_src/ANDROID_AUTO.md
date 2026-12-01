@@ -755,6 +755,77 @@ failure, so it isn't affected.
 (the distance is always sent as metres; the NAC's own export has imperial
 encoders for cars set to miles).
 
+## Media: the active source and Android Auto's track (2026-12-01)
+
+The web app took the radio for the source while Android Auto played, as the
+MATT does. Two of the NAC's own services say what really plays; both are on
+the system bus, so nac-appserver listens to them without a hook.
+
+**Bench capture** (`dbus-monitor --system`, radio → Android Auto music → radio):
+
+- **The audio manager** (GENIVI, `com.contiautomotive.Multimedia.AudioManager`,
+  `/com/contiautomotive/Multimedia/AudioManager`,
+  `org.genivi.audiomanager.CommandInterface`). `GetListMainSources`
+  (`na(qs(nn)q)`: result, then id, name, availability, class),
+  `GetListMainSinks` (`na(qs(nn)nnq)`) and `GetListMainConnections`
+  (`na(qqqnn)`: id, source, sink, delay, state). Sources seen: 1 `SRC_RADIO`,
+  39 `SRC_AAP_MEDIA`, 48/49 USB, 50 `SRC_BT_STREAMING_STEREO`, 51 iPod,
+  53 `SRC_ML_MEDIA`, 54 `SRC_INTERNET_STEREO`; sinks 1 `SINK_MAIN_INTERN`
+  (the speakers), 16 `SINK_SOUNDGEN_MIX` (beeps). A switch is
+  `NewMainConnection (qqqnn)` for the new source (state 1 connecting), then
+  `MainConnectionStateChanged qn` 3 and 4 (disconnecting, disconnected) and
+  `RemovedMainConnection q` for the old one, then state 2 (connected) for the
+  new one.
+- **The Android Auto service** (`com.contiautomotive.AAPService`):
+  `Media.newPlaybackMetadata` `ssssssuu` (device, song, album, artist, cover
+  art PNG under `/tmp/androidauto/media/`, playlist, duration in seconds,
+  rating; once per track), `Media.newPlaybackStatus` `sisubbb` (device, state
+  1 playing / 3 paused, the phone's app, position in seconds, shuffle, repeat,
+  repeat one; every second while playing),
+  `ResourceSynchronization.newAudioStatus` `siii` (device, stream 3 = media,
+  2, 1 active / 2 not) and `CEDevice.newConnectionState` `siii`.
+  MediaHMI's `sgnCurrentDeviceType` says 13 for Android Auto, 0 for the radio.
+
+**Built in:** `appserver/media.c` starts a thread with two bus connections
+(signals; calls). It asks the audio manager for the three lists (retrying
+every 5 s until it answers), then follows the two match rules (the AAPService
+sender; the audio manager's CommandInterface signals) and reconnects if the
+bus goes. Each body is read by its own signature; a bad list reply keeps what
+was known. `-M` turns it off (tests).
+
+`GET media.json`:
+
+```json
+{"ok":true,"data":{"source":{"id":39,"name":"SRC_AAP_MEDIA","androidAuto":true},
+ "androidAuto":{"connectionState":2,"audioActive":true,"playing":true,"state":1,
+  "app":"AIMP","positionSec":32,"shuffle":false,"repeat":false,"repeatOne":false,
+  "statusAgeMs":652,"song":"Ma Önről Álmodtam","artist":"Kredenc",
+  "album":"Lenn A Délibábos Hortobágyon","playlist":null,"durationSec":291,
+  "art":"/tmp/androidauto/media/AAP_IMG_1796105348.png","metadataAgeMs":17525}}}
+```
+
+`source` is what is connected (state 2) to the main sink; `androidAuto` is
+true for the `SRC_AAP*` sources. Unknown values are `null`. The track details
+are the service's latest, so after an appserver restart they come with the
+next track (the status within a second while playing); `statusAgeMs` and
+`metadataAgeMs` say how old they are.
+
+**Bench (2026-12-01):** with the radio, `source` was 1 `SRC_RADIO` and the
+Android Auto fields null; after switching to Android Auto music (AIMP), the
+reply above: source 39, playing, the position counting up, accents intact.
+At the next track ("Wake Me Up (Sax Version)", Avicii vs Syntheticsax) the
+reply followed with the new title and `art` path. The service writes each
+cover as a new `AAP_IMG_<n>.png` (256×256 RGB PNG, `rw-rw----` root) and
+deletes the earlier track's files; on a track change it first sent the app's
+placeholder (AIMP's logo, 1.4 kB, three times), then the real cover (63 kB),
+so `art` is the latest metadata's and a reader must fetch it before the next
+track removes it.
+Tests: `test_media` (the capture's signals, list replies, escaping, pause,
+junk), `test_media` in test_appserver.py (`-M`).
+
+**Still open:** using it in the web app (bridge repo); serving the cover art
+PNG.
+
 ## Reading the logs (DLT)
 
 The services log to `dlt-daemon` (TCP 3490), which keeps up to 10 MB while

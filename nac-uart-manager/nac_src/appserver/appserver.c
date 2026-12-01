@@ -20,6 +20,7 @@
  *       are in can_table/). GET navigation.json is the NAC's own too: Android
  *       Auto's turn-by-turn from the hook in the Android Auto service (nav.h),
  *       and GET navturn.json the phone's picture of the next turn (base64 PNG).
+ *       GET media.json: the source playing and Android Auto's track (media.h).
  *   /ws                                           relayed to the bridge frame by
  *       frame (Telecoding; relay()); a 1011 close when it can't be reached.
  *   /?refresh=1                                   checks the bridge now;
@@ -60,13 +61,14 @@
  * Usage: nac-appserver [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa]
  *                      [-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket]
  *                      [-A nav-socket] [-T turn-picture] [-K settings] [-y sink] [-E auto|bench|bluetooth-address] [-D port]
- *                      [-n] [-c] [-o] [-v] [-V]
+ *                      [-M] [-n] [-c] [-o] [-v] [-V]
  *   -D  also listen on all addresses at this port for PC tools: /ws speaks the bridge's
  *       diagnostic protocol over the ELM327 (PyPSADiag's Websocket mode; needs -E)
  *   -s  the spy device (default /dev/vuc_spy; "" = no car data)
  *   -S  the socket nac-vucspy reads the copies from (default SPY_SOCKET)
  *   -A  the socket the Android Auto hook sends turns to (default NAV_SOCKET; "" = none)
  *   -T  the hook's turn picture, for GET navturn.json (default NAV_IMAGE)
+ *   -M  no media listener: GET media.json then knows nothing (tests)
  *   -K  the settings file whose CLUSTER=1 shows the turns on the car's displays
  *       (default CLUSTER_CONF; "" = never; cluster.h)
  *   -y  write those setSignals calls to this file instead of sending them (tests)
@@ -97,6 +99,7 @@
 
 #include "frames.h"
 #include "nav.h"
+#include "media.h"
 #include "cluster.h"
 #include "elm327_api.h"
 #include "elm327_psa.h"
@@ -143,6 +146,7 @@ static const char *spy_path = "/dev/vuc_spy";
 static const char *spy_socket = SPY_SOCKET;
 static const char *nav_socket = NAV_SOCKET;
 static const char *nav_image = NAV_IMAGE;
+static int media_off;
 static const char *cluster_conf = CLUSTER_CONF;
 static const char *cluster_sink = NULL;
 static int interval = DEFAULT_INTERVAL;
@@ -706,6 +710,14 @@ static void api_call(struct conn *c, const char *path)
                                     mono_ms());
         ws_text(c->fd, frames ? frames : "{\"ok\":false,\"error\":\"no memory\"}");
         free(frames);
+        free(request);
+        ws_close(c, 1000, NULL);
+        return;
+    }
+    if (strstr(request, "\"media.json\"") && strstr(request, "\"GET\"")) {
+        char *media = media_reply(mono_ms());
+        ws_text(c->fd, media ? media : "{\"ok\":false,\"error\":\"no memory\"}");
+        free(media);
         free(request);
         ws_close(c, 1000, NULL);
         return;
@@ -1341,7 +1353,7 @@ int main(int argc, char **argv)
 {
     const char *address = DEFAULT_ADDRESS, *pidfile = DEFAULT_PIDFILE;
     int port = DEFAULT_PORT, opt, once = 0;
-    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:A:T:K:y:E:D:ncovV")) != -1) {
+    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:A:T:K:y:E:D:MncovV")) != -1) {
         switch (opt) {
         case 'l': address = optarg; break;
         case 'P': port = atoi(optarg); break;
@@ -1355,6 +1367,7 @@ int main(int argc, char **argv)
         case 'S': spy_socket = optarg; break;
         case 'A': nav_socket = optarg; break;
         case 'T': nav_image = optarg; break;
+        case 'M': media_off = 1; break;
         case 'K': cluster_conf = optarg; break;
         case 'y': cluster_sink = optarg; break;
         case 'E':
@@ -1432,6 +1445,8 @@ int main(int argc, char **argv)
     if (spy_path && *spy_path)
         spy_start(spy_path, spy_socket);
     nav_start(nav_socket);
+    if (!media_off)
+        media_start();
     if (nav_socket && *nav_socket)
         cluster_start(cluster_conf, cluster_sink);
     say("nac-appserver %s on %s:%d, www %s", VERSION, address, port, www);
