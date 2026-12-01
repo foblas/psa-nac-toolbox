@@ -47,6 +47,7 @@
 #include <unistd.h>
 
 #define LOG_FILE "/tmp/nac-aawifi-hook.log"
+#define SESSION_FILE "/tmp/nac-aawifi.session"   /* "1" while a wireless session runs, else "0" (for nac-aawifi daemon) */
 #define FIRST_SLOT (0x3c / 4)
 #define LAST_SLOT (0xa0 / 4)
 #define BULK_SLOT (0x70 / 4)      /* bulk transfer with a timeout (the transport's write) */
@@ -84,10 +85,24 @@ static void logf_(const char *fmt, ...)
         n = (int)sizeof line - 2;
     line[n++] = '\n';
     int fd = open(LOG_FILE, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0 && lseek(fd, 0, SEEK_END) > 512 * 1024) {  /* runs for good: keep it small */
+        close(fd);
+        fd = open(LOG_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    }
     if (fd >= 0) {
         if (write(fd, line, (size_t)n) < 0) {}
         close(fd);
     }
+}
+
+static void session_state(int on)
+{
+    int fd = open(SESSION_FILE ".new", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0)
+        return;
+    if (write(fd, on ? "1\n" : "0\n", 2) < 0) {}
+    close(fd);
+    rename(SESSION_FILE ".new", SESSION_FILE);
 }
 
 /* ---- the TCP side ------------------------------------------------------------ */
@@ -163,7 +178,7 @@ static int shown_in, shown_out;
 
 static void show(const char *dir, const unsigned char *b, int n, int *shown)
 {
-    if (*shown >= 4000)  /* every transfer while debugging, up to 4000 per direction */
+    if (*shown >= 4)  /* the start of each session (version exchange, TLS) */
         return;
     (*shown)++;
     char hex[3 * 16 + 1];
@@ -230,6 +245,7 @@ static int fake_call(int slot, int a, int b, int c, int d, int e, int f)
         if (fd >= 0)
             close(fd);
         logf_("session closed (device handle released): %llu bytes from the phone, %llu to it", bytes_in, bytes_out);
+        session_state(0);
         return 0;
     }
     logf_("slot 0x%x on the marker handle (%x %x %x %x %x %x): done", slot * 4, a, b, c, d, e, f);
@@ -328,6 +344,7 @@ int _ZN13NmeUSBLibAOAP9LaunchAOAEP10INmeUSBLibRK9NmeStringRKNS_13AccessoryInfoEP
     h[0] = lib;
     h[1] = MARKER;
     logf_("LaunchAOA: session on fd %d", fd);
+    session_state(1);
     return 0;
 }
 
@@ -355,6 +372,7 @@ __attribute__((constructor)) static void start(void)
     if (path && *path)
         fake_path = path;
     active = 1;
+    session_state(0);
     logf_("libnac-aawifi loaded (port %d, wireless path %s)", listen_port, fake_path);
     pthread_attr_t attr;
     pthread_t t;

@@ -10,6 +10,15 @@
  *       Accepts TCP connections on PORT and logs who connects and the first
  *       bytes they send (the phone's Android Auto stream), for SECONDS
  *       (default 300).
+ *   nac-aawifi daemon [CONF]
+ *       Wireless Android Auto for good (started by start.d/66-aawifi.sh;
+ *       settings in CONF, default /Data/mnt-wt/custom/etc/aawifi.conf): when
+ *       the phone opens the MIP port (the patched Bluetooth service), switches
+ *       the hotspot on and the NAC's Wi-Fi client off (aawifi-helper.sh), asks
+ *       the Android Auto service for a session on the wireless device path
+ *       (libnac-aawifi.so takes it from there) and does the handshake. When no
+ *       session runs and the phone is gone for IDLE seconds, puts the hotspot
+ *       and the client back. Logs to stdout.
  *
  * Messages on the Bluetooth channel: 2 bytes payload length, 2 bytes message
  * ID (both big-endian), then a protobuf payload. IDs: 1 WifiStartRequest,
@@ -18,15 +27,21 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "../dbusmon/wire.h"
 
 enum { WIFI_START_REQUEST = 1, WIFI_INFO_REQUEST, WIFI_INFO_RESPONSE, WIFI_VERSION_REQUEST,
        WIFI_VERSION_RESPONSE, WIFI_CONNECT_STATUS, WIFI_START_RESPONSE };
@@ -169,28 +184,17 @@ static int read_exact(int fd, unsigned char *p, size_t n, time_t deadline)
     return 0;
 }
 
-static int run_rfcomm(int argc, char **argv)
+/* The car's half of the handshake on tty. Returns 2 when the phone reported
+ * WifiConnectStatus (it joined the Wi-Fi), 1 when WifiInfoResponse went out,
+ * 0 when the phone never asked, -1 when the tty failed. */
+static int handshake(const char *tty, const char *ip, long port, const char *ssid, const char *key,
+                     const char *bssid, int seconds)
 {
-    if (argc < 8) {
-        fprintf(stderr, "usage: nac-aawifi rfcomm TTY IP PORT SSID KEYFILE BSSID [SECONDS]\n");
-        return 2;
-    }
-    const char *tty = argv[2], *ip = argv[3], *ssid = argv[5], *bssid = argv[7];
-    long port = atol(argv[4]);
-    int seconds = argc > 8 ? atoi(argv[8]) : 20;
-    char key[128] = "";
-    FILE *kf = fopen(argv[6], "r");
-    if (!kf || !fgets(key, sizeof key, kf)) {
-        fprintf(stderr, "can't read the key from %s\n", argv[6]);
-        return 1;
-    }
-    fclose(kf);
-    key[strcspn(key, "\r\n")] = 0;
-
     int fd = open(tty, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fd < 0) {
-        perror(tty);
-        return 1;
+        stamp();
+        printf("rfcomm: can't open %s (%s)\n", tty, strerror(errno));
+        return -1;
     }
     struct termios t;
     if (tcgetattr(fd, &t) == 0) {
@@ -203,13 +207,15 @@ static int run_rfcomm(int argc, char **argv)
     put_string(&start, 1, ip);
     put_uint(&start, 2, (unsigned long)port);
     if (send_message(fd, WIFI_START_REQUEST, &start) < 0) {
-        perror("write");
-        return 1;
+        stamp();
+        printf("rfcomm: write failed (%s)\n", strerror(errno));
+        close(fd);
+        return -1;
     }
 
     time_t deadline = time(NULL) + seconds;
-    int answered = 0;
-    for (;;) {
+    int result = 0;
+    while (result < 2) {
         unsigned char head[4], payload[1024];
         if (read_exact(fd, head, 4, deadline) < 0)
             break;
@@ -240,7 +246,7 @@ static int run_rfcomm(int argc, char **argv)
             put_string(&info, 3, bssid);
             put_uint(&info, 4, SECURITY_WPA2_PERSONAL);
             put_uint(&info, 5, ACCESS_POINT_DYNAMIC);
-            /* the key isn't printed: send_message prints the fields, so log a copy without it */
+            /* the key isn't printed: log a copy without it */
             struct buf shown = {.n = 0};
             put_string(&shown, 1, ssid);
             put_string(&shown, 2, "<key>");
@@ -254,16 +260,47 @@ static int run_rfcomm(int argc, char **argv)
             printf("\n");
             fflush(stdout);
             if (write_all(fd, head2, 4) < 0 || write_all(fd, info.d, info.n) < 0) {
-                perror("write");
+                stamp();
+                printf("rfcomm: write failed (%s)\n", strerror(errno));
                 break;
             }
-            answered = 1;
+            result = 1;
+        } else if (id == WIFI_CONNECT_STATUS && result == 1) {
+            result = 2;
         }
     }
     stamp();
-    printf("rfcomm: done (%s)\n", answered ? "WifiInfoResponse sent" : "no WifiInfoRequest");
+    printf("rfcomm: done (%s)\n", result == 2 ? "the phone joined the Wi-Fi" :
+                                  result == 1 ? "WifiInfoResponse sent" : "no WifiInfoRequest");
     close(fd);
-    return 0;
+    return result;
+}
+
+static int read_key(const char *path, char *key, size_t size)
+{
+    FILE *kf = fopen(path, "r");
+    if (!kf)
+        return -1;
+    int ok = fgets(key, (int)size, kf) != NULL;
+    fclose(kf);
+    if (!ok)
+        return -1;
+    key[strcspn(key, "\r\n")] = 0;
+    return key[0] ? 0 : -1;
+}
+
+static int run_rfcomm(int argc, char **argv)
+{
+    if (argc < 8) {
+        fprintf(stderr, "usage: nac-aawifi rfcomm TTY IP PORT SSID KEYFILE BSSID [SECONDS]\n");
+        return 2;
+    }
+    char key[128];
+    if (read_key(argv[6], key, sizeof key) < 0) {
+        fprintf(stderr, "can't read the key from %s\n", argv[6]);
+        return 1;
+    }
+    return handshake(argv[2], argv[3], atol(argv[4]), argv[5], key, argv[7], argc > 8 ? atoi(argv[8]) : 20) < 0;
 }
 
 /* ---- the TCP side ------------------------------------------------------------ */
@@ -326,6 +363,285 @@ static int run_listen(int argc, char **argv)
     return 0;
 }
 
+/* ---- the daemon ------------------------------------------------------------------ */
+
+#define DEFAULT_CONF "/Data/mnt-wt/custom/etc/aawifi.conf"
+#define SESSION_FILE "/tmp/nac-aawifi.session"  /* written by libnac-aawifi.so */
+#define WIRELESS_URL "usb:///dev/bus/usb/999/001" /* the hook's made-up device path */
+#define BT "com.contiautomotive.Bluetooth.MgrService"
+#define MIP_PATH "/com/contiautomotive/serial/spp/local/MIP"
+#define SERIAL_DEVICE "com.contiautomotive.Serial.Device"
+#define AAP "com.contiautomotive.AAPService"
+#define AAP_PATH "/com/contiautomotive/AAPService"
+#define AAP_DEVICE "com.contiautomotive.AAPService.CEDevice"
+
+struct settings {
+    char ssid[64], key_file[256], helper[256];
+    int port, client_off, idle;
+};
+
+/* KEY=value lines; " #" starts a comment; the last one wins */
+static void read_settings(const char *path, struct settings *st)
+{
+    snprintf(st->ssid, sizeof st->ssid, "NAC-AndroidAuto");
+    snprintf(st->key_file, sizeof st->key_file, "/Data/mnt-wt/custom/etc/aawifi.key");
+    snprintf(st->helper, sizeof st->helper, "/Data/mnt-wt/custom/bin/aawifi-helper.sh");
+    st->port = 5288;
+    st->client_off = 1;
+    st->idle = 120;
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return;
+    char line[512];
+    while (fgets(line, sizeof line, f)) {
+        char *c = strstr(line, " #");
+        if (c)
+            *c = 0;
+        line[strcspn(line, "\r\n")] = 0;
+        char *eq = strchr(line, '=');
+        if (!eq || line[0] == '#')
+            continue;
+        *eq = 0;
+        char *k = line, *v = eq + 1;
+        while (*k == ' ' || *k == '\t') k++;
+        for (char *e = k + strlen(k); e > k && (e[-1] == ' ' || e[-1] == '\t'); ) *--e = 0;
+        while (*v == ' ' || *v == '\t') v++;
+        for (char *e = v + strlen(v); e > v && (e[-1] == ' ' || e[-1] == '\t'); ) *--e = 0;
+        if (!strcmp(k, "SSID") && *v)
+            snprintf(st->ssid, sizeof st->ssid, "%s", v);
+        else if (!strcmp(k, "KEY_FILE") && *v)
+            snprintf(st->key_file, sizeof st->key_file, "%s", v);
+        else if (!strcmp(k, "PORT") && atoi(v) > 0)
+            st->port = atoi(v);
+        else if (!strcmp(k, "CLIENT_OFF"))
+            st->client_off = atoi(v) != 0;
+        else if (!strcmp(k, "IDLE") && atoi(v) >= 10)
+            st->idle = atoi(v);
+    }
+    fclose(f);
+}
+
+static int session_running(void)
+{
+    char b[4] = "";
+    FILE *f = fopen(SESSION_FILE, "r");
+    if (!f)
+        return 0;
+    int ok = fgets(b, sizeof b, f) != NULL;
+    fclose(f);
+    return ok && b[0] == '1';
+}
+
+/* The MIP port's status (1 connected, 0 not) or -1 when the call failed */
+static int mip_status(struct dbus_bus *bus)
+{
+    struct dbus_message m;
+    if (dbus_call(bus, BT, MIP_PATH, SERIAL_DEVICE, "GetStatus", NULL, NULL, &m) < 0)
+        return -1;
+    int on = dbus_u32(&m.body) != 0;
+    int bad = m.body.bad;
+    dbus_free(&m);
+    return bad ? -1 : on;
+}
+
+static int mip_pty(struct dbus_bus *bus, char *pty, size_t size)
+{
+    struct dbus_message m;
+    if (dbus_call(bus, BT, MIP_PATH, SERIAL_DEVICE, "GetName", NULL, NULL, &m) < 0)
+        return -1;
+    const char *n = dbus_string(&m.body);
+    snprintf(pty, size, "%s", n && !m.body.bad ? n : "");
+    dbus_free(&m);
+    return pty[0] ? 0 : -1;
+}
+
+/* CEDevice.connect(WIRELESS_URL, 1): the service starts its session, and the
+ * hook's LaunchAOA waits up to 20 s for the phone's TCP connection */
+static void start_session(struct dbus_bus *bus)
+{
+    struct dbus_buffer body = {0};
+    dbus_put_string(&body, WIRELESS_URL);
+    dbus_put_u32(&body, 1);
+    struct dbus_message m;
+    if (dbus_call(bus, AAP, AAP_PATH, AAP_DEVICE, "connect", "si", &body, &m) < 0) {
+        stamp();
+        printf("daemon: CEDevice.connect failed\n");
+        return;
+    }
+    int rc = (int)dbus_u32(&m.body);
+    const char *id = dbus_string(&m.body);
+    stamp();
+    printf("daemon: CEDevice.connect(%s): %d %s\n", WIRELESS_URL, rc, id && !m.body.bad ? id : "");
+    dbus_free(&m);
+}
+
+static int interface_address(const char *ifname, char *ip, size_t size)
+{
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0)
+        return -1;
+    struct ifreq r;
+    memset(&r, 0, sizeof r);
+    snprintf(r.ifr_name, sizeof r.ifr_name, "%s", ifname);
+    int rc = ioctl(s, SIOCGIFADDR, &r);
+    close(s);
+    if (rc < 0)
+        return -1;
+    snprintf(ip, size, "%s", inet_ntoa(((struct sockaddr_in *)&r.ifr_addr)->sin_addr));
+    return 0;
+}
+
+static void read_line(const char *path, char *out, size_t size)
+{
+    out[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (f) {
+        if (fgets(out, (int)size, f))
+            out[strcspn(out, "\r\n")] = 0;
+        fclose(f);
+    }
+}
+
+static int helper(const struct settings *st, const char *what)
+{
+    char cmd[640];
+    snprintf(cmd, sizeof cmd, "sh %s %s '%s' '%s'", st->helper, what, st->ssid, st->key_file);
+    int rc = system(cmd);
+    rc = rc == -1 ? -1 : WEXITSTATUS(rc);
+    stamp();
+    printf("daemon: helper %s: %d\n", what, rc);
+    return rc;
+}
+
+static volatile sig_atomic_t stopping;
+static void on_signal(int sig) { (void)sig; stopping = 1; }
+
+static int run_daemon(int argc, char **argv)
+{
+    const char *conf = argc > 2 ? argv[2] : DEFAULT_CONF;
+    struct settings st;
+    read_settings(conf, &st);
+    signal(SIGTERM, on_signal);
+    signal(SIGINT, on_signal);
+    signal(SIGPIPE, SIG_IGN);
+    stamp();
+    printf("daemon: ssid %s, port %d, client off %d, idle %d s\n", st.ssid, st.port, st.client_off, st.idle);
+
+    struct dbus_bus bus = {.fd = -1};
+    int ap_on = 0, client_off = 0, last = 0, warned = 0;
+    time_t activity = 0;
+    while (!stopping) {
+        if (bus.fd < 0 && dbus_open(&bus) < 0) {
+            sleep(5);
+            continue;
+        }
+        int status = mip_status(&bus);
+        if (status < 0) {
+            if (!warned) {
+                stamp();
+                printf("daemon: no MIP port (Bluetooth patch not active, or Bluetooth restarting); retrying\n");
+                warned = 1;
+            }
+            dbus_close(&bus);
+            bus.fd = -1;
+            status = 0;  /* the idle clean-up below still runs: Bluetooth may be off for good */
+            sleep(9);
+        } else if (warned) {
+            stamp();
+            printf("daemon: MIP port found\n");
+            warned = 0;
+        }
+        int session = session_running();
+        time_t now = time(NULL);
+        if (status || session)
+            activity = now;
+
+        if (status && !last && !session && bus.fd >= 0) {
+            stamp();
+            printf("daemon: the phone opened MIP\n");
+            char key[128], ip[32] = "", bssid[32] = "", pty[64];
+            if (read_key(st.key_file, key, sizeof key) < 0) {
+                stamp();
+                printf("daemon: no key in %s\n", st.key_file);
+            } else {
+                if (!ap_on) {
+                    if (helper(&st, "ap-on") == 0)
+                        ap_on = 1;
+                    else
+                        helper(&st, "ap-off");
+                }
+                if (ap_on && st.client_off && !client_off && helper(&st, "client-off") == 0)
+                    client_off = 1;
+                if (ap_on && interface_address("unifi1", ip, sizeof ip) == 0 && mip_pty(&bus, pty, sizeof pty) == 0) {
+                    read_line("/sys/class/net/unifi1/address", bssid, sizeof bssid);
+                    start_session(&bus);
+                    handshake(pty, ip, st.port, st.ssid, key, bssid, 15);
+                }
+            }
+            memset(key, 0, sizeof key);
+            activity = time(NULL);
+            status = mip_status(&bus);
+        }
+        last = status > 0;
+
+        if (ap_on && !session && !last && now - activity > st.idle) {
+            stamp();
+            printf("daemon: no phone and no session for %d s: hotspot off\n", st.idle);
+            helper(&st, "ap-off");
+            ap_on = 0;
+            if (client_off) {
+                helper(&st, "client-on");
+                client_off = 0;
+            }
+        }
+        sleep(1);
+    }
+    if (ap_on)
+        helper(&st, "ap-off");
+    if (client_off)
+        helper(&st, "client-on");
+    stamp();
+    printf("daemon: stopped\n");
+    return 0;
+}
+
+/* ---- the Bluetooth patch ---------------------------------------------------- */
+
+/* patch-spp IN OUT: a copy of libbt-spp.so.1.0 that serves Android Auto's
+ * wireless UUID: the fixed SDP record of the (unused) "MIP" port gets the
+ * UUID 4de17a00-52cb-11e6-bdf4-0800200c9a66, and port "PSA" becomes "MIP".
+ * Only for the library it was made for (127044 bytes, the bytes it replaces
+ * checked); 66-aawifi.sh checks the SHA-256 of both files too. */
+static int run_patch_spp(int argc, char **argv)
+{
+    static const unsigned char old_uuid[16] = {0x3d, 0x92, 0xd6, 0x40, 0xad, 0x7f, 0x11, 0xe0,
+                                               0xb7, 0x80, 0x00, 0x02, 0xa5, 0xd5, 0xc5, 0x1b};
+    static const unsigned char aa_uuid[16] = {0x4d, 0xe1, 0x7a, 0x00, 0x52, 0xcb, 0x11, 0xe6,
+                                              0xbd, 0xf4, 0x08, 0x00, 0x20, 0x0c, 0x9a, 0x66};
+    enum { SIZE = 127044, UUID_AT = 0x19efe, NAME_AT = 0x1d3a8 };
+    if (argc < 4) {
+        fprintf(stderr, "usage: nac-aawifi patch-spp IN OUT\n");
+        return 2;
+    }
+    static unsigned char d[SIZE + 1];
+    FILE *f = fopen(argv[2], "rb");
+    size_t n = f ? fread(d, 1, sizeof d, f) : 0;
+    if (f)
+        fclose(f);
+    if (n != SIZE || memcmp(d + UUID_AT, old_uuid, 16) || memcmp(d + NAME_AT, "PSA", 4)) {
+        fprintf(stderr, "patch-spp: %s isn't the library this patch is for\n", argv[2]);
+        return 1;
+    }
+    memcpy(d + UUID_AT, aa_uuid, 16);
+    memcpy(d + NAME_AT, "MIP", 4);
+    f = fopen(argv[3], "wb");
+    if (!f || fwrite(d, 1, SIZE, f) != SIZE || fclose(f) != 0) {
+        fprintf(stderr, "patch-spp: can't write %s\n", argv[3]);
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -333,7 +649,12 @@ int main(int argc, char **argv)
         return run_rfcomm(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "listen"))
         return run_listen(argc, argv);
+    if (argc > 1 && !strcmp(argv[1], "daemon"))
+        return run_daemon(argc, argv);
+    if (argc > 1 && !strcmp(argv[1], "patch-spp"))
+        return run_patch_spp(argc, argv);
     fprintf(stderr, "usage: nac-aawifi rfcomm TTY IP PORT SSID KEYFILE BSSID [SECONDS]\n"
-                    "       nac-aawifi listen PORT [SECONDS]\n");
+                    "       nac-aawifi listen PORT [SECONDS]\n"
+                    "       nac-aawifi daemon [CONF]\n");
     return 2;
 }

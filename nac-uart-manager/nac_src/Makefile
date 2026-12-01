@@ -51,8 +51,8 @@ $(OUT)/nac-vucspy: vucspy/vucspy.c | $(OUT)
 	$(CC) $(NAC_CFLAGS) -o $@ $<
 	$(STRIP) $@
 
-$(OUT)/nac-aawifi: aawifi/aawifi.c | $(OUT)
-	$(CC) $(NAC_CFLAGS) -o $@ $<
+$(OUT)/nac-aawifi: aawifi/aawifi.c dbusmon/wire.c dbusmon/wire.h | $(OUT)
+	$(CC) $(NAC_CFLAGS) -o $@ aawifi/aawifi.c dbusmon/wire.c
 	$(STRIP) $@
 
 $(OUT)/nac-dbusmon: dbusmon/dbusmon.c dbusmon/wire.c dbusmon/wire.h | $(OUT)

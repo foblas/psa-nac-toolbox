@@ -384,3 +384,32 @@ stopped. The hook also loads only in the service itself now
 3. **Transport:** map `NmeAndroidAutoUSBTransport` (Ghidra) and hook it onto
    a TCP socket; test first with a USB-connected phone forwarded over TCP.
 4. **Session start** without a USB attach.
+
+### Automatic (2026-12-01, bench-tested; NAC manager tasks still to do)
+
+- `etc/aawifi.conf` (`WIRELESS`, `SSID`, `CLIENT_OFF`, `IDLE`, `PORT`), key in
+  `etc/aawifi.key` (made once, 0600).
+- `start.d/65-aanav.sh` adds `libnac-aawifi.so` and `AAWIFI_PORT` to the
+  Android Auto service's one drop-in when `WIRELESS=1` (same stay-up check).
+- `start.d/66-aawifi.sh`: `nac-aawifi patch-spp` makes the patched
+  `libbt-spp.so.1.0` in `/run` from the NAC's own (SHA-256 checked before and
+  after; busybox `dd` here has no `conv=notrunc`), bind-mounts it, restarts
+  Bluetooth (stop it before unmounting: the mapped library is "busy"), checks
+  the MIP port, undoes it on failure; firewall for `unifi1` (each rule once;
+  `wifimgr` adds 4 FORWARD rules of its own); runs `nac-aawifi daemon` under
+  a restart loop. `WIRELESS=0` undoes all of it.
+- `nac-aawifi daemon`: on the phone opening MIP: `aawifi-helper.sh ap-on`
+  (hotspot with SSID/key via a config bind-mounted in `/run`), `client-off`
+  (ConnMan) if `CLIENT_OFF=1`, `CEDevice.connect`, the handshake; after
+  `IDLE` s without phone or session: `ap-off`, `client-on`. Session state from
+  the hook in `/tmp/nac-aawifi.session`.
+- Bench: on/off both clean; after a real reboot (`/sbin/reboot` needs
+  `DBUS_SYSTEM_BUS_ADDRESS`, as the manager's reboot task sets) everything
+  came back and the phone joined 11 s after the scripts ran; Android Auto on
+  the screen with no script. Wired Android Auto with both hooks loaded works
+  (hook log: "LaunchAOA(/dev/bus/usb/001/010): a real device, passed on");
+  while a wireless session runs, a cable is ignored. With `CLIENT_OFF=1` the
+  phone keeps the client off as long as it keeps retrying (its Bluetooth
+  turns itself back on): the bench NAC is set to `CLIENT_OFF=0` for SSH.
+- To do: NAC manager tasks (install/settings/remove, `usbupdate.py`,
+  `tools/build_nac.py` INSTALL), tests, a long run with `CLIENT_OFF=1`.

@@ -41,6 +41,7 @@ STUB(sysconf)
 STUB(strstr)
 STUB(__errno_location)
 STUB(ioctl)
+STUB(lseek)
 STUB(sleep)
 #endif
 
