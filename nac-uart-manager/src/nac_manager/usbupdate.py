@@ -35,6 +35,10 @@ APPS: dict[str, list[str]] = {
     "appserver": ["bin/nac-appserver", "bin/nac-urlpsa", "start.d/60-appserver.sh"],
     "topswipe": ["bin/nac-topswipe", "start.d/70-topswipe.sh", "etc/topswipe.conf"],
     "aanav": ["bin/libnac-aanav.so", "bin/nac-aanavmon", "start.d/65-aanav.sh", "etc/aanav.conf"],
+    # wireless Android Auto: its hook is loaded by start.d/65-aanav.sh, which belongs to
+    # "aanav" (one app per file): a stick install needs the aanav package too
+    "aawifi": ["bin/libnac-aawifi.so", "bin/nac-aawifi", "bin/aawifi-helper.sh", "start.d/66-aawifi.sh",
+               "etc/aawifi.conf"],
 }
 
 # The version recorded for an app the manager installed: not a number, so any

@@ -44,7 +44,7 @@ setting() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([01]\).*/\1/p" "
 number() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p" "$2" 2>/dev/null | tail -n 1; }
 
 pid_of_service() { pidof conn_AndroidAutoProjection.out | cut -d' ' -f1; }
-# every library of $libs mapped (empty $libs: none of ours mapped)
+# every library of $libs (separated by spaces) mapped (empty $libs: none of ours mapped)
 hooked() {
   p=$(pid_of_service)
   [ -n "$p" ] || return 1
@@ -52,8 +52,8 @@ hooked() {
     grep -qE "libnac-aanav|libnac-aawifi" "$PROC/$p/maps" 2>/dev/null
     return $?
   fi
-  for l in $(echo "$libs" | tr ':' ' '); do
-    grep -q "$l" "$PROC/$p/maps" 2>/dev/null || return 1
+  for l in $libs; do
+    grep -q "${l##*/}" "$PROC/$p/maps" 2>/dev/null || return 1
   done
   return 0
 }
@@ -76,16 +76,16 @@ if [ "$ENABLED" = 1 ]; then
   fi
 fi
 if [ "$WIRELESS" = 1 ] && [ -f "$AW" ]; then
-  libs="$libs${libs:+:}$AW"
+  libs="$libs${libs:+ }$AW"   # a list with spaces; LD_PRELOAD gets it with ':'
 fi
 if [ -n "$libs" ]; then
-  sum=$(sha256sum $(echo "$libs" | tr ':' ' ') | cut -d' ' -f1 | tr '\n' ' ')
+  sum=$(for l in $libs; do sha256sum "$l" | cut -d' ' -f1; done | tr '\n' ' ')
   if [ -f "$FAILED" ] && [ "$(cat "$FAILED")" = "$sum" ]; then
     off="off: the Android Auto service didn't stay up with this build of the hook (see $FAILED)"
     libs=""
   else
     want="[Service]
-Environment=LD_PRELOAD=$libs"
+Environment=LD_PRELOAD=$(echo $libs | tr ' ' ':')"
     if [ "$ENABLED" = 1 ] && [ -f "$L" ]; then
       [ "$START" = 1 ] && want="$want
 Environment=NAC_AANAV_START=1"

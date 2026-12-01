@@ -411,5 +411,22 @@ stopped. The hook also loads only in the service itself now
   while a wireless session runs, a cable is ignored. With `CLIENT_OFF=1` the
   phone keeps the client off as long as it keeps retrying (its Bluetooth
   turns itself back on): the bench NAC is set to `CLIENT_OFF=0` for SSH.
-- To do: NAC manager tasks (install/settings/remove, `usbupdate.py`,
-  `tools/build_nac.py` INSTALL), tests, a long run with `CLIENT_OFF=1`.
+- **NAC manager:** Tasks > Custom > "Wireless Android Auto: install /
+  settings / remove" (`nac_manager/aawifi.py`, `actions/aawifi.py`). Install
+  copies the hook, daemon, helper, `66-aawifi.sh` and `65-aanav.sh` (shared
+  with turn-by-turn) and writes the defaults (`WIRELESS=0`) if there are
+  none; settings writes `aawifi.conf` and runs 65 then 66, then checks the
+  NAC (patch mounted, daemon, hook) matches; remove runs 66 with
+  `WIRELESS=0`, deletes the files (settings and key kept unless asked) and
+  runs 65 again. Turn-by-turn's remove keeps `65-aanav.sh` while
+  `libnac-aawifi.so` is installed (it re-runs it instead). USB sticks: app
+  `aawifi` (`65-aanav.sh` belongs to `aanav`, so a stick install needs that
+  package too; `bin/*.sh` count as scripts for the packager). Tests:
+  `tests/test_aawifi.py` (settings, commands, 65 with the wireless hook run
+  in a local sh, the patch constants, the tasks). Bench (2026-12-01): install,
+  settings off/on, remove and install again through the manager actions, each
+  verified against the NAC's state.
+- In `65-aanav.sh` the library list is space-separated (`LD_PRELOAD` gets it
+  with ':'), and "hooked" matches each library's file name in the maps.
+- To do: a long run with `CLIENT_OFF=1`; the daemon keeps the client off while
+  the phone keeps retrying over Bluetooth (right in a car, odd on a bench).

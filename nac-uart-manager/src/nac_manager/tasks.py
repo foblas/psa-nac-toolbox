@@ -20,6 +20,8 @@ from nac_manager.actions.backup import GROUP_PARAM_INFO, OUT_PARAM, USB_PARAM
 from nac_manager.actions.topswipe import SETTING_PARAMS, load_settings_values
 from nac_manager.actions.aanav import SETTING_PARAMS as AANAV_PARAMS
 from nac_manager.actions.aanav import load_settings_values as load_aanav_values
+from nac_manager.actions.aawifi import SETTING_PARAMS as AAWIFI_PARAMS
+from nac_manager.actions.aawifi import load_settings_values as load_aawifi_values
 from nac_manager.actions.appserver import INSTALL_PARAMS as APPSERVER_INSTALL_PARAMS
 from nac_manager.actions.appserver import REMOVE_PARAMS as APPSERVER_REMOVE_PARAMS
 from nac_manager.actions.appserver import ELM327_PARAMS, load_elm327_values
@@ -424,6 +426,55 @@ TASKS: list[Task] = [
         params=[ActionParam("keep_settings", "Keep the settings file", type="bool", required=False,
                             default=True)],
         steps=[TaskStep("aanav_remove", "Take out and delete",
+                        params=lambda v: {"keep_settings": v.get("keep_settings", True)})],
+    ),
+    Task(
+        id="aawifi_install",
+        name="Wireless Android Auto: install",
+        category="Custom",
+        description=(
+            "Lets the phone use the NAC's Android Auto over the NAC's Wi-Fi instead of a USB cable "
+            "(see nac_src/AA_WIRELESS.md). Copies libnac-aawifi.so (a hook for the NAC's Android Auto "
+            "service), nac-aawifi (the daemon) and aawifi-helper.sh, with the start-up scripts "
+            "66-aawifi.sh and 65-aanav.sh (shared with turn-by-turn), and writes the default settings "
+            "(off) if there are none. Switch it on in the settings. When on: at every boot a patched "
+            "copy of the NAC's Bluetooth serial-port library is made in /run and mounted over the "
+            "original (only for the firmware it was made for), so Bluetooth offers Android Auto's "
+            "wireless service; when the paired phone asks, the daemon turns on the NAC's hotspot with "
+            "its own name and key, tells the phone, and starts the session. Nothing on the root "
+            "filesystem changes. Needs SSH."
+        ),
+        steps=[TaskStep("aawifi_install", "Install and apply")],
+    ),
+    Task(
+        id="aawifi_settings",
+        name="Wireless Android Auto: settings",
+        category="Custom",
+        description=(
+            "Switch wireless Android Auto on or off and set it up: writes "
+            "/Data/mnt-wt/custom/etc/aawifi.conf and applies it (Bluetooth and the Android Auto "
+            "service restart only when this changes what they run; a connected phone reconnects). "
+            "The phone pairs with the NAC over Bluetooth as usual; pair again once after switching "
+            "on, so it sees the new service. CLIENT_OFF disconnects the NAC's own Wi-Fi client "
+            "while a phone uses the hotspot: they share one radio and the client's scans stall the "
+            "session. On a bench reached over that Wi-Fi this cuts SSH while the phone is connected "
+            "(set it to 0 there). Saving also retries a Bluetooth patch that was undone after "
+            "Bluetooth failed with it. The form is filled from the NAC's settings."
+        ),
+        params=list(AAWIFI_PARAMS),
+        load_values=load_aawifi_values,
+        steps=[TaskStep("aawifi_settings", "Write the settings and apply",
+                        params=lambda v: {p.name: v[p.name] for p in AAWIFI_PARAMS})],
+    ),
+    Task(
+        id="aawifi_remove",
+        name="Wireless Android Auto: remove",
+        category="Custom",
+        description=("Switch wireless Android Auto off (the Bluetooth patch, firewall rules, daemon "
+                     "and hook) and delete its files. 65-aanav.sh stays for turn-by-turn."),
+        params=[ActionParam("keep_settings", "Keep the settings file and the hotspot key", type="bool",
+                            required=False, default=True)],
+        steps=[TaskStep("aawifi_remove", "Switch off and delete",
                         params=lambda v: {"keep_settings": v.get("keep_settings", True)})],
     ),
     Task(

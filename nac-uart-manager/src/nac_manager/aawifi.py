@@ -1,0 +1,200 @@
+"""Wireless Android Auto: the phone connects to the NAC's Android Auto over the
+NAC's Wi-Fi instead of a USB cable (nac_src/aawifi/, nac_src/AA_WIRELESS.md).
+This module knows the settings file and the commands to install, apply and
+remove it.
+
+On the NAC:
+    /Data/mnt-wt/custom/bin/libnac-aawifi.so    the hook in the Android Auto service (LD_PRELOAD,
+                                                loaded by start.d/65-aanav.sh next to libnac-aanav.so)
+    /Data/mnt-wt/custom/bin/nac-aawifi          the daemon (handshake, hotspot, session) and the
+                                                Bluetooth patcher
+    /Data/mnt-wt/custom/bin/aawifi-helper.sh    hotspot on/off, the Wi-Fi client off/on
+    /Data/mnt-wt/custom/start.d/65-aanav.sh     the Android Auto service's drop-in (shared with
+                                                turn-by-turn)
+    /Data/mnt-wt/custom/start.d/66-aawifi.sh    the Bluetooth patch, firewall, daemon at every boot
+    /Data/mnt-wt/custom/etc/aawifi.conf         the settings
+    /Data/mnt-wt/custom/etc/aawifi.key          the hotspot's key (made once, 0600)
+    /Data/mnt-wt/custom/etc/aawifi.failed       Bluetooth didn't come back with the patch
+    /tmp/nac-aawifi.state                       66-aawifi.sh's last result
+    /tmp/nac-aawifi.log                         the daemon's log
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from nac_manager.shell.quoting import shell_quote
+
+CUSTOM = "/Data/mnt-wt/custom"
+LIB = f"{CUSTOM}/bin/libnac-aawifi.so"
+DAEMON = f"{CUSTOM}/bin/nac-aawifi"
+HELPER = f"{CUSTOM}/bin/aawifi-helper.sh"
+AANAV_START = f"{CUSTOM}/start.d/65-aanav.sh"
+START = f"{CUSTOM}/start.d/66-aawifi.sh"
+CONF = f"{CUSTOM}/etc/aawifi.conf"
+KEY = f"{CUSTOM}/etc/aawifi.key"
+FAILED = f"{CUSTOM}/etc/aawifi.failed"
+STATE = "/tmp/nac-aawifi.state"
+LOG = "/tmp/nac-aawifi.log"
+AANAV_LOG = "/tmp/nac-custom/65-aanav.log"
+START_LOG = "/tmp/nac-custom/66-aawifi.log"
+SPP = "/usr/lib/libbt-spp.so.1.0"
+
+HELP = {
+    "WIRELESS": "1 = offer wireless Android Auto (the phone pairs over Bluetooth as usual)",
+    "SSID": "the hotspot's name while a phone uses it (the NAC's own hotspot settings stay)",
+    "CLIENT_OFF": "1 = disconnect the NAC's Wi-Fi client during a session (it shares the radio)",
+    "IDLE": "seconds without a phone or session before the hotspot goes off again",
+    "PORT": "TCP port the phone connects to",
+}
+KEYS = tuple(HELP)
+SSID_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
+
+
+@dataclass
+class AawifiSettings:
+    WIRELESS: int = 0
+    SSID: str = "NAC-AndroidAuto"
+    CLIENT_OFF: int = 1
+    IDLE: int = 120
+    PORT: int = 5288
+
+    def errors(self) -> dict[str, str]:
+        errs: dict[str, str] = {}
+        for key in ("WIRELESS", "CLIENT_OFF"):
+            if getattr(self, key) not in (0, 1):
+                errs[key] = "0 or 1"
+        if not SSID_RE.match(self.SSID):
+            errs["SSID"] = "1-32 characters: letters, digits, '.', '_' or '-'"
+        if not 10 <= self.IDLE <= 3600:
+            errs["IDLE"] = "10 to 3600 seconds"
+        if not 1024 <= self.PORT <= 65535:
+            errs["PORT"] = "1024 to 65535"
+        return errs
+
+
+def render_conf(s: AawifiSettings) -> bytes:
+    lines = [
+        "# Wireless Android Auto: the phone connects over the NAC's Wi-Fi instead of a USB cable.",
+        "# Applied at every boot by start.d/65-aanav.sh (the hook in the Android Auto service) and",
+        "# start.d/66-aawifi.sh (Bluetooth, firewall, nac-aawifi daemon). To apply a change now:",
+        "#   sh /Data/mnt-wt/custom/start.d/65-aanav.sh; sh /Data/mnt-wt/custom/start.d/66-aawifi.sh",
+        "# Written by nac-uart-manager (Tasks > Wireless Android Auto: settings); edits by hand are fine.",
+        "# The hotspot's key is in etc/aawifi.key (made once; delete it for a new one).",
+        "",
+    ]
+    for key in KEYS:
+        line = f"{key}={getattr(s, key)}"
+        lines.append(f"{line:<18} # {HELP[key]}")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def parse_conf(text: str) -> AawifiSettings:
+    """Read the file as the scripts and the daemon do: KEY=value, a '#' after a
+    blank starts a comment, the last one wins, invalid values keep the default."""
+    s = AawifiSettings()
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        for i in range(1, len(line)):
+            if line[i] == "#" and line[i - 1] in " \t":
+                line = line[:i]
+                break
+        key, value = (x.strip() for x in line.split("=", 1))
+        if key in ("WIRELESS", "CLIENT_OFF") and value[:1] in ("0", "1"):
+            setattr(s, key, int(value[0]))
+        elif key == "SSID" and SSID_RE.match(value):
+            s.SSID = value
+        elif key in ("IDLE", "PORT") and value.isdigit():
+            setattr(s, key, int(value))
+    return s
+
+
+@dataclass
+class AawifiStatus:
+    installed: bool = False       # the daemon and the hook are there
+    script: bool = False          # 66-aawifi.sh is there
+    patched: bool = False         # the Bluetooth library is the patched one (mounted)
+    daemon_pid: str = ""
+    hooked_pid: str = ""          # the Android Auto service's pid, if it has the wireless hook
+    session: bool = False         # a wireless session runs
+    failed: bool = False          # Bluetooth didn't come back with the patch
+    state: str = ""               # 66-aawifi.sh's last result
+
+
+# --- commands run on the NAC ---------------------------------------------------------
+
+def read_conf_command() -> str:
+    """Prints the settings file after an AW_CONF marker, or AW_NO_CONF."""
+    c = shell_quote(CONF)
+    return f"if [ -f {c} ]; then echo AW_CONF; cat {c}; else echo AW_NO_CONF; fi"
+
+
+def parse_read_conf(output: str) -> AawifiSettings | None:
+    lines = [line.rstrip() for line in output.splitlines()]
+    if "AW_CONF" not in lines:
+        return None
+    return parse_conf("\n".join(lines[lines.index("AW_CONF") + 1:]))
+
+
+def status_command() -> str:
+    return (f"[ -f {shell_quote(LIB)} ] && [ -f {shell_quote(DAEMON)} ] && echo AW_INSTALLED; "
+            f"[ -f {shell_quote(START)} ] && echo AW_SCRIPT; "
+            f"[ -f {shell_quote(FAILED)} ] && echo AW_FAILED; "
+            f"grep -q ' {SPP} ' /proc/mounts && echo AW_PATCHED; "
+            'd=$(pidof nac-aawifi | cut -d" " -f1); [ -n "$d" ] && echo "AW_DAEMON=$d"; '
+            "p=$(pidof conn_AndroidAutoProjection.out | cut -d' ' -f1); "
+            '[ -n "$p" ] && grep -q libnac-aawifi /proc/$p/maps 2>/dev/null && echo "AW_HOOKED=$p"; '
+            'grep -q 1 /tmp/nac-aawifi.session 2>/dev/null && echo AW_SESSION; '
+            f'echo "AW_STATE=$(cat {shell_quote(STATE)} 2>/dev/null)"')
+
+
+def parse_status(output: str) -> AawifiStatus:
+    st = AawifiStatus()
+    for line in output.splitlines():
+        line = line.strip()
+        if line == "AW_INSTALLED":
+            st.installed = True
+        elif line == "AW_SCRIPT":
+            st.script = True
+        elif line == "AW_FAILED":
+            st.failed = True
+        elif line == "AW_PATCHED":
+            st.patched = True
+        elif line == "AW_SESSION":
+            st.session = True
+        elif line.startswith("AW_DAEMON="):
+            st.daemon_pid = line.split("=", 1)[1]
+        elif line.startswith("AW_HOOKED="):
+            st.hooked_pid = line.split("=", 1)[1]
+        elif line.startswith("AW_STATE="):
+            st.state = line.split("=", 1)[1]
+    return st
+
+
+def apply_command(retry_failed: bool = True) -> str:
+    """Run both boot scripts now (65: the hook in the Android Auto service, 66: the
+    Bluetooth patch, firewall and daemon; each restarts only what changes), then
+    the status. *retry_failed*: forget a Bluetooth patch marked as failed first."""
+    forget = f"rm -f {shell_quote(FAILED)}; " if retry_failed else ""
+    return (f"{forget}mkdir -p /tmp/nac-custom && "
+            f"sh {shell_quote(AANAV_START)} > {shell_quote(AANAV_LOG)} 2>&1; "
+            f"sh {shell_quote(START)} > {shell_quote(START_LOG)} 2>&1; "
+            "echo AW_APPLIED; " + status_command())
+
+
+def remove_command(keep_settings: bool = True) -> str:
+    """Switch everything off (66 with WIRELESS=0 undoes the patch, firewall and
+    daemon; 65 then drops the hook from the service), delete the files. The key is
+    kept with the settings. 65-aanav.sh stays: turn-by-turn shares it."""
+    c, s = shell_quote(CONF), shell_quote(START)
+    files = [LIB, DAEMON, HELPER, START, FAILED] + ([] if keep_settings else [CONF, KEY])
+    return (f"if [ -f {s} ]; then [ -f {c} ] && cp {c} {c}.keep; "
+            f"printf 'WIRELESS=0\\n' > {c}; sh {s} > {shell_quote(START_LOG)} 2>&1; "
+            f"[ -f {c}.keep ] && mv -f {c}.keep {c} || rm -f {c}; fi; "
+            f"rm -f {' '.join(shell_quote(f) for f in files)} {s}.bak {shell_quote(STATE)}; "
+            f"[ -f {shell_quote(AANAV_START)} ] && sh {shell_quote(AANAV_START)} > "
+            f"{shell_quote(AANAV_LOG)} 2>&1; "
+            "echo AW_REMOVED")

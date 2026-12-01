@@ -1,0 +1,240 @@
+"""Wireless Android Auto (nac_src/aawifi/, nac_src/AA_WIRELESS.md): the settings
+file, the commands, start.d/65-aanav.sh loading the wireless hook (run for real
+in a local sh with a fake service), 66-aawifi.sh and the helper, and the Tasks."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from nac_manager import aanav as an
+from nac_manager import aawifi as aw
+from nac_manager import remote_files as rf
+from nac_manager import usbupdate as uu
+
+SH = shutil.which("sh")
+needs_sh = pytest.mark.skipif(not SH or not shutil.which("sha256sum"), reason="no POSIX tools")
+
+
+# --- the settings file ---------------------------------------------------------------
+
+def test_repo_default_file_is_the_rendered_defaults():
+    assert rf.read(aw.CONF) == aw.render_conf(aw.AawifiSettings())
+    s = aw.AawifiSettings()
+    assert s.WIRELESS == 0 and s.CLIENT_OFF == 1 and s.SSID == "NAC-AndroidAuto" and s.PORT == 5288
+
+
+def test_parse_conf():
+    custom = aw.AawifiSettings(WIRELESS=1, SSID="Car-AA", CLIENT_OFF=0, IDLE=60, PORT=6000)
+    assert aw.parse_conf(aw.render_conf(custom).decode()) == custom
+    # comments after values, the last one wins, invalid values keep the default
+    assert aw.parse_conf("WIRELESS=0\nWIRELESS=1   # on\nSSID=bad name\nIDLE=x\nPORT=7000\n") == \
+        aw.AawifiSettings(WIRELESS=1, PORT=7000)
+    assert aw.parse_conf("") == aw.AawifiSettings()
+
+
+def test_errors():
+    assert aw.AawifiSettings().errors() == {}
+    errs = aw.AawifiSettings(WIRELESS=2, SSID="a b", IDLE=5, PORT=80).errors()
+    assert set(errs) == {"WIRELESS", "SSID", "IDLE", "PORT"}
+    assert "SSID" in aw.AawifiSettings(SSID="x" * 33).errors()
+    assert "SSID" in aw.AawifiSettings(SSID="a'b").errors()  # never quoted into a shell or sed
+
+
+# --- status and commands -------------------------------------------------------------------
+
+def test_parse_status():
+    st = aw.parse_status("AW_INSTALLED\nAW_SCRIPT\nAW_PATCHED\nAW_DAEMON=9\nAW_HOOKED=42\nAW_SESSION\n"
+                         "AW_STATE=on: MIP port served\n")
+    assert st.installed and st.script and st.patched and st.session
+    assert st.daemon_pid == "9" and st.hooked_pid == "42" and st.state.startswith("on:")
+    st = aw.parse_status("AW_STATE=off: WIRELESS=0\n")
+    assert not (st.installed or st.patched or st.daemon_pid or st.hooked_pid)
+
+
+def test_commands():
+    apply = aw.apply_command()
+    assert apply.index(aw.AANAV_START) < apply.index(aw.START)  # the hook first, then the rest
+    assert f"rm -f {aw.FAILED}" in apply and f"rm -f {aw.FAILED}" not in aw.apply_command(retry_failed=False)
+    rm = aw.remove_command(keep_settings=True)
+    assert "WIRELESS=0" in rm and aw.LIB in rm and aw.DAEMON in rm and aw.HELPER in rm
+    assert aw.KEY not in rm and aw.KEY in aw.remove_command(keep_settings=False)
+    assert f"rm -f {aw.AANAV_START}" not in rm  # 65-aanav.sh stays for turn-by-turn
+
+
+def test_turn_by_turn_removal_keeps_the_shared_script_while_wireless_is_installed():
+    rm = an.remove_command(keep_settings=True)
+    keep, drop = rm.split("; else ", 1)
+    assert an.WIRELESS_LIB == aw.LIB and keep.startswith(f"if [ -f {aw.LIB} ]")
+    assert f"sh {an.START}" in keep and an.START not in keep.replace(f"sh {an.START}", "")
+    assert an.START in drop and an.DROPIN in drop
+
+
+def test_files():
+    assert rf.is_binary(aw.LIB) and rf.is_binary(aw.DAEMON)
+    for f in (aw.START, aw.HELPER, aw.AANAV_START):
+        data = rf.read(f)
+        assert data.startswith(b"#!/bin/sh\n") and b"\r" not in data, f
+    assert set(uu.files_of("aawifi")) == {"bin/libnac-aawifi.so", "bin/nac-aawifi", "bin/aawifi-helper.sh",
+                                          "start.d/66-aawifi.sh", "etc/aawifi.conf"}
+    assert "start.d/65-aanav.sh" in uu.files_of("aanav")  # loads the wireless hook too
+
+
+def test_patch_constants_agree():
+    """66-aawifi.sh's hashes and nac-aawifi patch-spp's bytes describe the same patch."""
+    script = rf.read(aw.START).decode()
+    c = (Path(__file__).resolve().parents[1] / "nac_src" / "aawifi" / "aawifi.c").read_text(encoding="utf-8")
+    assert "SPP_SHA=0a18694f26a4e3e40b36da3cb907cbc424de9bfb2f1927b75f9e23199773a8e7" in script
+    assert "PATCHED_SHA=405630aee9d47b8c4ae0294cb63518e7b09d3626d8fd7696aca14798060f7865" in script
+    assert "patch-spp" in script
+    assert "0x4d, 0xe1, 0x7a, 0x00, 0x52, 0xcb, 0x11, 0xe6" in c  # 4de17a00-52cb-11e6-...
+    assert "UUID_AT = 0x19efe, NAME_AT = 0x1d3a8" in c
+
+
+@needs_sh
+@pytest.mark.parametrize("path", [aw.START, aw.HELPER, aw.AANAV_START])
+def test_scripts_parse(path, tmp_path):
+    f = tmp_path / "s.sh"
+    f.write_bytes(rf.read(path))
+    assert subprocess.run([SH, "-n", f.as_posix()], capture_output=True).returncode == 0
+
+
+# --- 65-aanav.sh with the wireless hook -----------------------------------------------------
+
+# Restarting maps every library of the drop-in's LD_PRELOAD into the new pid
+FAKE_SYSTEMCTL = r"""#!/bin/sh
+echo "systemctl $*" >> "$T/calls"
+case "$1" in
+  restart)
+    p=$(( $(cat "$T/pid") + 1 )); echo $p > "$T/pid"; mkdir -p "$T/proc/$p"; : > "$T/proc/$p/maps"
+    if [ -f "$T/dropin/50-aanav.conf" ]; then
+      sed -n 's/^Environment=LD_PRELOAD=//p' "$T/dropin/50-aanav.conf" | tr ':' '\n' > "$T/proc/$p/maps"
+    fi ;;
+  is-active) echo active ;;
+esac
+exit 0
+"""
+
+
+class Nac:
+    def __init__(self, tmp: Path):
+        self.t = tmp
+        b = tmp / "bin"
+        b.mkdir()
+        for name, body in (("systemctl", FAKE_SYSTEMCTL), ("pidof", '#!/bin/sh\ncat "$T/pid"\n'),
+                           ("sleep", "#!/bin/sh\nexit 0\n")):
+            (b / name).write_text(body, newline="\n")
+            (b / name).chmod(0o755)
+        (tmp / "pid").write_text("100\n")
+        (tmp / "proc" / "100").mkdir(parents=True)
+        (tmp / "proc" / "100" / "maps").write_text("")
+        self.lib = tmp / "libnac-aanav.so"
+        self.wlib = tmp / "libnac-aawifi.so"
+        self.conf = tmp / "aanav.conf"
+        self.wconf = tmp / "aawifi.conf"
+        self.state = tmp / "state"
+        self.dropin = tmp / "dropin" / "50-aanav.conf"
+        p = lambda x: x.as_posix()  # noqa: E731
+        self.script = (rf.read(an.START).decode()
+                       .replace("L=/Data/mnt-wt/custom/bin/libnac-aanav.so", f"L={p(self.lib)}")
+                       .replace("C=/Data/mnt-wt/custom/etc/aanav.conf", f"C={p(self.conf)}")
+                       .replace("AW=/Data/mnt-wt/custom/bin/libnac-aawifi.so", f"AW={p(self.wlib)}")
+                       .replace("AWC=/Data/mnt-wt/custom/etc/aawifi.conf", f"AWC={p(self.wconf)}")
+                       .replace("FAILED=/Data/mnt-wt/custom/etc/aanav.failed", f"FAILED={p(tmp / 'failed')}")
+                       .replace("D=/run/systemd/system/oip-pi-androidauto.service.d", f"D={p(tmp / 'dropin')}")
+                       .replace("STATE=/tmp/nac-aanav.state", f"STATE={p(self.state)}")
+                       .replace("PROC=/proc", f"PROC={p(tmp / 'proc')}"))
+        assert self.script.count(p(tmp)) >= 8, "the script's paths changed: update the test"
+        self.env = {"PATH": f"{p(b)}:/usr/bin:/bin", "T": p(tmp)}
+
+    def run(self) -> subprocess.CompletedProcess:
+        (self.t / "calls").write_text("")
+        return subprocess.run([SH, "-c", self.script], capture_output=True, text=True, env=self.env)
+
+    def restarts(self) -> int:
+        return sum(1 for c in (self.t / "calls").read_text().splitlines() if c.startswith("systemctl restart"))
+
+
+@needs_sh
+def test_65_loads_the_wireless_hook(tmp_path):
+    nac = Nac(tmp_path)
+    nac.lib.write_bytes(b"\x7fELF aanav")
+    nac.wlib.write_bytes(b"\x7fELF aawifi")
+    p = lambda x: x.as_posix()  # noqa: E731
+
+    # wireless off (no file): only turn-by-turn, as before
+    r = nac.run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "aawifi" not in nac.dropin.read_text() and nac.restarts() == 1
+
+    # WIRELESS=1: both libraries in the one drop-in, AAWIFI_PORT, one restart, hooked
+    nac.wconf.write_text("WIRELESS=1   # on\nPORT=6000\n")
+    r = nac.run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    text = nac.dropin.read_text()
+    assert f"Environment=LD_PRELOAD={p(nac.lib)}:{p(nac.wlib)}\n" in text
+    assert "Environment=NAC_AANAV_IMAGE=1" in text and "Environment=AAWIFI_PORT=6000" in text
+    assert nac.restarts() == 1 and nac.state.read_text().startswith("on: hooked")
+    nac.run()
+    assert nac.restarts() == 0  # nothing changed
+
+    # turn-by-turn off, wireless on: only the wireless hook, none of turn-by-turn's settings
+    nac.conf.write_text("ENABLED=0\n")
+    nac.run()
+    text = nac.dropin.read_text()
+    assert f"Environment=LD_PRELOAD={p(nac.wlib)}\n" in text and "NAC_AANAV" not in text
+    assert nac.restarts() == 1 and nac.state.read_text().startswith("on:")
+
+    # turn-by-turn removed (its library gone) while wireless stays: the same
+    nac.conf.write_text("ENABLED=1\n")
+    nac.lib.unlink()
+    nac.run()
+    assert f"Environment=LD_PRELOAD={p(nac.wlib)}\n" in nac.dropin.read_text()
+
+    # both off: no drop-in, a restart without the hooks
+    nac.wconf.write_text("WIRELESS=0\n")
+    r = nac.run()
+    assert not nac.dropin.exists() and nac.restarts() == 1 and r.returncode == 0
+
+
+# --- the Tasks -------------------------------------------------------------------------
+
+def test_tasks_are_wired():
+    import nac_manager.app  # noqa: F401  registers the actions
+    from nac_manager.tasks import coerce_values, get_task
+
+    assert [s.action_id for s in get_task("aawifi_install").steps] == ["aawifi_install"]
+    settings = get_task("aawifi_settings")
+    assert settings.load_values is not None
+    values, errors = coerce_values(settings, {"wireless": True, "ssid": "Car-AA", "client_off": False,
+                                              "idle": "60", "port": "5288"})
+    assert errors == {}
+    plan = settings.plans(values, None)[0][1]  # type: ignore[arg-type]
+    for want in ("WIRELESS=1", "SSID=Car-AA", "CLIENT_OFF=0", "IDLE=60"):
+        assert any(want in c for c in plan.nac_commands), want
+    assert get_task("aawifi_remove").steps[0].action_id == "aawifi_remove"
+
+    from nac_manager.actions.aawifi import _settings_from
+    assert "SSID" in _settings_from({"ssid": "no spaces please"}).errors()
+    assert "PORT" in _settings_from({"port": "abc"}).errors()
+
+
+def test_settings_are_read_from_the_nac():
+    from nac_manager.actions.aawifi import load_settings_values
+    from nac_manager.models import CommandResult
+
+    class Runner:
+        def __init__(self, out):
+            self.out = out
+
+        def run(self, *a, **k):
+            return CommandResult(command="", stdout=self.out, exit_code=0)
+
+    values, note = load_settings_values(Runner("AW_CONF\nWIRELESS=1\nSSID=Car-AA\nCLIENT_OFF=0\n"))
+    assert values == {"wireless": True, "ssid": "Car-AA", "client_off": False, "idle": "120", "port": "5288"}
+    assert "loaded" in note
+    values, note = load_settings_values(Runner("AW_NO_CONF\n"))
+    assert values is None and "defaults" in note

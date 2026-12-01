@@ -56,7 +56,7 @@ def file_data(rel: str) -> bytes:
     if not path.is_file():
         raise BuildError(f"{rel}: missing ({path})")
     data = path.read_bytes()
-    if rel.startswith("bin/"):
+    if rel.startswith("bin/") and not rel.endswith(".sh"):  # bin/*.sh: scripts (aawifi-helper.sh)
         programs = json.loads(MANIFEST.read_text(encoding="utf-8"))["programs"]
         name = rel[4:]
         if name not in programs:
@@ -66,7 +66,7 @@ def file_data(rel: str) -> bytes:
     else:
         if b"\r" in data:
             raise BuildError(f"{rel}: has CRLF line endings (the NAC's shell needs LF)")
-        if rel.startswith("start.d/") and not data.startswith(b"#!/bin/sh\n"):
+        if rel.endswith(".sh") and not data.startswith(b"#!/bin/sh\n"):
             raise BuildError(f"{rel}: doesn't start with #!/bin/sh")
     return data
 

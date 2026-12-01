@@ -220,12 +220,23 @@ def apply_command(retry_failed: bool = True) -> str:
             "echo AN_APPLIED; " + status_command())
 
 
+WIRELESS_LIB = "/Data/mnt-wt/custom/bin/libnac-aawifi.so"  # nac_manager.aawifi.LIB
+
+
 def remove_command(keep_settings: bool = True) -> str:
-    """Take the hook out of the service (restart only if it has it), delete the files."""
-    files = [LIB, MON, START, FAILED] + ([] if keep_settings else [CONF])
-    return (f"rm -f {shell_quote(DROPIN)}; systemctl daemon-reload; "
+    """Take the hook out of the service (restart only if it has it), delete the files.
+    While wireless Android Auto is installed, 65-aanav.sh stays (it loads that hook
+    too) and is run again without libnac-aanav.so instead."""
+    files = [LIB, MON, FAILED] + ([] if keep_settings else [CONF])
+    q = " ".join(shell_quote(f) for f in files)
+    return (f"if [ -f {shell_quote(WIRELESS_LIB)} ]; then "
+            f"rm -f {q} {shell_quote(STATE)}; "
+            "p=$(pidof conn_AndroidAutoProjection.out | cut -d' ' -f1); "
+            '[ -n "$p" ] && grep -q libnac-aanav /proc/$p/maps 2>/dev/null && echo AN_RESTARTED; '
+            f"sh {shell_quote(START)} > {shell_quote(LOG)} 2>&1; "
+            f"else rm -f {shell_quote(DROPIN)}; systemctl daemon-reload; "
             "p=$(pidof conn_AndroidAutoProjection.out | cut -d' ' -f1); "
             '[ -n "$p" ] && grep -q libnac-aanav /proc/$p/maps 2>/dev/null && '
             f"systemctl restart {UNIT} && echo AN_RESTARTED; "
-            f"rm -f {' '.join(shell_quote(f) for f in files)} {shell_quote(START)}.bak {shell_quote(STATE)}; "
+            f"rm -f {q} {shell_quote(START)} {shell_quote(START)}.bak {shell_quote(STATE)}; fi; "
             "echo AN_REMOVED")
