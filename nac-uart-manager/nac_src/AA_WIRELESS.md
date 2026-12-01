@@ -192,6 +192,39 @@ undoes it).
    a device's services from the pairing, and the phone does look for
    Android Auto's UUID and connect to it. **The Bluetooth side works.**
 
+### Wi-Fi access point: tried on the bench (2026-12-01)
+
+Scripts in `/tmp/aa-ap/` on the NAC, each putting everything back itself
+(the bench's SSH runs over `unifi0`, the 2.4 GHz client).
+
+1. **`hostapd` alone doesn't do it.** `hostapd -n` (the CSR shim) with a
+   private config on `unifi1` ran 150 s, `unifi1` stayed "Managed", no
+   network; `hostapd_cli` answers only `ping` ("SHIM AP UNKNOWN COMMAND"
+   otherwise). The chip's access point mode is switched by `wifimgr`.
+2. **The NAC's own hotspot works next to the client.**
+   `com.contiautomotive.WIFI.MgrService`, `/com/contiautomotive/WIFI/WIFIObject`,
+   `com.contiautomotive.WIFIManager`: `ApEnable` / `ApDisable`,
+   `GetApStatus` (31 off, 30 on), `ApReadConfig` / `ApWriteConfig`
+   (`(uusuus)`: on the bench `0, 2, <password>, 0, 0, "System_NameHb425"`),
+   `ApListSta`, `ApSetTetherMode`. With `ApEnable`, `unifi1` went to
+   "Master" on 2.462 GHz (channel 11, `channel=0` = automatic), address
+   172.31.254.1/24, `wifimgr` started `hostapd -n -B
+   /Data/mnt-wt/wifi/node/shim-hostapd.conf` (a symlink to
+   `/Data/mnt-wt/public/efs/wifi/shim-hostapd.conf`) and `dnsmasq` with DHCP
+   172.31.254.2-30. **`unifi0` stayed on channel 7 and kept working:**
+   client and access point run at once on different channels. After
+   `ApDisable` `wifimgr` leaves `hostapd` and the address (cleared on the
+   next enable).
+3. **5 GHz is refused.** The same `ApEnable` with a copy of the config
+   bind-mounted over the efs file (`hw_mode=a`, `channel=36`; once with
+   `[HT40+]`, once 20 MHz with `country_code=HU`, `ieee80211d=1`): `unifi1`
+   tuned to 5.18 GHz but stayed "Managed", the phone didn't list the
+   network, and `wifimgr` logged `CsrWifiNme .APMGR |NME startApCfm s=4`
+   (logged only on failure: the 2.4 GHz start has no such line). Not known
+   yet whether the reason is the 2.4 GHz client running at the same time
+   (different bands at once) or 5 GHz access points being disabled in the
+   chip's configuration.
+
 ## Next experiments, in order
 
 1. **Bluetooth server:** which of the `local` ports is a server (`GetDte`,
