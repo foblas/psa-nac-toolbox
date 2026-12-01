@@ -157,11 +157,40 @@ others `0x1501`-`0x1503`. One special case (`FUN_0001a82c`): a port named
 No port is called `MIP` (the names are `COM1` 0x1d384, `CEA` 0x1d3a0,
 `IAP` 0x1d3a4, `PSA` 0x1d3a8), so it's unused. **Patch idea:** in a copy of
 `libbt-spp.so.1.0`, rename `PSA` to `MIP` and put Android Auto's UUID
-(`4de17a0052cb11e6bdf40800200c9a66`) in the record: 7 bytes. The stack
+(`4de17a0052cb11e6bdf40800200c9a66`) in the record: 18 bytes (15 of the
+UUID, 3 of the name). The stack
 should then serve Android Auto's service, with the phone's connection on
 that port's pty. To try it: bind-mount the copy over
 `/usr/lib/libbt-spp.so.1.0` and restart `btsvc` (a reboot without the mount
 undoes it).
+
+### Bluetooth: tried on the bench, the phone connects (2026-12-01)
+
+1. The patched copy (sha256 `405630aee9d47b8c...`; the original is
+   `0a18694f26a4e3e4...`, the same on the NAC as in the extract) went to
+   `/Data/mnt-wt/custom/aa-wireless/libbt-spp.so.1.0`, bind-mounted over
+   `/usr/lib/libbt-spp.so.1.0`, then `systemctl restart bluetooth.service`
+   (the unit's `ExecStopPost` would power the chip off, but it reads
+   `BT_RESET_PIN` and the NAC's `/var/tmp/csr_chip_reset.conf` only sets
+   `CSR_9300_RESET_PIN`, so nothing is switched; the service came back in a
+   few seconds, the phone reconnected by itself). A reboot without the mount
+   undoes it.
+2. The stack's log (DLT, captured over a second restart): `BTSPP_InitInstances:
+   port 3:MIP is enabled`, `spell_spp_activate: MIP Service is being activated
+   (index 3), pass the mipService record (size 55)`, `CSR_BT_SPP_ACTIVATE_CFM:
+   service 'MIP' on SPP queue ID 27 is active (index 3)`, pty `/dev/pts/3`.
+   `COM1`, `CEA`, `IAP` came up as before. The D-Bus port is
+   `/com/contiautomotive/serial/spp/local/MIP`.
+3. The phone (OnePlus Nord2 5G) didn't use it at first: it reconnected its
+   usual profiles (HFP `0x111F`, A2DP `0x110A`, PAN) and never opened `MIP`.
+   Its Android Auto has no "Wireless Android Auto" switch (removed in
+   Android Auto 8.7; wireless is on by default).
+4. **After removing the NAC on the phone and pairing again**, the phone
+   showed "Connecting to Android Auto" and opened `MIP` twice (16:49:56 and
+   16:50:25, about 11 s each), sending nothing: it waits for the car's
+   `WifiStartRequest`, which nothing on the NAC sends yet. So Android caches
+   a device's services from the pairing, and the phone does look for
+   Android Auto's UUID and connect to it. **The Bluetooth side works.**
 
 ## Next experiments, in order
 
