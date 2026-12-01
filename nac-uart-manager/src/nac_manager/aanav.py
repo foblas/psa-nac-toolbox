@@ -35,6 +35,7 @@ UNIT = "oip-pi-androidauto.service"
 HELP = {
     "ENABLED": "1 = load the hook, so the phone sends its turns (nac-appserver: navigation.json)",
     "START": "1 = also ask the phone to start the feed (not needed with the phones tried)",
+    "TURN_IMAGE": "1 = also get the phone's own turn pictures (nac-appserver: navturn.json; next phone connect)",
     "CLUSTER": "1 = also show the turns on the car's displays (CAN 0x169, street name; nac-appserver)",
     "STREET_MAP": "1 = in street names for the displays, replace letters as the MAP lines say",
 }
@@ -51,6 +52,7 @@ MAP_TEXT_BYTES = 15   # CLUSTER_MAP_TEXT - 1
 class AanavSettings:
     ENABLED: int = 1
     START: int = 0
+    TURN_IMAGE: int = 1
     CLUSTER: int = 0
     STREET_MAP: int = 1
     MAP: tuple[tuple[str, str], ...] = DEFAULT_MAP

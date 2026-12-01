@@ -191,7 +191,8 @@ on the bench's roundabouts the 1st, 2nd and 3rd exits came as angle 90, 180,
 counter-clockwise from the entry, for right-hand traffic. The hook's JSON
 (`"number"`, `"angle"`) has them right since 2026-11-30.
 
-`displayDistance` is ×1000. With `navigationType 2` (what the HMI configures)
+`displayDistance` is ×1000. With `navigationType 2` (what the HMI configures;
+the hook changes it to 1 with `TURN_IMAGE=1`, see "Turn pictures" below)
 there is no image (`imageLen` 0).
 
 Vtable slots (from the C wrappers in `libNmeSDK.so`): `ICinemoAndroidAuto`
@@ -379,6 +380,66 @@ unchanged (`Ihász`: `c3 a1`). Tests: `test_navigation` in
 
 **Still open:** a next-turn widget in the web app (bridge repo); whether to
 also feed the service's own D-Bus signals.
+
+### Turn pictures: navigationType 1 and GET navturn.json (2026-12-01)
+
+Android Auto 1.5 has two kinds of turn feed for the car: type 2 "enum" (the
+event and side as numbers, what the HMI asks for: `setNavigationConfiguration`
+`minInterval 1000, height 0, width 0, colorDepth 0, navigationType 2`, sent
+once when the service starts) and type 1 "image", where the car names a size
+and colour depth and the phone draws its own picture of the next manoeuvre.
+
+**By hand first:** `setNavigationConfiguration((1000, 256, 256, 32, 1))` on
+`com.contiautomotive.AAPService.Configuration` (system bus, a small static
+test tool: `dbus-send` can't send the struct) was accepted
+(`CConfiguration::onSetNavigationConfiguration ... navigationType 1` in the
+service's log) and held across phone reconnects (the HMI doesn't send it
+again). After a replug the phone sent a **256×256 PNG, 8-bit RGBA** (white,
+with grey for the part of a roundabout driven, on transparency; 2-6 kB) with
+every turn, and still all the enums, road, exit number and angle, so the MATT
+sender is unaffected. Seen: plain turn arrows, roundabouts drawn with the
+entry at the bottom and the exit taken as an arrow (2nd exit straight up, 3rd
+left, the driven part anticlockwise in grey), a dashed arrow for "depart",
+a road with a pin for the destination. Repeats of the same picture are
+byte-identical. Not a lane view: Android Auto 1.5 has no lanes.
+
+**Where the service puts it:** `CConfiguration::onSetNavigationConfiguration`
+(`FUN_00020b00` in `conn_AndroidAutoProjection.out`) writes each value into
+Cinemo's metapool (made with `CinemoCreateMetapool(&pool)`, libNmeSDK.so):
+`pool->SetValue(name, 2, 0, 0, 0, &value, 4, 0)`, vtable slot `+0x3c`, under
+`CINEMO_METANAME_ANDROIDAUTO_NAVIGATION_MININTERVAL`, `_HEIGHT`, `_WIDTH`,
+`_COLORDEPTH` and `_TYPE` (libNmeSDK.so data symbols: 4-byte IDs it fills in
+at start-up, read through the service's GOT).
+
+**Built in:** `TURN_IMAGE=1` in `etc/aanav.conf` (the default; the manager's
+settings Task has a checkbox) makes 65-aanav.sh put `NAC_AANAV_IMAGE=1` in the
+drop-in. The hook then also wraps `CinemoCreateMetapool`, gives the pool a
+vtable copy with its own `SetValue`, and passes type 1, 256, 256 and 32 bits
+where the service writes those four names (logged as `"navigation
+configuration"` status lines, `from` / `to`); every other value goes through
+unchanged. In each turn, the hook keeps a picture that differs from the last
+one in `/tmp/nac-aanav-turn.img` (through a temporary file and a rename) and
+counts it: `imageSeq` in the turn's JSON.
+
+`GET navturn.json` (nac-appserver, `-T` names the file, default `NAV_IMAGE`):
+
+```json
+{"ok":true,"data":{"seq":2,"type":"image/png","width":256,"height":256,"bytes":2769,"png":"iVBORw0KGgo..."}}
+```
+
+`seq` is the latest turn's `imageSeq`, so the web app fetches this only when
+`navigation.json`'s turn has a new one, and shows it as a `data:image/png`
+URL. No picture (`TURN_IMAGE=0`, none yet, not a PNG): `"data":{"seq":null,
+"png":null}`.
+
+**Bench (2026-12-01):** after installing, the service's start logged all four
+values rewritten (type 2 → 1, width and height 0 → 256, colour depth 0 → 32),
+the phone sent pictures after its next connect with no other step, and
+`navturn.json` through the appserver gave the same 2769 bytes as the file.
+Tests: `test_navturn` (appserver), `test_boot_script` (the drop-in with and
+without `TURN_IMAGE`).
+
+**Still open:** showing it in the web app's next-turn widget (bridge repo).
 
 ## The NAC's guidance frames for the cluster: 0x169, 0x1E9, 0x129 (2026-11-30)
 

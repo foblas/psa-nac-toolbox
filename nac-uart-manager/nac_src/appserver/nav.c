@@ -1,4 +1,5 @@
 #include "nav.h"
+#include "hash.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -164,6 +165,39 @@ static void json_str(const char *json, const char *key, char *out, size_t size)
                 out[n++] = *p;
         }
     out[n] = 0;
+}
+
+char *nav_image_reply(const char *image_path)
+{
+    FILE *f = fopen(image_path ? image_path : NAV_IMAGE, "rb");
+    unsigned char *png = f ? malloc(NAV_IMAGE_MAX + 1) : NULL;
+    size_t n = png ? fread(png, 1, NAV_IMAGE_MAX + 1, f) : 0;
+    if (f)
+        fclose(f);
+    int seq = -1;
+    pthread_mutex_lock(&lock);
+    if (turn.set)
+        seq = json_int(turn.json, "imageSeq");
+    pthread_mutex_unlock(&lock);
+
+    static const unsigned char signature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    char *out;
+    if (!png || n < 24 || n > NAV_IMAGE_MAX || memcmp(png, signature, 8) != 0) {
+        out = strdup("{\"ok\":true,\"data\":{\"seq\":null,\"png\":null}}");
+    } else {
+        unsigned w = (unsigned)png[16] << 24 | (unsigned)png[17] << 16 | (unsigned)png[18] << 8 | png[19];
+        unsigned h = (unsigned)png[20] << 24 | (unsigned)png[21] << 16 | (unsigned)png[22] << 8 | png[23];
+        size_t size = 4 * ((n + 2) / 3) + 200;
+        out = malloc(size);
+        if (out) {
+            int k = snprintf(out, size, "{\"ok\":true,\"data\":{\"seq\":%d,\"type\":\"image/png\",\"width\":%u,"
+                             "\"height\":%u,\"bytes\":%zu,\"png\":\"", seq < 0 ? 0 : seq, w, h, n);
+            base64(png, n, out + k);
+            strcat(out + k, "\"}}");
+        }
+    }
+    free(png);
+    return out;
 }
 
 void nav_snapshot(struct nav_state *s, uint32_t now)

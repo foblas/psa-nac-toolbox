@@ -45,7 +45,8 @@ def load_settings_values(runner: Any) -> tuple[dict[str, Any] | None, str]:
     s = an.parse_read_conf(r.stdout)
     if s is None:
         return None, f"{an.CONF} isn't on the NAC (turn-by-turn not installed?): showing the defaults"
-    return ({"enabled": bool(s.ENABLED), "start": bool(s.START), "cluster": bool(s.CLUSTER),
+    return ({"enabled": bool(s.ENABLED), "start": bool(s.START), "turn_image": bool(s.TURN_IMAGE),
+             "cluster": bool(s.CLUSTER),
              "street_map": bool(s.STREET_MAP), "map": an.map_to_text(s.MAP)},
             f"loaded from the NAC ({an.CONF})")
 
@@ -160,6 +161,8 @@ class InstallAanav(Action):
 SETTING_PARAMS = [
     ActionParam("enabled", f"ENABLED: {an.HELP['ENABLED']}", type="bool", required=False, default=True),
     ActionParam("start", f"START: {an.HELP['START']}", type="bool", required=False, default=False),
+    ActionParam("turn_image", f"TURN_IMAGE: {an.HELP['TURN_IMAGE']}", type="bool", required=False,
+                default=True),
     ActionParam("cluster", f"CLUSTER: {an.HELP['CLUSTER']}", type="bool", required=False, default=False),
     ActionParam("street_map", f"STREET_MAP: {an.HELP['STREET_MAP']}", type="bool", required=False, default=True),
     ActionParam("map", "MAP: the replacements, from>to separated by spaces (UTF-8; empty = none)",
@@ -216,6 +219,8 @@ class AanavSettingsAction(Action):
         journal.after_state = {
             "settings": an.CONF + (" (unchanged)" if not res.changed else ""),
             "turn-by-turn": _describe(st),
+            "turn pictures": ("on: the phone sends its own picture with each turn (from its next "
+                              "connect; nac-appserver: navturn.json)") if settings.TURN_IMAGE else "off",
             "car's displays": ("on: nac-appserver sends Android Auto's turns while it guides "
                                "(needs the App service with this feature)") if settings.CLUSTER else "off",
             "street names": (f"replaced: {an.map_to_text(settings.MAP) or '(no replacements)'}"

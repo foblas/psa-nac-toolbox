@@ -6,7 +6,8 @@
 # See nac_src/ANDROID_AUTO.md.
 #
 # Settings: /Data/mnt-wt/custom/etc/aanav.conf (ENABLED=0 leaves the service
-# alone; START=1 also asks the phone to start the feed).
+# alone; START=1 also asks the phone to start the feed; TURN_IMAGE=1, the
+# default, makes the hook ask the phone for its turn pictures too).
 #
 # How: a systemd drop-in in /run (tmpfs, so nothing on the root filesystem
 # changes and nothing is left after a reboot) sets LD_PRELOAD, and the
@@ -42,6 +43,7 @@ hooked() { p=$(pid_of_service); [ -n "$p" ] && grep -q libnac-aanav "$PROC/$p/ma
 
 ENABLED=$(setting ENABLED); ENABLED=${ENABLED:-1}
 START=$(setting START); START=${START:-0}
+TURN_IMAGE=$(setting TURN_IMAGE); TURN_IMAGE=${TURN_IMAGE:-1}
 
 want=""
 off="off: ENABLED=0 in $C"
@@ -57,6 +59,8 @@ if [ "$ENABLED" = 1 ]; then
 Environment=LD_PRELOAD=$L"
       [ "$START" = 1 ] && want="$want
 Environment=NAC_AANAV_START=1"
+      [ "$TURN_IMAGE" = 1 ] && want="$want
+Environment=NAC_AANAV_IMAGE=1"
     fi
   fi
 fi

@@ -136,7 +136,8 @@ def test_boot_script(tmp_path):
     # no settings file: on by default, the drop-in written, one restart, hooked
     r = nac.run()
     assert r.returncode == 0, r.stdout + r.stderr
-    assert nac.dropin.read_text() == f"[Service]\nEnvironment=LD_PRELOAD={nac.lib.as_posix()}\n"
+    assert nac.dropin.read_text() == (f"[Service]\nEnvironment=LD_PRELOAD={nac.lib.as_posix()}\n"
+                                      "Environment=NAC_AANAV_IMAGE=1\n")  # TURN_IMAGE=1 by default
     assert nac.restarts() == 1 and "systemctl daemon-reload" in nac.calls()
     assert nac.state.read_text().startswith("on: hooked into pid 101")
 
@@ -148,6 +149,14 @@ def test_boot_script(tmp_path):
     nac.conf.write_text("ENABLED=1\nSTART=1\n")
     nac.run()
     assert "Environment=NAC_AANAV_START=1" in nac.dropin.read_text() and nac.restarts() == 1
+
+    # TURN_IMAGE=0: the hook leaves the navigation configuration alone; one restart each way
+    nac.conf.write_text("ENABLED=1\nSTART=1\nTURN_IMAGE=0  # no pictures\n")
+    nac.run()
+    assert "NAC_AANAV_IMAGE" not in nac.dropin.read_text() and nac.restarts() == 1
+    nac.conf.write_text("ENABLED=1\nSTART=1\n")
+    nac.run()
+    assert "Environment=NAC_AANAV_IMAGE=1" in nac.dropin.read_text() and nac.restarts() == 1
 
     # ENABLED=0: drop-in removed, one restart, not hooked; again: nothing
     nac.conf.write_text("ENABLED=0   # off\n")
@@ -237,7 +246,8 @@ def test_settings_are_read_from_the_nac():
             return CommandResult(command="", stdout=self.out, exit_code=0)
 
     values, note = load_settings_values(Runner("AN_CONF\nENABLED=0\nSTART=1\nCLUSTER=1\nSTREET_MAP=0\nMAP=ő>ö\n"))
-    assert values == {"enabled": False, "start": True, "cluster": True, "street_map": False, "map": "ő>ö"}
+    assert values == {"enabled": False, "start": True, "turn_image": True, "cluster": True, "street_map": False,
+                      "map": "ő>ö"}
     assert "loaded" in note
     values, note = load_settings_values(Runner("AN_NO_CONF\n"))
     assert values is None and "defaults" in note

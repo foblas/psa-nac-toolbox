@@ -16,7 +16,13 @@
  *     (dropped when nobody listens) and appends it to /tmp/nac-aanav.log;
  *  4. with NAC_AANAV_START=1 in its environment, asks the phone to start the
  *     feed (ICinemoAndroidAutoNavigation::Start) after each navigation focus
- *     request, from a thread of its own, since the service never does.
+ *     request, from a thread of its own, since the service never does;
+ *  5. with NAC_AANAV_IMAGE=1, asks the phone for its turn pictures: it wraps
+ *     CinemoCreateMetapool and, where the service stores the HMI's navigation
+ *     configuration in the pool (SetValue, slot +0x3c; type 2 "enum", no
+ *     size), passes on type 1 "image", IMAGE_SIZE x IMAGE_SIZE, 32 bits. The
+ *     phone reads it at its next connect and then sends a PNG with every turn
+ *     (the enums too); the latest is kept in IMAGE_PATH.
  *
  * It changes nothing else: every other call goes to the real functions. It is
  * a no-op in any process other than the projection service, and when
@@ -73,6 +79,7 @@ static void *g_vt[2 + VT_COPY];     /* our copy, with the 2 header words */
 static generic_fn g_real_setcb;
 static focus_fn g_orig_focus;
 static int g_start_enabled;
+static int g_image_enabled;
 static int g_sock = -1;
 static long g_logged;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -159,16 +166,41 @@ static void json_escape(char *dst, int size, const char *src)
  * entry for a right-hand-traffic roundabout) and the exit number, in that
  * order: 1st, 2nd and 3rd exits came as 90/1, 180/2 and 270/3 (bench,
  * 2026-11-30). */
+/* The turn's picture, when the phone sends one (navigationType 1, "image"):
+ * the latest one in IMAGE_PATH, written (through a temporary file and a
+ * rename) only when it changes; image_seq counts the changes. */
+#define IMAGE_PATH "/tmp/nac-aanav-turn.img"
+#define IMAGE_MAX (256 * 1024)
+static unsigned char g_image[IMAGE_MAX];
+static int g_image_len, g_image_seq;
+
+static void save_image(const void *image, int len)
+{
+    if (!image || len <= 0 || len > IMAGE_MAX || (len == g_image_len && !memcmp(g_image, image, (size_t)len)))
+        return;
+    int fd = open(IMAGE_PATH ".new", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return;
+    int ok = write(fd, image, (size_t)len) == len;
+    close(fd);
+    if (ok && rename(IMAGE_PATH ".new", IMAGE_PATH) == 0) {
+        memcpy(g_image, image, (size_t)len);
+        g_image_len = len;
+        g_image_seq++;
+    }
+}
+
 static void on_next_turn(void *ctx, const char *road, int side, int event, const void *image,
                          int image_len, int turn_angle, int turn_number)
 {
     char esc[512];
 
     (void)ctx;
-    (void)image;
+    save_image(image, image_len);
     json_escape(esc, sizeof esc, road);
-    emit("turn", "\"road\":\"%s\",\"side\":%d,\"event\":%d,\"number\":%d,\"angle\":%d,\"imageLen\":%d",
-         esc, side, event, turn_number, turn_angle, image ? image_len : 0);
+    emit("turn", "\"road\":\"%s\",\"side\":%d,\"event\":%d,\"number\":%d,\"angle\":%d,\"imageLen\":%d,"
+         "\"imageSeq\":%d",
+         esc, side, event, turn_number, turn_angle, image ? image_len : 0, g_image_seq);
 }
 
 static void on_distance(void *ctx, int meters, int seconds, int display_e3, int display_unit)
@@ -283,6 +315,8 @@ static int active(void)
         return 0;
     s = getenv("NAC_AANAV_START");
     g_start_enabled = s && s[0] == '1';
+    s = getenv("NAC_AANAV_IMAGE");
+    g_image_enabled = s && s[0] == '1';
     g_active = 1;
     return 1;
 }
@@ -311,9 +345,88 @@ int CinemoCreateAndroidAuto(void **out)
     if (vt == g_orig_vt) {
         *(void ***)*out = &g_vt[2];
         g_aa = *out;
-        emit("status", "\"msg\":\"hooked\",\"version\":\"%s\",\"start\":%d", VERSION, g_start_enabled);
+        emit("status", "\"msg\":\"hooked\",\"version\":\"%s\",\"start\":%d,\"image\":%d", VERSION,
+             g_start_enabled, g_image_enabled);
     } else {
         emit("status", "\"msg\":\"another vtable, not hooked\"");
     }
+    return rc;
+}
+
+/* ---- turn pictures: the navigation configuration in Cinemo's metapool ------ */
+
+/* ICinemoMetapool::SetValue as the service calls it for the navigation
+ * configuration (CConfiguration::onSetNavigationConfiguration, FUN_00020b00):
+ * (pool, name, 2, 0, 0, 0, &value, 4, 0), one call per value. The names are
+ * 4-byte IDs Cinemo's libNmeSDK.so fills in at start-up. */
+#define VT_POOL_SETVALUE (0x3c / 4)
+#define IMAGE_SIZE 256
+#define IMAGE_DEPTH 32
+#define NAV_TYPE_IMAGE 1
+typedef int (*setvalue_fn)(void *self, unsigned name, int type, int a, int b, int c, const void *data,
+                           int len, int d);
+static void **g_pool_orig_vt;
+static void *g_pool_vt[2 + VT_COPY];
+static setvalue_fn g_real_setvalue;
+
+/* Our value for one of the navigation configuration names, or -1 for any other name */
+static int nav_value(unsigned name)
+{
+    static const struct { const char *sym; int value; } keys[] = {
+        {"CINEMO_METANAME_ANDROIDAUTO_NAVIGATION_TYPE", NAV_TYPE_IMAGE},
+        {"CINEMO_METANAME_ANDROIDAUTO_NAVIGATION_WIDTH", IMAGE_SIZE},
+        {"CINEMO_METANAME_ANDROIDAUTO_NAVIGATION_HEIGHT", IMAGE_SIZE},
+        {"CINEMO_METANAME_ANDROIDAUTO_NAVIGATION_COLORDEPTH", IMAGE_DEPTH},
+    };
+    static const unsigned *ids[4];  /* looked up once; the IDs themselves read at each call */
+    for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+        if (!ids[i])
+            ids[i] = dlsym(RTLD_DEFAULT, keys[i].sym);
+        if (ids[i] && *ids[i] && *ids[i] == name)
+            return keys[i].value;
+    }
+    return -1;
+}
+
+static int my_setvalue(void *self, unsigned name, int type, int a, int b, int c, const void *data, int len,
+                       int d)
+{
+    int mine;
+    if (g_image_enabled && data && len == 4 && (mine = nav_value(name)) >= 0) {
+        int theirs;
+        memcpy(&theirs, data, 4);
+        if (theirs != mine)
+            emit("status", "\"msg\":\"navigation configuration\",\"name\":%u,\"from\":%d,\"to\":%d",
+                 name, theirs, mine);
+        return g_real_setvalue(self, name, type, a, b, c, &mine, len, d);
+    }
+    return g_real_setvalue(self, name, type, a, b, c, data, len, d);
+}
+
+int CinemoCreateMetapool(void **out)
+{
+    static create_fn real;
+    void **vt;
+    int rc;
+
+    if (!real)
+        real = (create_fn)dlsym(RTLD_NEXT, "CinemoCreateMetapool");
+    if (!real)
+        return -1;
+    rc = real(out);
+    if (rc != 0 || !out || !*out || !active() || !g_image_enabled)
+        return rc;
+
+    vt = *(void ***)*out;
+    if (!g_pool_orig_vt) {
+        memcpy(g_pool_vt, vt - 2, sizeof g_pool_vt);
+        g_pool_orig_vt = vt;
+        g_real_setvalue = (setvalue_fn)vt[VT_POOL_SETVALUE];
+        g_pool_vt[2 + VT_POOL_SETVALUE] = (void *)my_setvalue;
+    }
+    if (vt == g_pool_orig_vt)
+        *(void ***)*out = &g_pool_vt[2];
+    else
+        emit("status", "\"msg\":\"another metapool vtable, not hooked\"");
     return rc;
 }

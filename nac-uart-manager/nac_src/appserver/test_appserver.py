@@ -923,6 +923,39 @@ def sink_calls(path):
         return []
 
 
+def test_navturn():
+    with tempfile.TemporaryDirectory() as www:
+        sock, image = os.path.join(www, "aanav.sock"), os.path.join(www, "turn.img")
+        p, port = start(www, "-s", "", "-A", sock, "-T", image)
+        try:
+            check(wait_for(lambda: os.path.exists(sock)), "nav socket created")
+            got = api(port, "navturn.json")
+            check(got == {"ok": True, "data": {"seq": None, "png": None}}, f"no picture yet: {got}")
+
+            # a 256x256 PNG as the hook keeps it (only the header matters here), and a turn naming it
+            png = (b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + (256).to_bytes(4, "big") * 2 +
+                   b"\x08\x06\x00\x00\x00" + bytes(range(256)) * 20)
+            with open(image, "wb") as f:
+                f.write(png)
+            nav_send(sock, {"t": 1, "type": "turn", "road": "Route 21", "side": 2, "event": 13, "number": 2,
+                            "angle": 180, "imageLen": len(png), "imageSeq": 17})
+            check(wait_for(lambda: nav(port).get("messages") == 1), "turn taken")
+            got = (api(port, "navturn.json") or {}).get("data") or {}
+            check(got.get("seq") == 17 and got.get("type") == "image/png" and got.get("width") == 256 and
+                  got.get("height") == 256 and got.get("bytes") == len(png) and
+                  base64.b64decode(got.get("png") or "") == png,
+                  f"the picture, base64, with the turn's imageSeq: { {k: v for k, v in got.items() if k != 'png'} }")
+
+            # not a PNG (or too big): no picture
+            with open(image, "wb") as f:
+                f.write(b"GIF89a" + b"\x00" * 40)
+            got = api(port, "navturn.json")
+            check(got == {"ok": True, "data": {"seq": None, "png": None}}, f"not a PNG: {got}")
+        finally:
+            p.terminate()
+            p.wait(5)
+
+
 def test_cluster_sender():
     with tempfile.TemporaryDirectory() as www:
         sock, conf, sink = (os.path.join(www, n) for n in ("aanav.sock", "aanav.conf", "sink"))
@@ -1045,6 +1078,7 @@ test_refresh_wait()
 test_bridge_down_is_remembered()
 test_large_relay()
 test_navigation()
+test_navturn()
 test_cluster_sender()
 if failures:
     print(f"{len(failures)} appserver test(s) failed")

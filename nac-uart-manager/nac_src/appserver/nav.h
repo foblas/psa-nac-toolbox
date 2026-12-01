@@ -19,6 +19,8 @@
 #include <stdint.h>
 
 #define NAV_SOCKET "/tmp/nac-aanav.sock"
+#define NAV_IMAGE "/tmp/nac-aanav-turn.img"  /* the hook's latest turn picture (TURN_IMAGE=1) */
+#define NAV_IMAGE_MAX (256 * 1024)
 #define NAV_MON_SUFFIX ".mon"
 #define NAV_STALE_MS 5000
 #define NAV_MAX_MESSAGE 1024
@@ -32,6 +34,15 @@ int nav_feed(const char *msg, int len, uint32_t now_ms);
 
 /* The reply to GET navigation.json, {"ok":true,"data":{...}}; malloc'd. */
 char *nav_reply(uint32_t now_ms);
+
+/* The reply to GET navturn.json: the phone's picture of the next turn, as the
+ * hook keeps it in image_path (NULL: NAV_IMAGE), base64:
+ *   {"ok":true,"data":{"seq":N,"type":"image/png","width":W,"height":H,
+ *    "bytes":B,"png":"<base64>"}}
+ * seq is the latest turn's "imageSeq": it changes with the picture, so the web
+ * app asks for this only when navigation.json's turn has a new one. Without a
+ * picture (TURN_IMAGE=0, none yet): "data":{"seq":null,"png":null}. Malloc'd. */
+char *nav_image_reply(const char *image_path);
 
 /* The latest turn and distance, decoded (for the cluster sender, cluster.c).
  * -1 where nothing has arrived. road is UTF-8. */

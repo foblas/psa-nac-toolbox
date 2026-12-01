@@ -136,9 +136,9 @@ $(OUT)/test_urlpsa: urlpsa/test_urlpsa.c urlpsa/parse.c $(URLPSA_HDR) | $(OUT)
 $(OUT)/test_elm327: appserver/test_elm327.c $(BLUETOOTH_SRC) $(BLUETOOTH_HDR) | $(OUT)
 	$(HOSTCC) $(CFLAGS) -o $@ appserver/test_elm327.c $(BLUETOOTH_SRC)
 
-$(OUT)/test_cluster: appserver/test_cluster.c appserver/cluster.c appserver/nav.c dbusmon/wire.c \
+$(OUT)/test_cluster: appserver/test_cluster.c appserver/cluster.c appserver/nav.c appserver/hash.c dbusmon/wire.c \
                      appserver/cluster.h appserver/nav.h dbusmon/wire.h | $(OUT)
-	$(HOSTCC) $(CFLAGS) -pthread -o $@ appserver/test_cluster.c appserver/cluster.c appserver/nav.c dbusmon/wire.c
+	$(HOSTCC) $(CFLAGS) -pthread -o $@ appserver/test_cluster.c appserver/cluster.c appserver/nav.c appserver/hash.c dbusmon/wire.c
 
 test: $(OUT)/test_topswipe $(OUT)/test_deflate $(OUT)/liveview-host $(OUT)/appserver-host $(OUT)/vucspy-host $(OUT)/aanavmon-host $(OUT)/test_urlpsa $(OUT)/test_elm327 $(OUT)/test_cluster
 	$(OUT)/test_topswipe
