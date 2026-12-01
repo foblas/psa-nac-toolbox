@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "media.h"
 
@@ -172,7 +173,51 @@ int main(void)
     m = msg(AM, "GetListMainSources", "na(qs(nn)q)");
     CHECK(media_sources(&m) == 0, "an error result isn't a list");
 
+    /* mediaart.json: the cover named in the latest metadata, only straight in the directory */
+    char dir[] = "/tmp/test_media_XXXXXX";
+    CHECK(mkdtemp(dir) != NULL, "mkdtemp");
+    char path[128], other[160];
+    snprintf(path, sizeof path, "%s/AAP_IMG_1.png", dir);
+    static const unsigned char png[26] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13,
+                                          'I', 'H', 'D', 'R', 0, 0, 1, 0, 0, 0, 0, 0x80, 8, 2};
+    FILE *f = fopen(path, "wb");
+    fwrite(png, 1, sizeof png, f);
+    fclose(f);
+    snprintf(other, sizeof other, "%s/notpng.png", dir);
+    f = fopen(other, "wb");
+    fputs("GIF89a, not a PNG at all", f);
+    fclose(f);
+
+    struct { const char *art; int png; } arts[] = {
+        {path, 1}, {other, 0}, {"/etc/passwd", 0}, {"", 0},
+    };
+    char missing[160], up[160], sub[160];
+    snprintf(missing, sizeof missing, "%s/AAP_IMG_2.png", dir);
+    snprintf(up, sizeof up, "%s/../%s/AAP_IMG_1.png", dir, dir + 5);
+    snprintf(sub, sizeof sub, "%s/x/AAP_IMG_1.png", dir);
+    for (unsigned i = 0; i < 7; i++) {
+        const char *art = i < 4 ? arts[i].art : i == 4 ? missing : i == 5 ? up : sub;
+        int want = i < 4 && arts[i].png;
+        start(); s(""); s("Song"); s("Album"); s("Artist"); s(art); s(""); u(1); u(0);
+        m = msg(AAP ".Media", "newPlaybackMetadata", "ssssssuu");
+        media_signal(&m, 7000);
+        r = media_art_reply(dir);
+        if (want)
+            CHECK(r && strstr(r, "\"type\":\"image/png\",\"width\":256,\"height\":128,\"bytes\":26,"
+                                 "\"png\":\"iVBORw0KGgoAAAANSUhEUgAAAQAAAACACAI=\"}}") &&
+                  strstr(r, path), "cover %u: %s", i, S(r));
+        else
+            CHECK(r && strstr(r, "\"png\":null}}") && !strstr(r, "\"type\""), "no cover %u (%s): %s", i, art, S(r));
+        free(r);
+    }
+    remove(path);
+    remove(other);
+    rmdir(dir);
+
     media_reset();
+    r = media_art_reply(NULL);
+    CHECK(r && !strcmp(r, "{\"ok\":true,\"data\":{\"art\":null,\"png\":null}}"), "no metadata: %s", S(r));
+    free(r);
     r = media_reply(6000);
     CHECK(r && strstr(r, "\"source\":null"), "reset: %s", S(r));
     free(r);

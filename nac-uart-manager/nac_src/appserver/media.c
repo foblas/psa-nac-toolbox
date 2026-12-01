@@ -1,4 +1,5 @@
 #include "media.h"
+#include "hash.h"
 
 #include <pthread.h>
 #include <stdarg.h>
@@ -446,6 +447,49 @@ char *media_reply(uint32_t now)
     }
     put(&o, "}}}");
     pthread_mutex_unlock(&lock);
+    return o.p;
+}
+
+/* The latest cover, when it is a file straight in dir (the path comes from a
+ * bus signal: nothing else is read) */
+char *media_art_reply(const char *dir)
+{
+    char path[TEXT];
+    pthread_mutex_lock(&lock);
+    copy(path, aa.metadata_set ? aa.art : "");
+    pthread_mutex_unlock(&lock);
+    if (!dir)
+        dir = MEDIA_ART_DIR;
+
+    size_t d = strlen(dir);
+    const char *name = path + d + 1;
+    int inside = path[0] && !strncmp(path, dir, d) && path[d] == '/' && name[0] && name[0] != '.' &&
+                 !strchr(name, '/');
+    FILE *f = inside ? fopen(path, "rb") : NULL;
+    unsigned char *png = f ? malloc(MEDIA_ART_MAX + 1) : NULL;
+    size_t n = png ? fread(png, 1, MEDIA_ART_MAX + 1, f) : 0;
+    if (f)
+        fclose(f);
+
+    static const unsigned char signature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    int ok = png && n >= 24 && n <= MEDIA_ART_MAX && !memcmp(png, signature, 8);
+    struct out o = {.size = (ok ? 4 * ((n + 2) / 3) : 0) + 2 * TEXT + 200};
+    o.p = malloc(o.size);
+    put(&o, "{\"ok\":true,\"data\":{\"art\":");
+    put_str(&o, path, 1);
+    if (ok) {
+        unsigned w = (unsigned)png[16] << 24 | (unsigned)png[17] << 16 | (unsigned)png[18] << 8 | png[19];
+        unsigned h = (unsigned)png[20] << 24 | (unsigned)png[21] << 16 | (unsigned)png[22] << 8 | png[23];
+        put(&o, ",\"type\":\"image/png\",\"width\":%u,\"height\":%u,\"bytes\":%zu,\"png\":\"", w, h, n);
+        if (o.p) {
+            base64(png, n, o.p + o.n);
+            o.n += strlen(o.p + o.n);
+        }
+        put(&o, "\"}}");
+    } else {
+        put(&o, ",\"png\":null}}");
+    }
+    free(png);
     return o.p;
 }
 

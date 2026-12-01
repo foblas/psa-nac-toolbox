@@ -20,7 +20,8 @@
  *       are in can_table/). GET navigation.json is the NAC's own too: Android
  *       Auto's turn-by-turn from the hook in the Android Auto service (nav.h),
  *       and GET navturn.json the phone's picture of the next turn (base64 PNG).
- *       GET media.json: the source playing and Android Auto's track (media.h).
+ *       GET media.json: the source playing and Android Auto's track (media.h);
+ *       GET mediaart.json its cover (base64 PNG).
  *   /ws                                           relayed to the bridge frame by
  *       frame (Telecoding; relay()); a 1011 close when it can't be reached.
  *   /?refresh=1                                   checks the bridge now;
@@ -718,6 +719,14 @@ static void api_call(struct conn *c, const char *path)
         char *media = media_reply(mono_ms());
         ws_text(c->fd, media ? media : "{\"ok\":false,\"error\":\"no memory\"}");
         free(media);
+        free(request);
+        ws_close(c, 1000, NULL);
+        return;
+    }
+    if (strstr(request, "\"mediaart.json\"") && strstr(request, "\"GET\"")) {
+        char *art = media_art_reply(NULL);
+        ws_text(c->fd, art ? art : "{\"ok\":false,\"error\":\"no memory\"}");
+        free(art);
         free(request);
         ws_close(c, 1000, NULL);
         return;

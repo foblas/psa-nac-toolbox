@@ -52,6 +52,17 @@ int media_connections(const struct dbus_message *reply);
 /* The reply to GET media.json, {"ok":true,"data":{...}}; malloc'd. */
 char *media_reply(uint32_t now_ms);
 
+/* The reply to GET mediaart.json: the cover in media.json's "art", base64:
+ *   {"ok":true,"data":{"art":"/tmp/androidauto/media/AAP_IMG_<n>.png",
+ *    "type":"image/png","width":256,"height":256,"bytes":B,"png":"<base64>"}}
+ * "png":null when there is none, it is gone (the service deletes a track's
+ * covers at the next track), isn't a PNG or isn't a file straight in dir
+ * (NULL: MEDIA_ART_DIR). The web app fetches it when media.json's art
+ * changes and checks "art". malloc'd. */
+#define MEDIA_ART_DIR "/tmp/androidauto/media"
+#define MEDIA_ART_MAX (512 * 1024)
+char *media_art_reply(const char *dir);
+
 /* Forget everything (tests). */
 void media_reset(void);
 

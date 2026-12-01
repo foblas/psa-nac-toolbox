@@ -140,8 +140,8 @@ $(OUT)/test_cluster: appserver/test_cluster.c appserver/cluster.c appserver/nav.
                      appserver/cluster.h appserver/nav.h dbusmon/wire.h | $(OUT)
 	$(HOSTCC) $(CFLAGS) -pthread -o $@ appserver/test_cluster.c appserver/cluster.c appserver/nav.c appserver/hash.c dbusmon/wire.c
 
-$(OUT)/test_media: appserver/test_media.c appserver/media.c dbusmon/wire.c appserver/media.h dbusmon/wire.h | $(OUT)
-	$(HOSTCC) $(CFLAGS) -pthread -o $@ appserver/test_media.c appserver/media.c dbusmon/wire.c
+$(OUT)/test_media: appserver/test_media.c appserver/media.c appserver/hash.c dbusmon/wire.c appserver/media.h dbusmon/wire.h | $(OUT)
+	$(HOSTCC) $(CFLAGS) -pthread -o $@ appserver/test_media.c appserver/media.c appserver/hash.c dbusmon/wire.c
 
 test: $(OUT)/test_topswipe $(OUT)/test_deflate $(OUT)/liveview-host $(OUT)/appserver-host $(OUT)/vucspy-host $(OUT)/aanavmon-host $(OUT)/test_urlpsa $(OUT)/test_elm327 $(OUT)/test_cluster $(OUT)/test_media
 	$(OUT)/test_topswipe

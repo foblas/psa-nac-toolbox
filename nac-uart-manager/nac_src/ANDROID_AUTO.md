@@ -821,10 +821,37 @@ placeholder (AIMP's logo, 1.4 kB, three times), then the real cover (63 kB),
 so `art` is the latest metadata's and a reader must fetch it before the next
 track removes it.
 Tests: `test_media` (the capture's signals, list replies, escaping, pause,
-junk), `test_media` in test_appserver.py (`-M`).
+junk), `test_media` in test_appserver.py (`-M`). While skipping through
+tracks the folder filled with a new file per track (27 in two minutes, kept);
+once, the file `art` had just named was gone seconds later, so a reader
+can't count on it staying. For a track with a cover the placeholder comes
+first and the real cover 10-25 s later, as a new metadata signal.
 
-**Still open:** using it in the web app (bridge repo); serving the cover art
-PNG.
+**The cover: GET mediaart.json** (`media_art_reply`): the file in the latest
+metadata's `art`, base64, like `navturn.json`:
+
+```json
+{"ok":true,"data":{"art":"/tmp/androidauto/media/AAP_IMG_1796105460.png","type":"image/png",
+ "width":256,"height":256,"bytes":63026,"png":"iVBORw0KGgo..."}}
+```
+
+The web app fetches it when `media.json`'s `art` changes and checks that the
+reply's `art` is the one it asked for (a skip in between gives the next
+track's). `"png":null` when there is no cover, the file is already gone, it
+isn't a PNG (up to 512 kB), or the path isn't a file straight in
+`/tmp/androidauto/media` (the path comes from a bus signal, so nothing else
+is read). A 63 kB cover is an 84 kB WebSocket frame (64-bit length).
+
+**Bench (2026-12-01):** after a restart `media.json` knew the source but no
+track until the next one; then `mediaart.json` returned the newest file byte
+for byte (AIMP's placeholder for tracks without a cover), and `"png":null`
+once it had been deleted. With covers: the 63 kB Wake Me Up cover and a
+136 kB one (Sting & Shaggy, 44/876: a 182 kB frame) arrived intact, the same
+MD5 as the files. Tests: `test_media` (a cover in a temporary
+directory; a non-PNG, a missing file, `/etc/passwd`, `..` and a subfolder
+refused), `test_media` in test_appserver.py (`mediaart.json` with nothing).
+
+**Still open:** using both in the web app (bridge repo).
 
 ## Reading the logs (DLT)
 

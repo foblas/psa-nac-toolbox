@@ -965,6 +965,9 @@ def test_media():
             check(got and got.get("ok") is True and got["data"].get("source") is None and
                   aa.get("connectionState") is None and aa.get("song") is None and aa.get("playing") is None,
                   f"-M: answered by the NAC, nothing known: {got}")
+            got = api(port, "mediaart.json")
+            check(got and got.get("ok") is True and got["data"] == {"art": None, "png": None},
+                  f"mediaart.json: no cover: {got}")
         finally:
             p.terminate()
             p.wait(5)
