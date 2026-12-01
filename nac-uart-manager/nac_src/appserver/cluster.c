@@ -1,4 +1,5 @@
 #include "cluster.h"
+#include "media.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -20,7 +21,10 @@ enum {
     SIG_ZOOM_TYPE = 946, SIG_ZOOM_FIN_CONSIGNE, SIG_ZOOM_DISTANCE, SIG_ZOOM_SEG_DEC_1,
     SIG_ZOOM_SEG_ANGLE_1 = SIG_ZOOM_SEG_DEC_1 + 8, SIG_ZOOM_SEG_MQ_RP = SIG_ZOOM_SEG_ANGLE_1 + 15,
     SIG_ZOOM_PICTO, SIG_ZOOM_NOM,
+    /* 0x328's media layout, as ExportController's tables give it (frame type 2) */
+    SIG_AUDIO_MEDIA_TYPE_SOURCE = 1069, SIG_AUDIO_MEDIA_TYPE, SIG_AUDIO_MEDIA_MUTE, SIG_AUDIO_MEDIA_TEXT = 1078,
 };
+#define AUDIO_TYPE_MEDIA 2
 #define TYPE_INFONAV_ZOOM 0x01    /* "export Z2 combine" */
 #define TYPE_INFONAV_STREET 0x02  /* "nom rue en cours" */
 #define DISTANCE_UNKNOWN 0x1FFF
@@ -130,6 +134,36 @@ static void put2(struct dbus_buffer *b, int id, unsigned value)
 {
     unsigned char v[2] = {(unsigned char)(value >> 8), (unsigned char)value};  /* high byte first */
     put_signal(b, id, v, 2);
+}
+
+size_t cluster_media_text(const char *song, const char *artist, unsigned char *out)
+{
+    const char *text = *song ? song : *artist ? artist : "Android Auto";
+    size_t n = strlen(text);
+    if (n > CLUSTER_MEDIA_TEXT) {
+        n = CLUSTER_MEDIA_TEXT;
+        while (n > 0 && ((unsigned char)text[n] & 0xc0) == 0x80)  /* don't cut a character */
+            n--;
+    }
+    memcpy(out, text, n);
+    return n;
+}
+
+void cluster_media_body(const unsigned char *text, size_t len, struct dbus_buffer *body)
+{
+    memset(body, 0, sizeof *body);
+    dbus_put_u32(body, 0);  /* the array's length, set below */
+    dbus_pad(body, 8);
+    size_t start = body->size;
+    put1(body, SIG_AUDIO_MEDIA_TYPE_SOURCE, AUDIO_TYPE_MEDIA);
+    put1(body, SIG_AUDIO_MEDIA_TYPE, CLUSTER_MEDIA_USB);
+    put1(body, SIG_AUDIO_MEDIA_MUTE, 0);
+    for (int id = SIG_AUDIO_MEDIA_MUTE + 1; id <= SIG_AUDIO_MEDIA_MUTE + 4; id++)
+        put1(body, id, 0);
+    put2(body, SIG_AUDIO_MEDIA_MUTE + 5, 0xFFFF);  /* track number: unknown */
+    put2(body, SIG_AUDIO_MEDIA_MUTE + 6, 0xFFFF);  /* track count */
+    put_signal(body, SIG_AUDIO_MEDIA_TEXT, text, len);
+    dbus_set_u32(body, 0, (uint32_t)(body->size - start));
 }
 
 static void put_zoom(struct dbus_buffer *b, const struct cluster_state *s, int end)
@@ -385,6 +419,47 @@ static int send_body(const struct cluster_state *s, int parts)
     return body.bad ? -1 : sink_file ? write_sink(&body) : send_signals(&body);
 }
 
+/* Android Auto's track on the MATT: the media layout of 0x328 while Android
+ * Auto is the source, each time the text changes. Away from Android Auto the
+ * NAC's own export has the MATT, and the next time back is sent again. */
+static void media_step(int enabled, uint32_t now)
+{
+    static int shown, failing;
+    static unsigned char last[CLUSTER_MEDIA_TEXT];
+    static size_t last_len;
+    static uint32_t retry_at;
+    struct media_now m;
+    media_now(&m);
+    if (!enabled || !m.android_auto) {
+        if (shown)
+            fprintf(stderr, "cluster: track no longer sent (%s)\n", enabled ? "another source" : "off");
+        shown = failing = 0;
+        return;
+    }
+    char song[MEDIA_TEXT], artist[MEDIA_TEXT];
+    cluster_apply_map(&map, m.song, song, sizeof song);
+    cluster_apply_map(&map, m.artist, artist, sizeof artist);
+    unsigned char text[CLUSTER_MEDIA_TEXT];
+    size_t n = cluster_media_text(song, artist, text);
+    if ((shown && n == last_len && !memcmp(text, last, n)) || (int32_t)(now - retry_at) < 0)
+        return;
+    struct dbus_buffer body;
+    cluster_media_body(text, n, &body);
+    if (body.bad || (sink_file ? write_sink(&body) : send_signals(&body)) < 0) {
+        if (!failing)
+            fprintf(stderr, "cluster: setSignals failed for the track, retrying every 2 s\n");
+        failing = 1;
+        retry_at = now + 2000;
+        return;
+    }
+    if (!shown || failing)
+        fprintf(stderr, "cluster: Android Auto's track on the MATT\n");
+    memcpy(last, text, n);
+    last_len = n;
+    shown = 1;
+    failing = 0;
+}
+
 static void *sender_thread(void *arg)
 {
     (void)arg;
@@ -408,6 +483,7 @@ static void *sender_thread(void *arg)
             cluster_read_map(conf_file, &map);
             seen = st;
         }
+        media_step(enabled, now);
 
         struct nav_state nav;
         char road[sizeof nav.road];

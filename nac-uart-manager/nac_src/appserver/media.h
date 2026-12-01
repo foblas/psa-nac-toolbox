@@ -63,6 +63,16 @@ char *media_reply(uint32_t now_ms);
 #define MEDIA_ART_MAX (512 * 1024)
 char *media_art_reply(const char *dir);
 
+/* For the MATT sender (cluster.c): whether Android Auto is the source on the
+ * main sink, and its latest track (metadata 0: none since the start). */
+#define MEDIA_TEXT 256
+struct media_now {
+    int android_auto;
+    int metadata;
+    char song[MEDIA_TEXT], artist[MEDIA_TEXT];
+};
+void media_now(struct media_now *out);
+
 /* Forget everything (tests). */
 void media_reset(void);
 

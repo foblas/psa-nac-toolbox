@@ -92,6 +92,23 @@ void cluster_read_map(const char *conf_path, struct cluster_map *map);
  * to right, is replaced by its "to"; out gets at most size - 1 bytes and a 0. */
 void cluster_apply_map(const struct cluster_map *map, const char *in, char *out, size_t size);
 
+/* Android Auto's track on the MATT (ANDROID_AUTO.md, "The track on the MATT:
+ * 0x328"). The NAC exports Android Auto in 0x328's projection layout with the
+ * app's name, which the MATT ignores (it keeps showing the radio), so while
+ * Android Auto is the source the sender gives SensorFramework 0x328's media
+ * layout, as the NAC's ExportController does for USB:
+ *   1069 type 2 (media), 1070 media type 3 (USB), 1071 mute 0, 1072-1075 0,
+ *   1076 track number and 1077 track count 0xFFFF (unknown), 1078 the text.
+ * The text is the title (the artist when there is no title, "Android Auto"
+ * before the first track is known), with the street name table applied,
+ * UTF-8, at most CLUSTER_MEDIA_TEXT bytes cut at a character boundary, no 0.
+ * Sent when it changes; the NAC's own export takes the MATT back with the next
+ * source. Under the same CLUSTER=1 switch. */
+#define CLUSTER_MEDIA_TEXT 90
+#define CLUSTER_MEDIA_USB 3
+size_t cluster_media_text(const char *song, const char *artist, unsigned char *out);
+void cluster_media_body(const unsigned char *text, size_t len, struct dbus_buffer *body);
+
 /* Starts the sender thread. sink_path: write each setSignals as a text line
  * there instead of sending it (tests); NULL to send. */
 void cluster_start(const char *conf_path, const char *sink_path);

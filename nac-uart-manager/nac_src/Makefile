@@ -136,9 +136,9 @@ $(OUT)/test_urlpsa: urlpsa/test_urlpsa.c urlpsa/parse.c $(URLPSA_HDR) | $(OUT)
 $(OUT)/test_elm327: appserver/test_elm327.c $(BLUETOOTH_SRC) $(BLUETOOTH_HDR) | $(OUT)
 	$(HOSTCC) $(CFLAGS) -o $@ appserver/test_elm327.c $(BLUETOOTH_SRC)
 
-$(OUT)/test_cluster: appserver/test_cluster.c appserver/cluster.c appserver/nav.c appserver/hash.c dbusmon/wire.c \
-                     appserver/cluster.h appserver/nav.h dbusmon/wire.h | $(OUT)
-	$(HOSTCC) $(CFLAGS) -pthread -o $@ appserver/test_cluster.c appserver/cluster.c appserver/nav.c appserver/hash.c dbusmon/wire.c
+$(OUT)/test_cluster: appserver/test_cluster.c appserver/cluster.c appserver/nav.c appserver/media.c appserver/hash.c dbusmon/wire.c \
+                     appserver/cluster.h appserver/nav.h appserver/media.h dbusmon/wire.h | $(OUT)
+	$(HOSTCC) $(CFLAGS) -pthread -o $@ appserver/test_cluster.c appserver/cluster.c appserver/nav.c appserver/media.c appserver/hash.c dbusmon/wire.c
 
 $(OUT)/test_media: appserver/test_media.c appserver/media.c appserver/hash.c dbusmon/wire.c appserver/media.h dbusmon/wire.h | $(OUT)
 	$(HOSTCC) $(CFLAGS) -pthread -o $@ appserver/test_media.c appserver/media.c appserver/hash.c dbusmon/wire.c

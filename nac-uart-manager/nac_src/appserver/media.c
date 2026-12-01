@@ -393,27 +393,52 @@ static void put_str(struct out *o, const char *s, int null_empty)
     put(o, "\"");
 }
 
-char *media_reply(uint32_t now)
+/* The source connected to the main sink (-1: none known) and its name ("" when
+ * unknown); with the lock held */
+static int main_source(const char **name)
 {
-    struct out o = {.size = 8192};
-    o.p = malloc(o.size);
-    pthread_mutex_lock(&lock);
     int source = -1;
     for (int i = 0; i < connection_count; i++)
         if (connections[i].state == AM_CONNECTED && (main_sink < 0 ? connections[i].sink == 1 :
                                                      connections[i].sink == main_sink))
             source = connections[i].source;
+    *name = "";
+    for (int i = 0; source >= 0 && i < source_count; i++)
+        if (sources[i].id == source)
+            *name = sources[i].name;
+    return source;
+}
+
+static int is_android_auto(const char *name) { return !strncmp(name, "SRC_AAP", 7); }
+
+void media_now(struct media_now *out)
+{
+    memset(out, 0, sizeof *out);
+    pthread_mutex_lock(&lock);
+    const char *name;
+    out->android_auto = main_source(&name) >= 0 && is_android_auto(name);
+    out->metadata = aa.metadata_set;
+    if (aa.metadata_set) {
+        snprintf(out->song, sizeof out->song, "%s", aa.song);
+        snprintf(out->artist, sizeof out->artist, "%s", aa.artist);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+char *media_reply(uint32_t now)
+{
+    struct out o = {.size = 8192};
+    o.p = malloc(o.size);
+    pthread_mutex_lock(&lock);
+    const char *name;
+    int source = main_source(&name);
     put(&o, "{\"ok\":true,\"data\":{\"source\":");
     if (source < 0) {
         put(&o, "null");
     } else {
-        const char *name = "";
-        for (int i = 0; i < source_count; i++)
-            if (sources[i].id == source)
-                name = sources[i].name;
         put(&o, "{\"id\":%d,\"name\":", source);
         put_str(&o, name, 1);
-        put(&o, ",\"androidAuto\":%s}", !strncmp(name, "SRC_AAP", 7) ? "true" : "false");
+        put(&o, ",\"androidAuto\":%s}", is_android_auto(name) ? "true" : "false");
     }
     put(&o, ",\"androidAuto\":{\"connectionState\":");
     aa.connection_state < 0 ? put(&o, "null") : put(&o, "%d", aa.connection_state);

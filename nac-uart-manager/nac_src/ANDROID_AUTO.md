@@ -853,6 +853,71 @@ refused), `test_media` in test_appserver.py (`mediaart.json` with nothing).
 
 **Still open:** using both in the web app (bridge repo).
 
+### The track on the MATT: 0x328 (2026-12-01)
+
+The MATT showed the radio while Android Auto played. It gets the audio
+display from `0x328` (ID_EXPORT_AUDIO-like, ISO-TP, the MATT answering the
+flow control on `0x2DC`), built by **ExportController** (`/usr/bin/ExportController`,
+DLT app `ECtl`, its CAN part context `CANE`): the media app and the others
+hand it objects per source (through `/tmp/data_export_fifo`, libExportClient's
+`dataexport::IExport*` classes; `IExportAndroidAuto` has setTrackName,
+setArtistName, setAlbumName, setApplicationName, setTrackNumber,
+setAlbumCover), it maps the audio manager's source to its own (39
+SRC_AAP_MEDIA → 10) and sends the frame through SensorFramework `setSignals`.
+
+**Its tables** (ExportController 42.01.72.32: per source a frame type, per
+frame type the fields and their SensorFramework IDs, read from the binary):
+
+| Layout (first nibble) | Export sources | Signals |
+|---|---|---|
+| 0 radio | 0 | 1055 = 0, 1056-1063 (band, frequency, ...), 1064 station text |
+| 1 phone | 13 | 1065 = 1, 1066, 1067, 1068 text |
+| 2 media | 1-7 (CD, USB, ...) | 1069 = 2, 1070 media type (3 bits: 0 CD, 1 changer, 2 iPod, 3 USB, 4 Bluetooth, 5/6 AUX), 1071 mute, 1072-1075 (1 byte), 1076 track number, 1077 track count (2 bytes), 1078 text |
+| 4 projection | 8-12, 15 (10 = Android Auto) | 1080 = 4, 1081 (7 for Android Auto), 1082 mute, 1083 (0), 1084 text |
+| 3 off | 14, 17 | 1079 = 3 |
+
+Texts up to 90 bytes (60 on some display generations: `GenType`, the bench
+logs `MATT_GEN3`).
+
+**What the NAC sends for Android Auto:** the projection layout, twice a second,
+with the app's name and not the track: `4E 00 00 00 00 00 00 "Android Auto:
+AIMP"` (`4E`: layout 4, 1081 = 7, not muted; the text from byte 7). The media
+app gives ExportController no track objects for source 10 (`processCANData
+ExportSource: 10 no_objects: 0` every second).
+
+**Bench (2026-12-01, with the owner's OK), `sigset` by hand, the bridge
+recording `0x328`:**
+
+| Sent | On the bus | The MATT showed |
+|---|---|---|
+| 1080 = 04, 1081 = 07, 1082 = 00, 1083 = 00, 1084 = "Wake Me Up" | `4E 00 00 00 00 00 00 "Wake Me Up"` (about 3 s after the call; it replaced the NAC's frame) | **the radio still**: the MATT ignores layout 4, which is why it showed the radio during Android Auto all along |
+| 1069 = 02, 1070 = 03 (USB), 1071-1075 = 00, 1076 = FF FF, 1077 = FF FF, 1078 = "Wake Me Up" | `26 00 FF FF FF FF "Wake Me Up"` | **"Wake Me Up"** |
+
+A transfer goes out once per call (no repeat by the VUC in the next 30 s, and
+the NAC sent no frame of its own over it); the MATT keeps the last one.
+`sigset` takes a value's bytes comma-separated (`1084:57,61,...`), a run of
+hex digits is read as one byte.
+
+**Built in** (`cluster.c`, under the same `CLUSTER=1` switch as the turns):
+while `media.json`'s source is Android Auto, the cluster sender's loop gives
+SensorFramework the media layout (1069 = 2, 1070 = 3 USB, 1071-1075 = 0,
+1076/1077 = FF FF, 1078 the text) each time the text changes. The text is the
+title (the artist without one, "Android Auto" before the first track after a
+restart), with the street name table applied (ő → ö), UTF-8, cut at 90 bytes
+on a character boundary. For other sources nothing is sent; the NAC's export
+takes the MATT back. Log lines: `cluster: Android Auto's track on the MATT`,
+`cluster: track no longer sent (another source)`.
+
+**Bench (2026-12-01, 5 min recorded, about 60 track skips, radio and back):**
+each title went out 0.2-0.5 s after the NAC's own projection frame for the
+new track (`4E ... "Android Auto: AIMP"`, which the NAC sends again with
+every track and the MATT ignores); accents as UTF-8 (`Ma \xc3\x96nr\xc3\xb6l
+\xc3\x81lmodtam`, `Utols\xc3\xb3 t\xc3\xa1nc`); the radio frame on the switch
+(`00 01 04 06 00`) and the sender stopping; back on Android Auto the same
+title again (SensorFramework sends a frame for unchanged values). The owner:
+the MATT showed each title, the radio, and the title again. Tests:
+`test_cluster` (the text and the bench's body byte for byte).
+
 ## Reading the logs (DLT)
 
 The services log to `dlt-daemon` (TCP 3490), which keeps up to 10 MB while

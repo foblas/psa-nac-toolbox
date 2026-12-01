@@ -24,8 +24,40 @@ static void hex(const struct dbus_buffer *b, char *out)
         sprintf(out + 2 * i, "%02x", b->data[i]);
 }
 
+/* The body of the bench test that put "Wake Me Up" on the MATT (ANDROID_AUTO.md,
+ * "The track on the MATT: 0x328"): 1069-1078, media, USB, unknown track numbers. */
+static const char *media_body =
+    "a6000000000000002d0400000000000001000000020000002e040000000000000100000003000000"
+    "2f040000000000000100000000000000300400000000000001000000000000003104000000000000"
+    "01000000000000003204000000000000010000000000000033040000000000000100000000000000"
+    "340400000000000002000000ffff0000350400000000000002000000ffff00003604000000000000"
+    "0a00000057616b65204d65205570";
+
+static void media_tests(void)
+{
+    unsigned char t[CLUSTER_MEDIA_TEXT];
+    size_t n = cluster_media_text("Wake Me Up", "Avicii", t);
+    CHECK(n == 10 && !memcmp(t, "Wake Me Up", 10), "the title");
+    n = cluster_media_text("", "Kredenc", t);
+    CHECK(n == 7 && !memcmp(t, "Kredenc", 7), "no title: the artist");
+    n = cluster_media_text("", "", t);
+    CHECK(n == 12 && !memcmp(t, "Android Auto", 12), "nothing known yet");
+    char longer[200];
+    memset(longer, 'a', 89);
+    strcpy(longer + 89, "\xc3\xa1rvizt\xc5\xb1r\xc5\x91");  /* "a" x 89, then "árvíztűrő": á is cut whole */
+    n = cluster_media_text(longer, "", t);
+    CHECK(n == 89 && t[88] == 'a', "cut at 90 bytes, not inside a character: %zu", n);
+
+    struct dbus_buffer body;
+    char h[2 * sizeof body.data + 1];
+    cluster_media_body((const unsigned char *)"Wake Me Up", 10, &body);
+    hex(&body, h);
+    CHECK(!body.bad && !strcmp(h, media_body), "the bench's media body: %s", h);
+}
+
 int main(void)
 {
+    media_tests();
     /* pictograms */
     CHECK(cluster_picto(4, 2) == 7 && cluster_picto(4, 1) == 6, "turn right/left");
     CHECK(cluster_picto(3, 2) == 7 && cluster_picto(5, 1) == 6, "slight and sharp turns");
