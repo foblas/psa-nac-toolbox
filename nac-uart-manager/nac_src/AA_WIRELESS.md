@@ -331,6 +331,45 @@ twice without answering `WifiStartRequest`, then worked again. Children of
 the service inherit `LD_PRELOAD` and load the hook too (their listen fails
 with EADDRINUSE).
 
+### Why the sessions ended, and the fix (2026-12-01)
+
+- **The service's log (DLT):** every session ended with `NmeAndroidAuto
+  ->ThreadProcEvents() No PingResponse within time received`, then
+  `CCinemoListener::onEndSession reason: 102` (or 104) and `ThreadProc()
+  returned CinemoErrorTimeout`. Before that the HMI did what it does over
+  USB: `CGraphic::onVideoReady`, video focus `CE_RES_VIDEO_FOCUS_PROJECTED`,
+  `confirmScreenReplication` (`CE_HMIVISIBILITY_VIDEOFOCUS_PROJECTED`), a
+  1280x720 window.
+- **The trace of every transfer** (frame headers: channel, flags `0x0b` =
+  first + last + encrypted, length): Cinemo pings once a second on channel
+  0 and the phone answers; the phone pings and Cinemo answers; video comes
+  on channel 3 in 8231-byte frames with small acknowledgements back; reads
+  often start mid-frame (a byte stream is fine for Cinemo). Then the phone
+  goes quiet for seconds and the ping times out.
+- **A watchdog in the hook** (once a second: read pending? bytes unread in
+  the socket, `FIONREAD`): at every end "read pending, 0 bytes unread": the
+  phone stopped sending; Cinemo's reader was never stuck.
+- **The radio:** one radio serves the NAC's Wi-Fi client (`unifi0`, the
+  bench's home network on channel 7) and the hotspot (`unifi1`, channel
+  11). The client scanned nearly all the time: `bgscan simple`, scans
+  timing out after 19 s (`SIOCSIWSCAN: Connection timed out`, one "done in
+  84 seconds"), retried a second later; `unifi0: SIWSCAN: Scan returned
+  error -110` every 20-30 s.
+- **With the client disconnected** (`aawifi/nowifi.sh`: ConnMan
+  `net.connman.Service.Disconnect` on the home network's service, the
+  capture and `wireless.sh` for 240 s, then `Connect` again, retried): one
+  session from uptime 147535 (17:59:03) to 147774.6 (18:03:03), the whole
+  4 minutes; it ended only when the script switched the hotspot off. The
+  watchdog saw one 1.5 s gap. The client reconnected in 20 s afterwards.
+
+So wireless Android Auto works on this NAC as long as the Wi-Fi client
+isn't using the radio. In a car the client is normally idle; if the NAC is
+connected to a hotspot (the phone's, for its connected services), that
+connection would have to be dropped for the session, or its scanning
+stopped. The hook also loads only in the service itself now
+(`/proc/self/comm` = `conn_AndroidAut`; its children inherited
+`LD_PRELOAD` before).
+
 ## Next experiments, in order
 
 1. **Bluetooth server:** which of the `local` ports is a server (`GetDte`,

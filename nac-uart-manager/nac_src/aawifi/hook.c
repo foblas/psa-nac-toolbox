@@ -40,6 +40,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -129,11 +130,40 @@ static void *listener(void *arg)
 /* ---- the USB library's vtable ------------------------------------------------- */
 
 static unsigned long long bytes_in, bytes_out;
+static volatile int reading;            /* a read is waiting in poll/recv */
+static volatile long last_read_ms;      /* when the last read returned */
+
+static long now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* Once a second while a session runs: is a read pending, and how much is
+ * waiting unread in the socket? (Tells a quiet phone from a stuck reader.) */
+static void *watchdog(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        sleep(1);
+        int fd = session_fd;
+        if (fd < 0)
+            continue;
+        int queued = -1;
+        ioctl(fd, FIONREAD, &queued);
+        long idle = now_ms() - last_read_ms;
+        if (idle > 700 || queued > 32768)
+            logf_("watchdog: read %s, last read returned %ld ms ago, %d bytes unread in the socket",
+                  reading ? "pending" : "NOT pending", idle, queued);
+    }
+    return NULL;
+}
 static int shown_in, shown_out;
 
 static void show(const char *dir, const unsigned char *b, int n, int *shown)
 {
-    if (*shown >= 4)
+    if (*shown >= 4000)  /* every transfer while debugging, up to 4000 per direction */
         return;
     (*shown)++;
     char hex[3 * 16 + 1];
@@ -153,7 +183,10 @@ static int bulk(int endpoint, unsigned char *buf, int len, int *transferred, int
         return -4; /* no device */
     if (endpoint & 0x80) {
         struct pollfd p = {.fd = fd, .events = POLLIN};
+        reading = 1;
         int r = poll(&p, 1, timeout_ms > 0 ? timeout_ms : -1);
+        reading = 0;
+        last_read_ms = now_ms();
         if (r == 0)
             return -7; /* timeout */
         if (r < 0)
@@ -305,6 +338,16 @@ __attribute__((constructor)) static void start(void)
     const char *port = getenv("AAWIFI_PORT");
     if (!port)
         return;
+    /* only in the service itself: its children inherit LD_PRELOAD too */
+    char comm[32] = "";
+    int cf = open("/proc/self/comm", O_RDONLY);
+    if (cf >= 0) {
+        ssize_t n = read(cf, comm, sizeof comm - 1);
+        close(cf);
+        comm[n > 0 ? n : 0] = 0;
+    }
+    if (strncmp(comm, "conn_AndroidAut", 15) != 0)
+        return;
     listen_port = 0;
     for (const char *c = port; *c >= '0' && *c <= '9'; c++)
         listen_port = listen_port * 10 + (*c - '0');  /* not atoi: the build's headers map it to a newer glibc */
@@ -319,5 +362,7 @@ __attribute__((constructor)) static void start(void)
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     if (pthread_create(&t, &attr, listener, NULL) != 0)
         logf_("no listener thread");
+    if (pthread_create(&t, &attr, watchdog, NULL) != 0)
+        logf_("no watchdog thread");
     pthread_attr_destroy(&attr);
 }

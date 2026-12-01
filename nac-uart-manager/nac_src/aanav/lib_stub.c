@@ -40,6 +40,8 @@ STUB(mprotect)
 STUB(sysconf)
 STUB(strstr)
 STUB(__errno_location)
+STUB(ioctl)
+STUB(sleep)
 #endif
 
 #ifdef STUB_LIBDL
