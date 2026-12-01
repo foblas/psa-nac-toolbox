@@ -225,6 +225,47 @@ Scripts in `/tmp/aa-ap/` on the NAC, each putting everything back itself
    (different bands at once) or 5 GHz access points being disabled in the
    chip's configuration.
 
+### The handshake on 2.4 GHz: the phone joins and connects (2026-12-01)
+
+`nac-aawifi` (`aawifi/aawifi.c`, a research tool, not installed): `rfcomm
+TTY IP PORT SSID KEYFILE BSSID [SECONDS]` plays the car's side on the `MIP`
+port's pty (sends `WifiStartRequest`, answers `WifiInfoRequest` with
+`WifiInfoResponse`: WPA2 personal (8), dynamic access point (1); logs every
+message, never the key); `listen PORT [SECONDS]` accepts TCP and logs the
+first bytes. Protobuf (from WirelessAndroidAutoDongle's `proto/`):
+`WifiStartRequest { string ip_address = 1; int32 port = 2; }`,
+`WifiInfoResponse { string ssid = 1; string key = 2; string bssid = 3;
+SecurityMode security_mode = 4; AccessPointType access_point_type = 5; }`
+(SecurityMode: 0 unknown, 1 open, 2/3 WEP, 4 WPA, 8 WPA2 personal, 12
+WPA/WPA2, 20/24/28 enterprise; AccessPointType: 0 static, 1 dynamic).
+Checked first against a fake phone on a pty.
+
+The bench run (`/tmp/aa-ap/handshake.sh 600`: the NAC's own hotspot with a
+bind-mounted test config, SSID `NAC-AA-test`, a generated key, 2.4 GHz
+channel 11; temporary firewall rules for TCP 5288 and DHCP on `unifi1`;
+everything undone at the end):
+
+```
+17:14:05 MIP connected
+17:14:05.942 -> WifiStartRequest (1): [1]="172.31.254.1" [2]=5288
+17:14:06.694 <- WifiInfoRequest (2), 0 bytes
+17:14:06.694 -> WifiInfoResponse (3): "NAC-AA-test" <key> "ae:c3:58:49:c8:ac" 8 1
+17:14:06.714 <- WifiStartResponse (7): [3]=0
+17:14:15.053 listen: connection from 172.31.254.6:46822   (0 bytes in 10 s)
+17:14:30 DHCP lease: f6:5a:d6:be:92:54 172.31.254.6 OnePlus-Nord2-5G
+17:14:31 MIP connected, the same exchange, then
+17:14:33.296 <- WifiConnectStatus (6): [1]=0
+17:14:33.503 listen: connection from 172.31.254.6:46846
+```
+
+So **the phone takes a 2.4 GHz network**, joins it, gets an address from
+`wifimgr`'s `dnsmasq`, and opens TCP to the address and port from
+`WifiStartRequest`. It then sends nothing: in Android Auto the head unit
+speaks first (its version request), which is Cinemo's part once its
+transport is on this socket. **The Wi-Fi and Bluetooth sides are done as
+far as the phone is concerned;** what's left is getting the Android Auto
+stream between this socket and Cinemo, and starting the session.
+
 ## Next experiments, in order
 
 1. **Bluetooth server:** which of the `local` ports is a server (`GetDte`,

@@ -17,7 +17,7 @@ NAC_CFLAGS := $(CFLAGS) $(ARCH_FLAGS) -static -DVERSION=\"$(VERSION)\"
 
 OUT := out
 PROGRAMS := $(OUT)/nac-topswipe $(OUT)/nac-hello $(OUT)/nac-vucspy $(OUT)/nac-dbusmon $(OUT)/nac-liveview $(OUT)/nac-appserver $(OUT)/nac-urlpsa \
-            $(OUT)/libnac-aanav.so $(OUT)/nac-aanavmon
+            $(OUT)/libnac-aanav.so $(OUT)/nac-aanavmon $(OUT)/nac-aawifi
 
 TOPSWIPE_SRC := topswipe/topswipe.c topswipe/gesture.c
 TOPSWIPE_HDR := topswipe/gesture.h
@@ -48,6 +48,10 @@ $(OUT)/nac-hello: hello/hello.c | $(OUT)
 	$(STRIP) $@
 
 $(OUT)/nac-vucspy: vucspy/vucspy.c | $(OUT)
+	$(CC) $(NAC_CFLAGS) -o $@ $<
+	$(STRIP) $@
+
+$(OUT)/nac-aawifi: aawifi/aawifi.c | $(OUT)
 	$(CC) $(NAC_CFLAGS) -o $@ $<
 	$(STRIP) $@
 
