@@ -541,3 +541,51 @@ open" (up to about a minute after the trigger, at once if `MIP` is open).
 - The work would be in the daemon (mode, trigger file, "last" remembered
   across power cycles) and a small addition to `nac-topswipe`; the hooks
   stay as they are.
+
+### 5 GHz again: refused by the chip, not by the client (2026-12-02)
+
+Sessions on 2.4 GHz are a bit jerky, so 5 GHz was tried again with the
+Wi-Fi client **off** (`aawifi-helper.sh client-off`, `ApEnable` with
+variants of the config bind-mounted over the efs file;
+`/tmp/aa-ap/ap5*.sh`):
+
+| Config | Result |
+|---|---|
+| `hw_mode=g`, channel 11 (control) | access point up (`Mode:Master`, 2.462 GHz) |
+| `hw_mode=a`, channel 36, `ht_capab=[SHORT-GI-20]` | `NME startApCfm s=4`, `unifi1` tuned to 5.18 GHz, stays "Managed" |
+| the same, channel 44 | `s=4` (5.22 GHz) |
+| channel 36 with `country_code=HU` / `EU` | `s=4` |
+
+So **it isn't the 2.4 GHz client** running at the same time: the chip's
+control software refuses any 5 GHz access point. Notes:
+
+- The CSR `hostapd -n` only passes the shim `channel`, `channelOffset`,
+  `channelWidth`, `country_code`, the SSID, passphrase and timing values
+  (`csr_hostapd_shim`); the band follows from the channel (`hw_mode` isn't
+  sent).
+- The refusal comes from the SME/NME in `unifi_helper` (its log appears
+  under `wifimgr` in the journal). If CSR's result codes are as in the CSR
+  Wi-Fi driver once in Linux staging, 4 is "invalid parameter". The SME
+  has a regulatory module (`CsrWifiSmeRegDom...`, channels "legal" /
+  "active", country from the MIB or from 802.11d beacons); a likely reason is
+  that 5 GHz channels aren't allowed for an access point in the chip's
+  configuration (`/lib/firmware/*/subsys*_config*.hcf`). Not checked further:
+  changing the chip's configuration is risky and touches radio rules.
+- `wifimgr` starts `unifi_helper` with fixed options, so its detailed log
+  (`--log-level-text CsrWifiSme..A`) can't be turned on through
+  `/lib/firmware/sme_args.txt`.
+- **A failed 5 GHz start leaves `wifimgr` stuck** ("WiFi AP already enabled"
+  / "not in service" on the next `ApEnable`), and after a few failures the
+  driver hung (`iwconfig` blocked); only a reboot brought it back. Any
+  future 5 GHz test must stop after the first failure.
+
+**For the jerkiness on 2.4 GHz, still to try:**
+
+- On the bench the hotspot (channel 11) and the home network client
+  (channel 7) share one radio on different channels, so it switches between
+  them all the time, and `CLIENT_OFF=0` keeps that up during a session. In a
+  car the client is off (`CLIENT_OFF=1`) or not connected.
+- The hotspot runs `HT40-` (40 MHz) on 2.4 GHz: 20 MHz
+  (`ht_capab=[SHORT-GI-20]`) may be steadier where the band is crowded.
+- A fixed, quiet channel (1, 6 or 11, away from the neighbours) instead of
+  `channel=0`.
