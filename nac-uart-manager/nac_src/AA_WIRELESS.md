@@ -515,3 +515,29 @@ headless and JDK 25):
   `CLIENT_OFF=1` (and the UART, since SSH goes with the client).
 - Reading the NAC's logs while SSH is down: `dlt-receive` on the NAC itself
   (loopback port 3490 has to be allowed in `iptables` first) and the UART.
+
+### Idea, not started: a manual start (2026-12-02)
+
+Today a wireless session starts whenever the phone is near; the only way to
+skip it is turning off the phone's Bluetooth or Wi-Fi, which also drops calls
+and music. The NAC's own Android Auto icon can't be the trigger (see above),
+but the daemon decides when the phone gets the Wi-Fi handshake: without it the
+phone stays a plain Bluetooth phone, and it reopens `MIP` about once a minute
+while it's near. So a manual start can be "do the handshake at the next `MIP`
+open" (up to about a minute after the trigger, at once if `MIP` is open).
+
+- **Modes** (a setting in `aawifi.conf` and the manager task): `auto` (as
+  now), `manual` (only after a trigger), `last` (automatic only if Android
+  Auto was in use when the car was last switched off, like Android Auto's
+  own "if used on last drive"; probably the best default).
+- **Triggers:** a swipe gesture (`nac-topswipe` already exists): start, or
+  stop a running session; a "Start / Stop Android Auto" button on
+  `nac-appserver`'s web page; the mode itself through the manager.
+- **Stop:** end the session (e.g. `CEDevice.disconnect`, or close the hook's
+  socket) and don't hand the phone the handshake again until the next manual
+  start or the next drive, so it doesn't reconnect at once.
+- **On the phone:** Android Auto has its own settings for starting
+  automatically / wirelessly (names vary by version; to check on the phone).
+- The work would be in the daemon (mode, trigger file, "last" remembered
+  across power cycles) and a small addition to `nac-topswipe`; the hooks
+  stay as they are.
