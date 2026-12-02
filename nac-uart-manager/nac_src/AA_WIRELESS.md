@@ -542,7 +542,7 @@ open" (up to about a minute after the trigger, at once if `MIP` is open).
   across power cycles) and a small addition to `nac-topswipe`; the hooks
   stay as they are.
 
-### 5 GHz again: refused by the chip, not by the client (2026-12-02)
+### 5 GHz AP startup also fails with the Wi-Fi client disconnected (2026-12-02)
 
 Sessions on 2.4 GHz are a bit jerky, so 5 GHz was tried again with the
 Wi-Fi client **off** (`aawifi-helper.sh client-off`, `ApEnable` with
@@ -556,13 +556,11 @@ variants of the config bind-mounted over the efs file;
 | the same, channel 44 | `s=4` (5.22 GHz) |
 | channel 36 with `country_code=HU` / `EU` | `s=4` |
 
-So **it isn't the 2.4 GHz client** running at the same time: the chip's
-control software refuses any 5 GHz access point. Notes:
+The 5 GHz starts also failed with the 2.4 GHz client disconnected. Notes:
 
-- The CSR `hostapd -n` only passes the shim `channel`, `channelOffset`,
-  `channelWidth`, `country_code`, the SSID, passphrase and timing values
-  (`csr_hostapd_shim`); the band follows from the channel (`hw_mode` isn't
-  sent).
+- The CSR `hostapd -n` passes AP configuration to the CSR shim, including
+  channel, channel width, offset and PHY mode. See the follow-up below for
+  the verified `hw_mode` mapping.
 - The refusal comes from the SME/NME in `unifi_helper` (its log appears
   under `wifimgr` in the journal). If CSR's result codes are as in the CSR
   Wi-Fi driver once in Linux staging, 4 is "invalid parameter". The SME
@@ -578,6 +576,85 @@ control software refuses any 5 GHz access point. Notes:
   / "not in service" on the next `ApEnable`), and after a few failures the
   driver hung (`iwconfig` blocked); only a reboot brought it back. Any
   future 5 GHz test must stop after the first failure.
+
+#### Follow-up: PHY mode reaches the helper, legacy 802.11a also fails
+
+- The shipped CSR `hostapd -n` does forward `hw_mode`. Its shim encoder
+  (`hostapd` function at `0x257e4`) maps `a` to PHY bit `1`. The matching
+  bench `unifi_helper` checks that field in
+  `CsrWifiShimApValidateChannelListWithHwMode` (`0x184cc8`) and uses it
+  when building the AP PHY bitmap in `CsrWifiShimApStartConfig`
+  (`0x1857c0`). `CsrWifiShimProcessAndUpdateBeaconingChannelInfo`
+  (`0x184f14`) explicitly handles 20 MHz channel 36 and encodes operating
+  class 115. The earlier attempts reached a path with explicit 5 GHz AP
+  handling.
+- The SME's AP-start validator (`unifi_helper`, `0xad63c`) can produce
+  status `4` after several checks, including PHY mode, supported rates,
+  security, and active channel usability. The confirmation by itself
+  cannot identify which check failed. The live module reports `use_5g=0`.
+  The only reference found in the shipped module's ELF relocations was the
+  module parameter registration, so changing it has no demonstrated AP
+  effect on this build.
+- Bench test on 2026-12-02: with the Wi-Fi client disconnected, temporarily
+  bind-mounted `hw_mode=a`, `channel=36`, and `ieee80211n=0` with `ht_capab`
+  removed. The stock WPA2/CCMP and regulatory settings were retained.
+  `GetApStatus` reported `30`, but `iwconfig unifi1` timed out and the
+  helper logged `NME startApCfm s=4` again. The manager's status alone
+  therefore cannot confirm a working AP. The test stopped after that one
+  attempt and unmounted the temporary config. `ApDisable` returned the
+  manager to `31`, but `iwconfig` timed out on both interfaces and the
+  Wi-Fi client failed to reconnect. A clean UART reboot restored the
+  original hotspot config, Wi-Fi client address, and SSH in about 49 seconds.
+- The next diagnostic is to capture SME AP-manager and regulatory logs
+  during one start. `--log-level-text CsrWifiSme..A` is a helper option.
+  On this firmware, the helper is launched with a fixed command line by
+  `wifimgr`, so collect those logs with a temporary launcher on the bench.
+
+#### External 5 GHz access point as a client (2026-12-02)
+
+`unifi0` lists channel 40 (5200 MHz) in its WEXT frequency list. The bench's
+separate 5 GHz SSID was absent from ConnMan while the router used primary
+channel 40 at 80 MHz, and again after the router was pinned to channel 40
+at 20 MHz. The completed wildcard scan contained only 2.4 GHz BSSes.
+A temporary ConnMan profile with the correct SSID and saved passphrase
+also produced no service. The driver's WEXT scan accepted an explicit
+5200 MHz request, but reading its results timed out. The NAC remained
+associated with the original 2.4 GHz network. The Android Auto handshake
+over the external AP remains untested.
+
+#### Wi-Fi hardware and the configured band (2026-12-02)
+
+The bench unit's device tree identifies it as `Continental Wave3 NAC Board`.
+It uses the CSR CSRC9300 family (`CSR_9300=TRUE` in the boot-generated
+`/var/tmp/csr_chip_reset.conf`), identified on SDIO as `032a:0019`. The Hydra
+service directory reports WLAN on subsystem 2, hardware `0x2244`, with the
+`amberd03_a09_core_softmac_shadow_sdio_gcc` firmware and ROM/patch version
+1885. The host driver is `unifi_sdio` 7.1.12 with the CSR userspace SME.
+CSR describes the chipset family's 5 GHz capability, while the finished
+NAC EUR Wave3's WLAN filing lists only 2412–2462 MHz.
+[CSR product announcement](https://digitalpr.jp/r/4431) ·
+[NAC EUR Wave3 equipment filing](https://fccid.io/ZFW-NACEUR3).
+
+The top-level `/lib/firmware/subsys2_config2.hcf` and its `CSR_4422XXXX_`
+counterpart resolve into `/var/tmp` on the NAC. Both active 116-byte files
+match the extract's `wave2` profile byte for byte (SHA-256
+`f201e6f011d982c36afeaf885a981bb2280c5ba38c62c1a3dd450d3a0d259df2`).
+That profile contains the WLAN management setting `0x80e4` with value `1`.
+The shipped `unifi_helper` exports `CsrWifiSmePsidBandSupportedBitmap` for
+`0x80e4`. Its station wireless test handler at `0x1a690c` writes that same
+setting from the requested band, and `CsrWifiTeWfaBandToString` at
+`0x1c4184` identifies `1` as 2.4 GHz, `2` as 5 GHz and `3` as both.
+The bundled `gwm` and `sgm` WLAN profiles also set `1`. `csr_default` omits
+the entry. The 5 GHz channels listed by WEXT coexist with a 2.4 GHz-only
+board profile. This accounts for the scan results and is a candidate for
+the AP-start rejection, whose exact error branch remains unconfirmed.
+
+The identity and profile checks were read-only. Silicon support and the
+band setting leave the fitted antenna path and 5 GHz calibration on this
+board unverified. For an external AP experiment, the extract also ships
+ASIX USB Ethernet drivers (`asix.ko`, `ax88179_178a.ko`), and the existing
+Android Auto handshake can advertise the NAC's wired IP independently of
+the AP's wireless BSSID. That routing has not been tested on the bench.
 
 **For the jerkiness on 2.4 GHz, still to try:**
 
