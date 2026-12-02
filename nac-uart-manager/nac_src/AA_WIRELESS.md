@@ -430,3 +430,88 @@ stopped. The hook also loads only in the service itself now
   with ':'), and "hooked" matches each library's file name in the maps.
 - To do: a long run with `CLIENT_OFF=1`; the daemon keeps the client off while
   the phone keeps retrying over Bluetooth (right in a car, odd on a bench).
+
+### Starting from the Apps menu: tried, dropped (2026-12-01/02)
+
+Wired, the NAC switches to Android Auto by itself only for a phone it knows;
+the first time, the icon in the Apps menu lights up and the session starts on
+a tap. A wireless dongle on another NAC behaves the same. Wireless as built
+here switches by itself every time. Making it wait for the tap was tried on
+the bench and dropped; the code is not kept, the findings are.
+
+**What decides it** (`/usr/lib/ovip/Android/libAndroidAutoAppLogic.so`,
+loaded by the HMI's Android Auto app `/usr/bin/ovip/Android/AndroidAutoApp`,
+unit `ovip-sys-connsrv-androidauto.service`; decompiled with Ghidra 12
+headless and JDK 25):
+
+- **The icon** is enabled while a USB device is attached:
+  `CAAPCEDeviceConnectionManager::sltDeviceAdded` (from the USB manager)
+  emits `sgnUSBAttached(true)`, `CAAPCEDeviceFrontend::sltUSBAttached` sets
+  its "attached" flag, and `checkDeviceAvailability` reports
+  `CE_DEV_AVAILABILITY_AVAILABLE`. A wireless session never attaches a USB
+  device, so the icon stays grey. Queuing `sltDeviceAdded` /
+  `sltDeviceRemoved` onto the app's main thread
+  (`QMetaObject::invokeMethod`, queued) from an `LD_PRELOAD` in
+  `AndroidAutoApp` did light and clear it.
+- **A tap** calls the frontend's virtual `connect`, which emits `sgnConnect`
+  to `CAAPCEDeviceConnectionManager::sltConnect` (also virtual): it builds
+  `usb://` + the USB controller's device URL and calls the service's
+  `CEDevice.connect`. Wrapping the frontend's vtable slot 14 caught the tap.
+- **The screen switches by itself** in several ways:
+  1. The phone's Bluetooth pairing request (`Phone.newBluetoothPairingRequest`
+     from the service, at every session start) goes to
+     `CAAPPhoneController::sltNewBluetoothPairingRequest` →
+     `initiateBTPairingAndSetVideoFocusProjected`, which pairs and sets
+     "connect requested" (`CDeviceServiceCache::setConnectRequested`: 1 no
+     call, 2 native, 3 in a call). Its signal makes
+     `CAAPVideoManager::sltConnectRequested` call
+     `sendVideoFocusProjectedToHMI` → `sgnHMIVisibility(projected, request)`.
+  2. When the phone's video is ready, `CAAPVideoManager::sltNewVideoProperties`
+     emits `sgnHMIVisibility(projected, …)` once, and the HMI
+     (`AAutoHMIBLAdaptor::confirmScreenReplication`) confirms it with
+     `setHMIVisibility(projected, confirmation)`: on screen, with no
+     "connect requested" at all.
+  3. The phone's own video focus request (`sltNewVideoFocusReq`) is granted
+     or ignored depending on "connect requested" (0 ignores it).
+  4. Once the session is connected the HMI shows its dark "Android Auto
+     connecting…" page by itself (`sgnSmartphoneDeviceConnected`).
+
+**Tried:**
+
+- Holding back the pairing request (in the service, at
+  `QMetaObject::activate` for `CPhoneAdaptor`'s signal): the screen stayed,
+  but the phone got no pairing answer, dropped the session after ~30 s and
+  didn't open `MIP` again.
+- Letting the pairing through but holding back "connect requested" (1/3) and
+  `sgnHMIVisibility(projected)`, answering the phone "native"
+  (`CAAPVideoManager::sltSetHMIVisibility(native, confirmation)`, as when the
+  driver is on another screen), lighting the icon, and releasing on a tap:
+  the phone then showed "Android Auto is available. Continue on your vehicle
+  screen" and the icon lit, but the HMI went to "Android Auto connecting…"
+  by itself and stayed there (way 4 above).
+- Dongle style, no session until the tap: the phone doesn't wait. With the
+  handshake done (on the NAC's Wi-Fi, TCP open, nothing sent) it gives up
+  after ~12 s and starts over (Bluetooth `MIP` closed and reopened); with
+  `MIP` open and no handshake it closes `MIP` after ~15 s; after a session
+  that is cut off it does the same. Once (after a session ended by a service
+  restart) it waited 10 minutes with `MIP` open, showing "Android Auto is
+  available", and a new `WifiStartRequest` on the open `MIP` started a
+  session at once; not reproduced. A dongle probably keeps its own Android
+  Auto session with the phone and hands it over when the car asks, which
+  would mean being the head unit towards the phone.
+
+**Also found:**
+
+- **Restarting `AndroidAutoApp` leaves Bluetooth stuck** until
+  `bluetooth.service` is restarted: the connection manager loops (ACL up, SDP
+  search, ACL down with reason 16, `BTCM_CONNDB_STATE_RECONNECTING`, every
+  ~6 s), the phone shows "Connecting" and never opens `MIP`. Seen three times,
+  each after such a restart. Anything that restarts that app has to restart
+  Bluetooth after it.
+- A phone that dropped a wireless session badly may also leave the
+  connection manager in that loop; restarting Bluetooth cleared it.
+- On the bench (`CLIENT_OFF=0`) sessions also end with "No PingResponse"
+  while the NAC's Wi-Fi client scans; tests of the session itself need
+  `CLIENT_OFF=1` (and the UART, since SSH goes with the client).
+- Reading the NAC's logs while SSH is down: `dlt-receive` on the NAC itself
+  (loopback port 3490 has to be allowed in `iptables` first) and the UART.
