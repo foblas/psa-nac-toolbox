@@ -18,7 +18,9 @@
 #   - firewall: TCP PORT and DHCP opened on unifi1 (the hotspot) only.
 #   - the key for the hotspot is made once (etc/aawifi.key, 0600).
 #   - nac-aawifi daemon runs (restarted if it stops), log /tmp/nac-aawifi.log.
-# With WIRELESS=0 all of that is undone. Nothing on the root filesystem
+#     Running this again restarts the daemon without cutting a session: the
+#     old one leaves the hotspot to the new one (/run/nac-aawifi/handover).
+# With WIRELESS=0 all of that is undone (the hotspot too). Nothing on the root filesystem
 # changes; a reboot without this script leaves the NAC as it was.
 #
 # Installed by nac-uart-manager from
@@ -74,8 +76,20 @@ unpatch() {
     systemctl start bluetooth.service
 }
 
+# A stopped daemon leaves the hotspot (and the client off) for the next one, so a
+# restart doesn't cut a session: put them back when no daemon follows.
+put_back() {
+    [ -f "$R/handover" ] || return 0
+    read ap client < "$R/handover"
+    rm -f "$R/handover"
+    [ "$ap" = 1 ] && sh "$BIN/aawifi-helper.sh" ap-off > /dev/null
+    [ "$client" = 1 ] && sh "$BIN/aawifi-helper.sh" client-on > /dev/null
+    return 0
+}
+
 if [ "$WIRELESS" != 1 ]; then
     stop_daemon
+    put_back
     firewall -D
     unpatch
     state "off: WIRELESS=0 in $C"

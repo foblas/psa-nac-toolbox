@@ -20,6 +20,8 @@ CM="dbus-send --system --print-reply --dest=net.connman"
 
 mounted() { grep -q " $C " /proc/mounts; }
 ap_address() { ip -4 addr show unifi1 2>/dev/null | grep -q "inet "; }
+# the address alone can be left over from an earlier hotspot
+ap_master() { iwconfig unifi1 2>/dev/null | grep -q "Mode:Master"; }
 service_state() {
     $CM "$1" net.connman.Service.GetProperties 2>/dev/null |
         grep -A1 '"State"' | sed -n 's/.*string "\([a-z]*\)".*/\1/p' | tail -n 1
@@ -40,8 +42,8 @@ ap-on)
     mount --bind "$R/shim-hostapd.conf" "$C" || exit 1
     $W.ApEnable > /dev/null 2>&1
     i=0
-    while [ $i -lt 25 ] && ! ap_address; do sleep 1; i=$((i + 1)); done
-    ap_address && { echo "ap-on: $(ip -4 addr show unifi1 | grep -o 'inet [0-9.]*')"; exit 0; }
+    while [ $i -lt 25 ] && ! { ap_master && ap_address; }; do sleep 1; i=$((i + 1)); done
+    ap_master && ap_address && { echo "ap-on: $(ip -4 addr show unifi1 | grep -o 'inet [0-9.]*')"; exit 0; }
     echo "ap-on: unifi1 got no address"
     exit 1
     ;;

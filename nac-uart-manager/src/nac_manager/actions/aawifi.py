@@ -30,13 +30,13 @@ def _fail(journal: JournalEntry, start: float, error: str) -> JournalEntry:
 
 def _settings_from(kwargs: dict[str, Any]) -> aw.AawifiSettings:
     s = aw.AawifiSettings()
-    for key in ("WIRELESS", "CLIENT_OFF"):
+    for key in ("WIRELESS", "CLIENT_OFF", "RESCUE"):
         value = kwargs.get(key.lower())
         if value not in (None, ""):
             setattr(s, key, int(bool(value)) if isinstance(value, bool) else int(value))
     if kwargs.get("ssid") not in (None, ""):
         s.SSID = str(kwargs["ssid"]).strip()
-    for key in ("IDLE", "PORT"):
+    for key in ("IDLE", "PORT", "STUCK"):
         value = kwargs.get(key.lower())
         if value not in (None, ""):
             s_val = str(value).strip()
@@ -51,7 +51,7 @@ def load_settings_values(runner: Any) -> tuple[dict[str, Any] | None, str]:
     if s is None:
         return None, f"{aw.CONF} isn't on the NAC (wireless Android Auto not installed?): showing the defaults"
     return ({"wireless": bool(s.WIRELESS), "ssid": s.SSID, "client_off": bool(s.CLIENT_OFF),
-             "idle": str(s.IDLE), "port": str(s.PORT)},
+             "idle": str(s.IDLE), "port": str(s.PORT), "rescue": bool(s.RESCUE), "stuck": str(s.STUCK)},
             f"loaded from the NAC ({aw.CONF})")
 
 
@@ -182,6 +182,8 @@ SETTING_PARAMS = [
     ActionParam("client_off", f"CLIENT_OFF: {aw.HELP['CLIENT_OFF']}", type="bool", required=False, default=True),
     ActionParam("idle", f"IDLE: {aw.HELP['IDLE']}", type="str", required=False, default="120"),
     ActionParam("port", f"PORT: {aw.HELP['PORT']}", type="str", required=False, default="5288"),
+    ActionParam("rescue", f"RESCUE: {aw.HELP['RESCUE']}", type="bool", required=False, default=True),
+    ActionParam("stuck", f"STUCK: {aw.HELP['STUCK']}", type="str", required=False, default="90"),
 ]
 
 

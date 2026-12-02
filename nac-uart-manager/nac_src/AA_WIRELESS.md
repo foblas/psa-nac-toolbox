@@ -589,3 +589,49 @@ control software refuses any 5 GHz access point. Notes:
   (`ht_capab=[SHORT-GI-20]`) may be steadier where the band is crowded.
 - A fixed, quiet channel (1, 6 or 11, away from the neighbours) instead of
   `channel=0`.
+
+### Recovering by itself (2026-12-02)
+
+Three stuck states seen on the bench, and what the daemon (`nac-aawifi
+daemon`) and `66-aawifi.sh` now do about them:
+
+1. **A daemon restart cut the session.** Re-running `66-aawifi.sh` (the
+   manager does after a settings change) stopped the daemon, which switched
+   the hotspot off and put the client back, so the running session died; the
+   phone then stayed connected over Bluetooth without opening `MIP` again.
+   **Now** a stopping daemon leaves the hotspot (and the client off) and writes
+   `/run/nac-aawifi/handover` ("AP CLIENT_OFF"); the next daemon takes it over
+   ("took over from the last daemon: hotspot on"). Only `WIRELESS=0` (and the
+   remove task, which runs it) puts them back, in `66-aawifi.sh`. Bench: a
+   session that started at 1597 s ran on through a restart at 1608 s; with
+   `WIRELESS=0` the hotspot, its config mount, the handover file, the
+   Bluetooth patch and the daemon were all gone, and back with `WIRELESS=1`.
+2. **Bluetooth stuck** (`RESCUE=1`, default; `STUCK=90` s). Two forms: the
+   phone connected (TelephonyService `GetDeviceConnection` = 2) but never
+   opening `MIP`; or the Bluetooth service logging the phone connecting
+   (journal `CONN::BTPhoneConnected`) without it ever becoming connected (the
+   phone shows "Connecting"). After `STUCK` s of either, the daemon restarts
+   `bluetooth.service` once (not again until `MIP` opens or no phone is
+   around for 5 minutes). Never during a call or while it rings
+   (TelephonyService `BasicCall.GetCalls` / `GetRingState` with the phone id
+   `com.contiautomotive.PhonePlugin_BT`), nor while any Android Auto session
+   runs (`CEDevice.getConnectionState` with any id: connType, state 1
+   connecting / 2 connected / 4 none). The first form only for phones that
+   used wireless Android Auto here (`etc/aawifi.phones`, the address from
+   `GetMacAddress`, added when a phone opens `MIP`); the second only if any
+   phone did. A third form wasn't caught: after a restart of `AndroidAutoApp`
+   the NAC neither accepted the phone nor tried to reach it (no log at all
+   from the phone; only a manual Bluetooth restart helped). The daemon never
+   restarts that app, so it shouldn't happen any more.
+3. **The Android Auto service refusing sessions.** After a session that ended
+   with the phone leaving the Wi-Fi (`read: connection closed (-1, errno
+   113)`), `CEDevice.connect` and `disconnect` answered 6 while
+   `getConnectionState` said no session (4), until the service was
+   restarted. **Now** on a 6 with no session the daemon restarts
+   `oip-pi-androidauto.service` (the hook comes back with it: its drop-in is
+   in `/run`) and connects again. Bench: "refuses a session but has none:
+   restarting it", then `connect` 0 and sessions again.
+
+Still open: the jerky 2.4 GHz sessions (20 MHz on the client's channel
+didn't help on the bench; not kept), and short sessions on the bench while
+the client stays connected (`CLIENT_OFF=0`).

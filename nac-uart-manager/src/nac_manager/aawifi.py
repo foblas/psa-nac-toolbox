@@ -47,6 +47,8 @@ HELP = {
     "CLIENT_OFF": "1 = disconnect the NAC's Wi-Fi client during a session (it shares the radio)",
     "IDLE": "seconds without a phone or session before the hotspot goes off again",
     "PORT": "TCP port the phone connects to",
+    "RESCUE": "1 = restart Bluetooth once when a wireless phone stays stuck (not during a call or session)",
+    "STUCK": "seconds a phone may stay connected or trying without opening Android Auto's channel",
 }
 KEYS = tuple(HELP)
 SSID_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
@@ -59,10 +61,12 @@ class AawifiSettings:
     CLIENT_OFF: int = 1
     IDLE: int = 120
     PORT: int = 5288
+    RESCUE: int = 1
+    STUCK: int = 90
 
     def errors(self) -> dict[str, str]:
         errs: dict[str, str] = {}
-        for key in ("WIRELESS", "CLIENT_OFF"):
+        for key in ("WIRELESS", "CLIENT_OFF", "RESCUE"):
             if getattr(self, key) not in (0, 1):
                 errs[key] = "0 or 1"
         if not SSID_RE.match(self.SSID):
@@ -71,6 +75,8 @@ class AawifiSettings:
             errs["IDLE"] = "10 to 3600 seconds"
         if not 1024 <= self.PORT <= 65535:
             errs["PORT"] = "1024 to 65535"
+        if not 30 <= self.STUCK <= 600:
+            errs["STUCK"] = "30 to 600 seconds"
         return errs
 
 
@@ -103,11 +109,11 @@ def parse_conf(text: str) -> AawifiSettings:
                 line = line[:i]
                 break
         key, value = (x.strip() for x in line.split("=", 1))
-        if key in ("WIRELESS", "CLIENT_OFF") and value[:1] in ("0", "1"):
+        if key in ("WIRELESS", "CLIENT_OFF", "RESCUE") and value[:1] in ("0", "1"):
             setattr(s, key, int(value[0]))
         elif key == "SSID" and SSID_RE.match(value):
             s.SSID = value
-        elif key in ("IDLE", "PORT") and value.isdigit():
+        elif key in ("IDLE", "PORT", "STUCK") and value.isdigit():
             setattr(s, key, int(value))
     return s
 

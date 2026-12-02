@@ -19,6 +19,22 @@
  *       (libnac-aawifi.so takes it from there) and does the handshake. When no
  *       session runs and the phone is gone for IDLE seconds, puts the hotspot
  *       and the client back. Logs to stdout.
+ *       When it is stopped with the hotspot on (66-aawifi.sh restarting it), it
+ *       leaves the hotspot and the client as they are, for the next daemon
+ *       (HANDOVER): a running session isn't cut. 66-aawifi.sh puts them back
+ *       itself when wireless is switched off.
+ *       RESCUE=1: a Bluetooth restart, once, when the NAC's Bluetooth seems
+ *       stuck (seen after a session died badly or AndroidAutoApp was
+ *       restarted; only a restart of bluetooth.service cleared it):
+ *         - a phone that has used wireless Android Auto before (PHONES_FILE)
+ *           stays connected for STUCK seconds without opening MIP, or
+ *         - the Bluetooth service logged a phone connecting (its journal line
+ *           "BTPhoneConnected") but for STUCK seconds no phone became
+ *           connected and MIP stayed closed (the phone shows "Connecting";
+ *           only when some phone has used wireless Android Auto here).
+ *       Never during a call, while it rings, or while any Android Auto
+ *       session runs; not again until MIP opens or no phone is around for 5
+ *       minutes.
  *
  * Messages on the Bluetooth channel: 2 bytes payload length, 2 bytes message
  * ID (both big-endian), then a protobuf payload. IDs: 1 WifiStartRequest,
@@ -377,7 +393,7 @@ static int run_listen(int argc, char **argv)
 
 struct settings {
     char ssid[64], key_file[256], helper[256];
-    int port, client_off, idle;
+    int port, client_off, idle, rescue, stuck;
 };
 
 /* KEY=value lines; " #" starts a comment; the last one wins */
@@ -389,6 +405,8 @@ static void read_settings(const char *path, struct settings *st)
     st->port = 5288;
     st->client_off = 1;
     st->idle = 120;
+    st->rescue = 1;
+    st->stuck = 90;
     FILE *f = fopen(path, "r");
     if (!f)
         return;
@@ -417,9 +435,21 @@ static void read_settings(const char *path, struct settings *st)
             st->client_off = atoi(v) != 0;
         else if (!strcmp(k, "IDLE") && atoi(v) >= 10)
             st->idle = atoi(v);
+        else if (!strcmp(k, "RESCUE"))
+            st->rescue = atoi(v) != 0;
+        else if (!strcmp(k, "STUCK") && atoi(v) >= 30)
+            st->stuck = atoi(v);
     }
     fclose(f);
 }
+
+#define HANDOVER "/run/nac-aawifi/handover"          /* "AP CLIENT_OFF" left for the next daemon */
+#define PHONES_FILE "/Data/mnt-wt/custom/etc/aawifi.phones" /* phones that used wireless Android Auto */
+#define TEL "com.contiautomotive.TelephonyService"
+#define TEL_PATH "/com/contiautomotive/TelephonyService/TSObject"
+#define TEL_PLUGINS "com.contiautomotive.TelephonyService.PluginManager"
+#define TEL_CALLS "com.contiautomotive.TelephonyService.BasicCall"
+#define TEL_PHONE "com.contiautomotive.PhonePlugin_BT"     /* the Bluetooth phone's id there */
 
 static int session_running(void)
 {
@@ -456,8 +486,9 @@ static int mip_pty(struct dbus_bus *bus, char *pty, size_t size)
 }
 
 /* CEDevice.connect(WIRELESS_URL, 1): the service starts its session, and the
- * hook's LaunchAOA waits up to 20 s for the phone's TCP connection */
-static void start_session(struct dbus_bus *bus)
+ * hook's LaunchAOA waits up to 20 s for the phone's TCP connection. Returns the
+ * service's answer (0 started; 6 it thinks a session is still there), or -1. */
+static int connect_once(struct dbus_bus *bus)
 {
     struct dbus_buffer body = {0};
     dbus_put_string(&body, WIRELESS_URL);
@@ -466,13 +497,35 @@ static void start_session(struct dbus_bus *bus)
     if (dbus_call(bus, AAP, AAP_PATH, AAP_DEVICE, "connect", "si", &body, &m) < 0) {
         stamp();
         printf("daemon: CEDevice.connect failed\n");
-        return;
+        return -1;
     }
     int rc = (int)dbus_u32(&m.body);
     const char *id = dbus_string(&m.body);
     stamp();
     printf("daemon: CEDevice.connect(%s): %d %s\n", WIRELESS_URL, rc, id && !m.body.bad ? id : "");
     dbus_free(&m);
+    return rc;
+}
+
+static int aa_session_any(struct dbus_bus *bus);
+
+/* After a session that ended badly (the phone gone from the Wi-Fi mid-session)
+ * the service answered every connect and disconnect with 6 while reporting no
+ * session (state 4), until it was restarted: then restart it (the hook comes
+ * back with it, its drop-in is in /run) and try once more. */
+static void start_session(struct dbus_bus *bus)
+{
+    if (connect_once(bus) != 6 || aa_session_any(bus))
+        return;
+    stamp();
+    printf("daemon: the Android Auto service refuses a session but has none: restarting it\n");
+    int rc = system("systemctl restart oip-pi-androidauto.service");
+    for (int i = 0; i < 20 && system("pidof conn_AndroidAutoProjection.out > /dev/null") != 0; i++)
+        sleep(1);
+    sleep(4);  /* its D-Bus service and the hook's listener */
+    stamp();
+    printf("daemon: Android Auto service restarted (%d)\n", rc == -1 ? -1 : WEXITSTATUS(rc));
+    connect_once(bus);
 }
 
 static int interface_address(const char *ifname, char *ip, size_t size)
@@ -513,6 +566,121 @@ static int helper(const struct settings *st, const char *what)
     return rc;
 }
 
+/* ---- the connected phone (TelephonyService) ---- */
+
+static int tel_call(struct dbus_bus *bus, const char *interface, const char *member, struct dbus_message *m)
+{
+    struct dbus_buffer body = {0};
+    dbus_put_string(&body, TEL_PHONE);
+    return dbus_call(bus, TEL, TEL_PATH, interface, member, "s", &body, m);
+}
+
+/* connected: 2 when the Bluetooth phone is connected; mac: its address (12 hex
+ * digits); busy: a call or ringing. 0, or -1 when the service didn't answer. */
+static int phone_state(struct dbus_bus *bus, int *connected, char *mac, size_t size, int *busy)
+{
+    struct dbus_message m;
+    *connected = 0;
+    *busy = 0;
+    mac[0] = 0;
+    if (tel_call(bus, TEL_PLUGINS, "GetDeviceConnection", &m) < 0)
+        return -1;
+    *connected = (int)dbus_u32(&m.body);
+    dbus_free(&m);
+    if (*connected != 2)
+        return 0;
+    if (tel_call(bus, TEL_PLUGINS, "GetMacAddress", &m) == 0) {
+        const char *a = dbus_string(&m.body);
+        if (a && !m.body.bad)
+            snprintf(mac, size, "%s", a);
+        dbus_free(&m);
+    }
+    if (tel_call(bus, TEL_CALLS, "GetCalls", &m) == 0) {
+        struct rd *r = &m.body;
+        dbus_align(r, 2);
+        if (r->i + 2 <= r->n)
+            *busy |= (r->d[r->i] | r->d[r->i + 1] << 8) != 0;  /* q callCount */
+        dbus_free(&m);
+    } else {
+        *busy = 1;  /* not known: as if busy */
+    }
+    if (tel_call(bus, TEL_CALLS, "GetRingState", &m) == 0) {
+        *busy |= dbus_u32(&m.body) != 0;
+        dbus_free(&m);
+    }
+    return 0;
+}
+
+/* any Android Auto session (wireless or cable) connecting or connected */
+static int aa_session_any(struct dbus_bus *bus)
+{
+    struct dbus_buffer body = {0};
+    dbus_put_string(&body, "");
+    struct dbus_message m;
+    if (dbus_call(bus, AAP, AAP_PATH, AAP_DEVICE, "getConnectionState", "s", &body, &m) < 0)
+        return 1;  /* not known: as if one runs */
+    dbus_u32(&m.body);                    /* returnValue */
+    dbus_u32(&m.body);                    /* connType */
+    int state = (int)dbus_u32(&m.body);   /* 1 connecting, 2 connected, ... */
+    dbus_free(&m);
+    return state == 1 || state == 2;
+}
+
+/* did the Bluetooth service log a phone connecting in the last SECONDS? */
+static int phone_attempted(int seconds)
+{
+    char cmd[200];
+    snprintf(cmd, sizeof cmd,
+             "journalctl -q --no-pager --since -%ds 2>/dev/null | grep -c 'CONN::BTPhoneConnected' 2>/dev/null",
+             seconds);
+    FILE *f = popen(cmd, "r");
+    if (!f)
+        return 0;
+    int n = 0;
+    if (fscanf(f, "%d", &n) != 1)
+        n = 0;
+    pclose(f);
+    return n > 0;
+}
+
+static int any_phone_known(void)
+{
+    FILE *f = fopen(PHONES_FILE, "r");
+    if (!f)
+        return 0;
+    int c = fgetc(f);
+    fclose(f);
+    return c != EOF;
+}
+
+static int phone_known(const char *mac)
+{
+    char line[64];
+    FILE *f = fopen(PHONES_FILE, "r");
+    if (!f)
+        return 0;
+    int found = 0;
+    while (!found && fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        found = strcmp(line, mac) == 0;
+    }
+    fclose(f);
+    return found;
+}
+
+static void phone_remember(const char *mac)
+{
+    if (!mac[0] || phone_known(mac))
+        return;
+    FILE *f = fopen(PHONES_FILE, "a");
+    if (!f)
+        return;
+    fprintf(f, "%s\n", mac);
+    fclose(f);
+    stamp();
+    printf("daemon: phone %s remembered as a wireless Android Auto phone\n", mac);
+}
+
 static volatile sig_atomic_t stopping;
 static void on_signal(int sig) { (void)sig; stopping = 1; }
 
@@ -530,6 +698,23 @@ static int run_daemon(int argc, char **argv)
     struct dbus_bus bus = {.fd = -1};
     int ap_on = 0, client_off = 0, last = 0, warned = 0;
     time_t activity = 0;
+    FILE *h = fopen(HANDOVER, "r");
+    if (h) {
+        int a = 0, c = 0;
+        if (fscanf(h, "%d %d", &a, &c) == 2) {
+            ap_on = a != 0;
+            client_off = c != 0;
+            activity = time(NULL);
+            stamp();
+            printf("daemon: took over from the last daemon: hotspot %s, client %s\n", ap_on ? "on" : "off",
+                   client_off ? "off" : "as it was");
+        }
+        fclose(h);
+        unlink(HANDOVER);
+    }
+    /* RESCUE: since when the known phone waits without MIP; once per stretch */
+    time_t waiting_since = 0, gone_since = 0, last_check = 0, attempt_since = 0;
+    int rescued = 0, first_check = 1;
     while (!stopping) {
         if (bus.fd < 0 && dbus_open(&bus) < 0) {
             sleep(5);
@@ -559,6 +744,12 @@ static int run_daemon(int argc, char **argv)
         if (status && !last && !session && bus.fd >= 0) {
             stamp();
             printf("daemon: the phone opened MIP\n");
+            {
+                int c = 0, b = 0;
+                char mac[32];
+                if (phone_state(&bus, &c, mac, sizeof mac, &b) == 0 && c == 2)
+                    phone_remember(mac);
+            }
             char key[128], ip[32] = "", bssid[32] = "", pty[64];
             if (read_key(st.key_file, key, sizeof key) < 0) {
                 stamp();
@@ -584,6 +775,63 @@ static int run_daemon(int argc, char **argv)
         }
         last = status > 0;
 
+        if (st.rescue && bus.fd >= 0 && now - last_check >= 5) {
+            last_check = now;
+            int connected = 0, busy = 0;
+            char mac[32];
+            if (phone_state(&bus, &connected, mac, sizeof mac, &busy) == 0 && connected == 2 && mac[0]) {
+                gone_since = 0;
+                attempt_since = 0;
+                if (last) {
+                    waiting_since = 0;
+                    rescued = 0;
+                } else if (session || aa_session_any(&bus) || busy || !phone_known(mac)) {
+                    waiting_since = 0;
+                } else if (!waiting_since) {
+                    waiting_since = now;
+                } else if (!rescued && now - waiting_since >= st.stuck) {
+                    stamp();
+                    printf("daemon: phone %s connected for %ld s without opening MIP: restarting Bluetooth\n", mac,
+                           (long)(now - waiting_since));
+                    int rc = system("systemctl restart bluetooth.service");
+                    stamp();
+                    printf("daemon: Bluetooth restarted (%d); not again until the phone opens MIP or leaves\n",
+                           rc == -1 ? -1 : WEXITSTATUS(rc));
+                    rescued = 1;
+                    waiting_since = 0;
+                }
+            } else if (connected != 2) {
+                waiting_since = 0;
+                /* a phone trying (the service logged it) without getting connected */
+                if (last || session) {
+                    attempt_since = 0;
+                } else if (phone_attempted(first_check ? st.stuck : 10)) {
+                    if (!attempt_since)
+                        attempt_since = now;
+                    gone_since = 0;
+                }
+                if (attempt_since && !rescued && !last && !session && now - attempt_since >= st.stuck &&
+                    any_phone_known() && !aa_session_any(&bus)) {
+                    stamp();
+                    printf("daemon: a phone has been trying to connect for %ld s without getting connected: "
+                           "restarting Bluetooth\n", (long)(now - attempt_since));
+                    int rc = system("systemctl restart bluetooth.service");
+                    stamp();
+                    printf("daemon: Bluetooth restarted (%d); not again until the phone opens MIP or leaves\n",
+                           rc == -1 ? -1 : WEXITSTATUS(rc));
+                    rescued = 1;
+                    attempt_since = 0;
+                }
+                if (!gone_since)
+                    gone_since = now;
+                else if (now - gone_since > 300) {
+                    attempt_since = 0;
+                    rescued = 0;
+                }
+            }
+            first_check = 0;
+        }
+
         if (ap_on && !session && !last && now - activity > st.idle) {
             stamp();
             printf("daemon: no phone and no session for %d s: hotspot off\n", st.idle);
@@ -596,10 +844,19 @@ static int run_daemon(int argc, char **argv)
         }
         sleep(1);
     }
-    if (ap_on)
-        helper(&st, "ap-off");
-    if (client_off)
-        helper(&st, "client-on");
+    if (ap_on || client_off) {
+        /* not cut off under a running session: the next daemon takes it over,
+         * or 66-aawifi.sh puts it back when wireless is switched off */
+        FILE *f = fopen(HANDOVER ".new", "w");
+        if (f) {
+            fprintf(f, "%d %d\n", ap_on, client_off);
+            fclose(f);
+            rename(HANDOVER ".new", HANDOVER);
+        }
+        stamp();
+        printf("daemon: stopping; hotspot %s and client %s left for the next start\n", ap_on ? "on" : "off",
+               client_off ? "off" : "as it was");
+    }
     stamp();
     printf("daemon: stopped\n");
     return 0;

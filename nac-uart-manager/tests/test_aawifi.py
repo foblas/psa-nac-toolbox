@@ -28,12 +28,20 @@ def test_repo_default_file_is_the_rendered_defaults():
 
 
 def test_parse_conf():
-    custom = aw.AawifiSettings(WIRELESS=1, SSID="Car-AA", CLIENT_OFF=0, IDLE=60, PORT=6000)
+    custom = aw.AawifiSettings(WIRELESS=1, SSID="Car-AA", CLIENT_OFF=0, IDLE=60, PORT=6000, RESCUE=0, STUCK=120)
     assert aw.parse_conf(aw.render_conf(custom).decode()) == custom
     # comments after values, the last one wins, invalid values keep the default
     assert aw.parse_conf("WIRELESS=0\nWIRELESS=1   # on\nSSID=bad name\nIDLE=x\nPORT=7000\n") == \
         aw.AawifiSettings(WIRELESS=1, PORT=7000)
     assert aw.parse_conf("") == aw.AawifiSettings()
+
+
+def test_rescue_settings():
+    s = aw.AawifiSettings()
+    assert s.RESCUE == 1 and s.STUCK == 90
+    assert aw.parse_conf("RESCUE=0\nSTUCK=45\n") == aw.AawifiSettings(RESCUE=0, STUCK=45)
+    assert aw.AawifiSettings(STUCK=20).errors() == {"STUCK": "30 to 600 seconds"}
+    assert aw.AawifiSettings(RESCUE=2).errors() == {"RESCUE": "0 or 1"}
 
 
 def test_errors():
@@ -234,7 +242,8 @@ def test_settings_are_read_from_the_nac():
             return CommandResult(command="", stdout=self.out, exit_code=0)
 
     values, note = load_settings_values(Runner("AW_CONF\nWIRELESS=1\nSSID=Car-AA\nCLIENT_OFF=0\n"))
-    assert values == {"wireless": True, "ssid": "Car-AA", "client_off": False, "idle": "120", "port": "5288"}
+    assert values == {"wireless": True, "ssid": "Car-AA", "client_off": False, "idle": "120", "port": "5288",
+                      "rescue": True, "stuck": "90"}
     assert "loaded" in note
     values, note = load_settings_values(Runner("AW_NO_CONF\n"))
     assert values is None and "defaults" in note
