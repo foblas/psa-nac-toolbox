@@ -31,6 +31,9 @@ enum {
 #define ZOOM_DISTANCE_MAX 26      /* DISTANCE_CONS: PSA's table up to 2.4 km, as DISTANCE_PRECONS */
 #define ZOOM_DISTANCE_INVALID 0x1B
 #define SEGMENT_ARROW 0x02        /* SEG_ANGLE_n: 0 off, 1 basic, 2 arrow, 3 one way */
+#define PREVIEW_METERS 1000
+#define APPROACH_METERS 400
+#define PREVIEW_MS 4000u
 
 /* Android Auto's turn events (NavigationNextTurnEvent) and sides */
 enum { AA_LEFT = 1, AA_RIGHT = 2 };
@@ -116,6 +119,49 @@ void cluster_state_from(const struct nav_state *nav, struct cluster_state *out)
     }
 }
 
+void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *nav,
+                          uint32_t now, struct cluster_state *state)
+{
+    state->zoom = 0;
+    /* A roundabout without an exit angle still has its basic 0x169
+     * instruction. The fixed ZOOM pictogram 5 would show a U-turn. */
+    if (!nav->active || !state->picto || (state->picto == 5 && !state->segment)) {
+        popup->turn.active = 0;
+        return;
+    }
+
+    struct nav_state *turn = &popup->turn;
+    int new_distance = nav->distance_for_turn && nav->meters >= 0;
+    /* AA exposes no maneuver ID. A distance jump also catches consecutive
+     * turns with the same direction and street, or a reroute to that street. */
+    int distance_jump = new_distance && turn->meters >= 0 &&
+                        nav->meters - turn->meters >= (turn->meters <= 30 ? 50 : 150);
+    if (!turn->active || nav->event != turn->event || nav->side != turn->side ||
+        nav->number != turn->number || nav->angle != turn->angle ||
+        strcmp(nav->road, turn->road) != 0 || distance_jump) {
+        *turn = *nav;
+        turn->meters = -1;
+        if (++popup->maneuver == 0)
+            popup->maneuver = 1;
+        popup->preview_started = popup->approaching = 0;
+    }
+
+    if (new_distance) {
+        if (turn->meters < 0 || nav->meters < turn->meters)
+            turn->meters = nav->meters;
+        if (nav->meters <= APPROACH_METERS)
+            popup->approaching = 1;
+        else if (nav->meters <= PREVIEW_METERS && !popup->preview_started && !popup->approaching) {
+            popup->preview_started = 1;
+            popup->preview_ms = now;
+        }
+    }
+
+    if (state->distance <= ZOOM_DISTANCE_MAX &&
+        (popup->approaching || (popup->preview_started && now - popup->preview_ms < PREVIEW_MS)))
+        state->zoom = popup->maneuver;
+}
+
 static void put_signal(struct dbus_buffer *b, int id, const unsigned char *value, size_t count)
 {
     dbus_pad(b, 8);  /* a struct */
@@ -175,9 +221,10 @@ static void put_zoom(struct dbus_buffer *b, const struct cluster_state *s, int e
         put1(b, SIG_ZOOM_SEG_DEC_1 + i, 0);
     for (int i = 1; i <= 15; i++)
         put1(b, SIG_ZOOM_SEG_ANGLE_1 + i - 1, !end && i == s->segment ? SEGMENT_ARROW : 0);
-    put1(b, SIG_ZOOM_SEG_MQ_RP, end ? 0 : 1);  /* the roundabout */
-    put1(b, SIG_ZOOM_PICTO, 0);  /* none: the MATT draws its own from the segments (5 would be
-                                  * PSA's fixed "U-turn at a roundabout") */
+    put1(b, SIG_ZOOM_SEG_MQ_RP, !end && s->segment != 0);
+    /* A fixed pictogram for an ordinary turn, or an exit drawn from the
+     * segments for a roundabout. */
+    put1(b, SIG_ZOOM_PICTO, end || s->segment ? 0 : s->picto);
     if (end) {
         unsigned char none = 0;
         put_signal(b, SIG_ZOOM_NOM, &none, 1);
@@ -463,11 +510,11 @@ static void media_step(int enabled, uint32_t now)
 static void *sender_thread(void *arg)
 {
     (void)arg;
-    struct cluster_state last, want;
-    int info_valid = 0, street_valid = 0, street_active = 0, guiding = 0, enabled = -1, failing = 0;
+    struct cluster_state last_info = {0}, last_detail = {0}, want;
+    struct cluster_popup popup = {0};
+    int info_valid = 0, detail_valid = 0, enabled = -1, failing = 0;
     uint32_t retry_at = 0;
     struct stat seen = {0};
-    memset(&last, 0, sizeof last);
     for (;;) {
         usleep(500 * 1000);
         uint32_t now = now_ms();
@@ -488,60 +535,55 @@ static void *sender_thread(void *arg)
         struct nav_state nav;
         char road[sizeof nav.road];
         nav_snapshot(&nav, now);
-        cluster_apply_map(&map, nav.road, road, sizeof road);
-        memcpy(nav.road, road, sizeof road);
+        if (!enabled)
+            nav.active = 0;
         cluster_state_from(&nav, &want);
-        int ours = guiding || street_active;  /* something of ours is still on the displays */
-        if (!enabled) {
-            if (!ours)
-                continue;
-            struct nav_state none = {.active = 0};
-            cluster_state_from(&none, &want);  /* switched off while guiding: end it once */
+        cluster_popup_update(&popup, &nav, now, &want);
+        if (want.active) {
+            cluster_apply_map(&map, nav.road, road, sizeof road);
+            want.street_len = cluster_street(road, want.street);
         }
-        if (!want.active && !ours)
+        if (!want.active && !last_info.active && !last_detail.active)
             continue;  /* not ours: leave the frames to the NAC's own navigation */
 
-        int info = !info_valid || want.active != last.active || want.picto != last.picto ||
-                   want.distance != last.distance;
-        int street = !street_valid || want.active != street_active || !same_street(&want, &last) ||
-                     want.segment != last.segment || (want.segment && want.distance != last.distance);
-        if ((!info && !street) || (int32_t)(now - retry_at) < 0)
+        int info = !info_valid || want.active != last_info.active || want.picto != last_info.picto ||
+                   want.distance != last_info.distance;
+        int detail = !detail_valid || want.active != last_detail.active || want.zoom != last_detail.zoom ||
+                     !same_street(&want, &last_detail) ||
+                     (want.zoom && (want.distance != last_detail.distance ||
+                                    want.picto != last_detail.picto || want.segment != last_detail.segment));
+        if ((!info && !detail) || (failing && (int32_t)(now - retry_at) < 0))
             continue;
 
         /* Two calls, never one: with the 0x169 signals in the same call, SensorFramework
          * accepts the street name but never sends the multi-frame 0x229 (bench,
          * 2026-11-30); on its own it goes out. */
-        /* The street name goes as ID_EXPORT_NAV_NOMRUE, or, before a roundabout, as
-         * ID_EXPORT_NAV_ZOOM with the exit's segment. The MATT keeps showing the
-         * roundabout (whatever 0x169 and NOMRUE say) until a ZOOM with
-         * FIN_CONSIGNE = 0 ends it (bench, 2026-11-30). */
-        int ok = 1, was_guiding = guiding;
+        /* NOMRUE carries the street between prompts. A ZOOM with FIN_CONSIGNE
+         * = 0 dismisses the detailed instruction before returning to NOMRUE
+         * or showing a different maneuver. */
+        int ok = 1, was_guiding = last_info.active;
         if (info) {
             if (send_body(&want, CLUSTER_INFO) < 0) {
                 ok = 0;
             } else {
-                last.active = want.active;
-                last.picto = want.picto;
-                last.distance = want.distance;
+                last_info = want;
                 info_valid = 1;
-                guiding = want.active;
             }
         }
-        if (street && ok && !want.segment && last.segment) {
-            if (send_body(&want, CLUSTER_ZOOM_END) < 0)
-                ok = 0;
-            else
-                last.segment = 0;
-        }
-        if (street && ok) {
-            if (send_body(&want, want.segment ? CLUSTER_ZOOM : CLUSTER_STREET) < 0) {
+        if (ok && last_detail.zoom && want.zoom != last_detail.zoom) {
+            if (send_body(&want, CLUSTER_ZOOM_END) < 0) {
                 ok = 0;
             } else {
-                memcpy(last.street, want.street, sizeof last.street);
-                last.street_len = want.street_len;
-                last.segment = want.segment;
-                street_active = want.active;
-                street_valid = 1;
+                last_detail.zoom = 0;
+                detail_valid = 0;
+            }
+        }
+        if (detail && ok) {
+            if (send_body(&want, want.zoom ? CLUSTER_ZOOM : CLUSTER_STREET) < 0) {
+                ok = 0;
+            } else {
+                last_detail = want;
+                detail_valid = 1;
             }
         }
         if (!ok) {
@@ -551,8 +593,8 @@ static void *sender_thread(void *arg)
             retry_at = now + 2000;
             continue;
         }
-        if (failing || guiding != was_guiding)
-            fprintf(stderr, "cluster: guidance %s\n", guiding ? "shown" : "ended");
+        if (failing || last_info.active != was_guiding)
+            fprintf(stderr, "cluster: guidance %s\n", last_info.active ? "shown" : "ended");
         failing = 0;
     }
     return NULL;

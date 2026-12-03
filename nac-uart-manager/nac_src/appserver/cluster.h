@@ -9,11 +9,10 @@
  *   0x229 ID_EXPORT_NAV_NOMRUE   943-945: the street name (UTF-8, at most 72
  *                                bytes with its 0; the VUC sends it as a
  *                                multi-frame message)
- *   0x229 ID_EXPORT_NAV_ZOOM     946-974: instead of NOMRUE within 2.4 km of a
- *                                roundabout: the roundabout with an arrow on
- *                                the exit, the distance and the street name;
- *                                one with FIN_CONSIGNE = 0 after it, else the
- *                                MATT keeps the roundabout on the screen
+ *   0x229 ID_EXPORT_NAV_ZOOM     946-974: the MATT's detailed instruction,
+ *                                shown briefly near 1 km and from 400 m until
+ *                                the maneuver changes. FIN_CONSIGNE = 0
+ *                                ends it and returns the display to its page.
  * (Not 0x0A9 ID_EXPORT_NAV2_NOMRUE: SensorFramework rejects its signals here.)
  *
  * Only changes are sent; when guidance ends, once the "inactive" values the
@@ -60,11 +59,22 @@ struct cluster_state {
     unsigned char street[72];
     size_t street_len;
     int segment;  /* cluster_segment(); 0 also when the turn is over 2.4 km away */
+    unsigned zoom;  /* 0 outside the pop-up, otherwise the maneuver's ID */
 };
 void cluster_state_from(const struct nav_state *nav, struct cluster_state *out);
 
+struct cluster_popup {
+    struct nav_state turn;
+    unsigned maneuver;
+    int preview_started;
+    int approaching;
+    uint32_t preview_ms;
+};
+void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *nav,
+                          uint32_t now, struct cluster_state *state);
+
 /* The setSignals body, a(iiay), with the parts asked for: the 0x169 signals,
- * the street name (NOMRUE), the roundabout (ZOOM), or the ZOOM that ends it. */
+ * the street name (NOMRUE), the detailed instruction (ZOOM), or its end. */
 enum { CLUSTER_INFO = 1, CLUSTER_STREET = 2, CLUSTER_ZOOM = 4, CLUSTER_ZOOM_END = 8 };
 void cluster_body(const struct cluster_state *s, int parts, struct dbus_buffer *body);
 

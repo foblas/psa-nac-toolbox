@@ -51,6 +51,7 @@ struct nav_state {
     int event, side;     /* Android Auto's turn event and side */
     int number, angle;   /* roundabout: the exit number (1...) and its angle, degrees */
     int meters;          /* distance to the turn */
+    int distance_for_turn; /* a fresh distance received with or after this turn */
     char road[256];      /* the road of the next turn */
 };
 void nav_snapshot(struct nav_state *s, uint32_t now_ms);

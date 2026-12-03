@@ -55,9 +55,43 @@ static void media_tests(void)
     CHECK(!body.bad && !strcmp(h, media_body), "the bench's media body: %s", h);
 }
 
+static unsigned popup_at(struct cluster_popup *popup, struct nav_state *nav, int meters, uint32_t now)
+{
+    struct cluster_state state;
+    nav->meters = meters;
+    cluster_state_from(nav, &state);
+    cluster_popup_update(popup, nav, now, &state);
+    return state.zoom;
+}
+
+static void popup_tests(void)
+{
+    struct cluster_popup popup = {0};
+    struct nav_state nav = {.active = 1, .event = 4, .side = 2, .distance_for_turn = 1, .road = "Green Lane"};
+    CHECK(!popup_at(&popup, &nav, 1001, 0), "the rounded CAN distance does not start the preview early");
+    unsigned maneuver = popup_at(&popup, &nav, 1000, 100);
+    CHECK(maneuver && popup_at(&popup, &nav, 900, 4099) == maneuver, "the preview lasts four seconds");
+    CHECK(!popup_at(&popup, &nav, 850, 4100) && !popup_at(&popup, &nav, 401, 6000),
+          "the preview closes once and stays closed until 400 m");
+    CHECK(popup_at(&popup, &nav, 400, 7000) == maneuver && popup_at(&popup, &nav, 415, 7500) == maneuver,
+          "the approach stays open through a small distance change");
+    CHECK(popup_at(&popup, &nav, 0, 20000) == maneuver, "the approach has no timer");
+    unsigned next = popup_at(&popup, &nav, 700, 20500);
+    CHECK(next && next != maneuver && popup_at(&popup, &nav, 690, 21000) == next,
+          "a distance jump gives the next same-looking maneuver its own preview");
+    strcpy(nav.road, "New Street");
+    nav.distance_for_turn = 0;
+    CHECK(!popup_at(&popup, &nav, 20, 22000), "a new road waits for its own distance");
+    nav.distance_for_turn = 1;
+    CHECK(popup_at(&popup, &nav, 200, 22500), "the new turn enters the approach directly");
+    nav.active = 0;
+    CHECK(!popup_at(&popup, &nav, 0, 23000), "guidance end clears the prompt");
+}
+
 int main(void)
 {
     media_tests();
+    popup_tests();
     /* pictograms */
     CHECK(cluster_picto(4, 2) == 7 && cluster_picto(4, 1) == 6, "turn right/left");
     CHECK(cluster_picto(3, 2) == 7 && cluster_picto(5, 1) == 6, "slight and sharp turns");
@@ -96,6 +130,11 @@ int main(void)
     cluster_body(&st, CLUSTER_INFO, &body);
     hex(&body, got);
     CHECK(!strcmp(got, bench_body), "0x169 body\n got  %s\n want %s", got, bench_body);
+
+    cluster_body(&st, CLUSTER_ZOOM, &body);
+    hex(&body, got);
+    CHECK(strstr(got, "b3030000000000000100000001") && strstr(got, "cc030000000000000100000000") &&
+          strstr(got, "cd030000000000000100000007"), "a right-turn zoom with no roundabout: %s", got);
 
     /* the street name signals, after the 0x169 ones */
     cluster_body(&st, CLUSTER_INFO | CLUSTER_STREET, &body);

@@ -1299,7 +1299,7 @@ def test_cluster_sender():
             check(wait_for(lambda: os.path.exists(sock)), "nav socket created")
             turn = {"t": 1, "type": "turn", "road": "Ihász u.", "side": 2, "event": 4, "number": 0,
                     "angle": 0, "imageLen": 0}
-            dist = {"t": 2, "type": "distance", "meters": 100, "seconds": 9, "display": 100000, "unit": 1}
+            dist = {"t": 2, "type": "distance", "meters": 1200, "seconds": 40, "display": 1200000, "unit": 2}
 
             # CLUSTER=0: guidance, but nothing goes to the displays
             nav_send(sock, turn)
@@ -1314,7 +1314,7 @@ def test_cluster_sender():
             check(wait_for(lambda: len(sink_calls(sink)) == 2, 4), "CLUSTER=1: sent")
             calls = sink_calls(sink) + [{}, {}]
             first, street = calls[0], calls[1]
-            check(first.get("90") == "01" and first.get("92") == "07" and first.get("97") == "00,0a" and
+            check(first.get("90") == "01" and first.get("92") == "07" and first.get("97") == "00,14" and
                   first.get("93") == "3f,ff" and first.get("99") == "3f" and "945" not in first,
                   f"0x169 signals alone: {first}")
             name = "49,68,c3,a1,73,7a,20,75,2e,00"  # "Ihász u." in UTF-8, with its 0
@@ -1328,10 +1328,10 @@ def test_cluster_sender():
             check(len(sink_calls(sink)) == 2, "no change: nothing sent")
 
             # a new distance: only the 0x169 signals
-            nav_send(sock, dict(dist, t=5, meters=40))
+            nav_send(sock, dict(dist, t=5, meters=1100))
             check(wait_for(lambda: len(sink_calls(sink)) == 3, 4), "distance change sent")
             third = (sink_calls(sink) + [{}] * 3)[2]
-            check(third.get("97") == "00,04" and "945" not in third, f"only 0x169 for a distance: {third}")
+            check(third.get("97") == "00,13" and "945" not in third, f"only 0x169 for a distance: {third}")
 
             # a new road: only the street name, with the default replacements (ő -> ö)
             nav_send(sock, dict(turn, t=6, road="Kőér u."))
@@ -1359,6 +1359,7 @@ def test_cluster_sender():
 
             # guidance again, then switched off while guiding: ended once
             nav_send(sock, dict(turn, t=8))
+            nav_send(sock, dict(dist, t=9))
             check(wait_for(lambda: len(sink_calls(sink)) == 9, 4), "guidance again")
             with open(conf, "w") as f:
                 f.write("ENABLED=1\nCLUSTER=0  # off again\n")
@@ -1372,7 +1373,8 @@ def test_cluster_sender():
             # then ID_EXPORT_NAV_ZOOM (946-974) with the arrow on segment 8, not NOMRUE
             with open(conf, "w") as f:
                 f.write("ENABLED=1\nCLUSTER=1\n")
-            nav_send(sock, dict(turn, t=9, road="Route 21", event=13, angle=180, number=2))
+            nav_send(sock, dict(turn, t=10, road="Route 21", event=13, angle=180, number=2))
+            nav_send(sock, dict(dist, t=11, meters=40))
             check(wait_for(lambda: len(sink_calls(sink)) == 13, 4), "roundabout sent")
             calls = sink_calls(sink) + [{}] * 13
             check(calls[11].get("92") == "05" and calls[11].get("90") == "01", f"0x169 roundabout: {calls[11]}")
@@ -1384,19 +1386,69 @@ def test_cluster_sender():
                   zoom.get("974") == "52,6f,75,74,65,20,32,31,00", f"the zoom, arrow on segment 8: {zoom}")
 
             # closer: the zoom again with the new distance
-            nav_send(sock, dict(dist, t=10, meters=20))
+            nav_send(sock, dict(dist, t=12, meters=20))
             check(wait_for(lambda: len(sink_calls(sink)) == 15, 4), "closer: sent")
             calls = sink_calls(sink) + [{}] * 15
             check(calls[13].get("97") == "00,02" and calls[14].get("948") == "02", f"distance: {calls[13:15]}")
 
             # past it, a normal turn: 0x169, the zoom ended (FIN_CONSIGNE 0), then NOMRUE
-            nav_send(sock, dict(turn, t=11, road="Ihász u."))
+            nav_send(sock, dict(turn, t=13, road="Ihász u."))
+            nav_send(sock, dict(dist, t=14))
             check(wait_for(lambda: len(sink_calls(sink)) == 18, 4), "after the roundabout: sent")
             calls = sink_calls(sink) + [{}] * 18
             check(calls[15].get("92") == "07", f"0x169 turn right: {calls[15]}")
             check(calls[16].get("947") == "00" and calls[16].get("972") == "00" and calls[16].get("974") == "00" and
                   "945" not in calls[16], f"the zoom ended: {calls[16]}")
             check(calls[17].get("945") == name and "946" not in calls[17], f"NOMRUE again: {calls[17]}")
+        finally:
+            p.terminate()
+            p.wait(5)
+
+
+def test_cluster_popup_sender():
+    with tempfile.TemporaryDirectory() as www:
+        sock, conf, sink = (os.path.join(www, n) for n in ("aanav.sock", "aanav.conf", "sink"))
+        with open(conf, "w") as f:
+            f.write("CLUSTER=1\n")
+        p, _ = start(www, "-s", "", "-A", sock, "-K", conf, "-y", sink)
+        try:
+            check(wait_for(lambda: os.path.exists(sock)), "nav socket created")
+            turn = {"type": "turn", "road": "Green Lane", "side": 2, "event": 4, "number": 0, "angle": 0}
+            dist = {"type": "distance", "meters": 1001}
+
+            def guidance(meters):
+                nav_send(sock, turn)
+                nav_send(sock, dict(dist, meters=meters))
+
+            def zooms():
+                return [call for call in sink_calls(sink) if call.get("946") == "01"]
+
+            guidance(1001)
+            check(wait_for(lambda: len(sink_calls(sink)) >= 2), "base guidance sent")
+            check(zooms() == [], "above 1000 m: no preview")
+            guidance(1000)
+            check(wait_for(lambda: len(zooms()) == 1), "at 1000 m: preview")
+            preview = (zooms() + [{}])[0]
+            check(preview.get("947") == "01" and preview.get("948") == "13" and preview.get("973") == "07" and
+                  preview.get("972") == "00", f"right-turn preview: {preview}")
+            guidance(1000)
+            check(wait_for(lambda: len(zooms()) == 2, 6), "preview expires")
+            check((zooms() + [{}, {}])[1].get("947") == "00", "preview dismissal sent")
+
+            guidance(401)
+            check(wait_for(lambda: any(call.get("97") == "00,10" for call in sink_calls(sink))),
+                  "0x169 still tracks the distance between prompts")
+            check(len(zooms()) == 2, "401 m: no approach yet")
+            guidance(400)
+            check(wait_for(lambda: len(zooms()) == 3), "at 400 m: approach")
+            approach = (zooms() + [{}] * 3)[2]
+            check(approach.get("947") == "01" and approach.get("948") == "10", f"approach zoom: {approach}")
+
+            guidance(20)
+            check(wait_for(lambda: len(zooms()) == 4), "approach distance updated")
+            guidance(1500)
+            check(wait_for(lambda: len(zooms()) == 5), "same-looking turn with a distance jump dismisses the zoom")
+            check((zooms() + [{}] * 5)[4].get("947") == "00", "approach dismissal sent")
         finally:
             p.terminate()
             p.wait(5)
@@ -1418,6 +1470,7 @@ test_appservice_settings()
 test_settings_restart()
 test_nac_page()
 test_cluster_sender()
+test_cluster_popup_sender()
 if failures:
     print(f"{len(failures)} appserver test(s) failed")
     sys.exit(1)

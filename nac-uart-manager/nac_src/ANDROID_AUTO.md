@@ -735,16 +735,38 @@ at n × 22.5°: 4 right, 8 straight on, 12 left), the convention of Android
 Auto's angle. Only one arrow head is drawn (with several arrow segments, the
 first one); the others become spokes.
 
-nac-appserver does this since then (`cluster_segment`, `CLUSTER_ZOOM` in
-`cluster.c`): for event 11 or 13 with an angle and the turn at most 2.4 km
-away, the street name goes as the ZOOM (segment = the angle / 22.5, rounded,
-1-15, mirrored for side 1; arrow only, NUM_PICTO_CONS 0, SEG_MQ_RP 1, the
-distance, the street name) instead of NOMRUE, again when the distance code
-changes; once it's past (any other turn, or guidance ends), one ZOOM with
-FIN_CONSIGNE 0, SEG_MQ_RP 0, DISTANCE_CONS invalid (0x1B) and an empty name,
-then NOMRUE as before. `0x169` keeps pictogram 5. Side 1 (left-hand traffic)
-is a guess: not seen. SensorFramework accepts the ZOOM in a call of its own,
-like NOMRUE.
+nac-appserver encodes the exit as the angle / 22.5, rounded to segment 1–15
+and mirrored for side 1. The ZOOM sets the exit segment to arrow, with
+`NUM_PICTO_CONS=0` and `SEG_MQ_RP=1`. `0x169` keeps pictogram 5. Side 1
+(left-hand traffic) is an inference. SensorFramework accepts ZOOM in a
+call of its own, like NOMRUE.
+
+### MATT guidance over another screen
+
+The capture `can_capture/AEE2010_dest_in_2026_12_03_19_06_25.txt` covers
+19:06:17.640–19:06:25.101. Its eight `0x169` frames have guidance active,
+`NUM_PICTO_PRECONS=0x3F` and `DISTANCE_PRECONS=0x1FFF`. The latter two
+values indicate no valid next-turn instruction in those frames. Neither
+`0x229` nor `0x0A9` appears in the file, so it does not capture the
+pop-up's opening or closing.
+
+In the shipped `libNavigationAppLogicLib.so.1.0.0`,
+`CAdviceState::sltInstructionAppeared` sets the detailed pictogram,
+visibility, street and distance. `CNavExportDisplayProxy` forwards
+visibility through `CNavExportFunctionDetailedInstructionNavZoom` to
+`NavZoomMsg::setInstructionStatus` for `0x229` ZOOM. Earlier bench
+testing showed that a ZOOM can latch a maneuver on the MATT and that
+`FIN_CONSIGNE=0` dismisses it.
+
+Android Auto turns uses the same ZOOM on the existing `CLUSTER=1` path.
+It shows each maneuver for four seconds at 1 km, then shows it again from
+400 m until the maneuver changes or guidance ends. The distance thresholds
+and preview duration implement the driver's observation. The approach
+uses the measured distance, before rounding to CAN distance codes. Normal
+turns use the fixed pictogram and roundabouts with an exit angle use
+segments. When dismissing a ZOOM, the sender sends `FIN_CONSIGNE=0`
+before resuming NOMRUE or showing the next maneuver. The basic `0x169`
+guidance continues between prompts.
 
 A side note from the tests: the peer address `getSockAddress` hands out
 sometimes refuses the next connection ("auth: REJECTED EXTERNAL ...") and the
