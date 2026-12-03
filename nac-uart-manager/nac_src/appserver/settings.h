@@ -1,0 +1,57 @@
+/* The NAC settings page's API (nac-uart-manager/NAC_SETTINGS_PLAN.md): the
+ * apps under CUSTOM/apps, and the settings each one describes in
+ * CUSTOM/share/<app>/settings, read and changed over the api=1 socket.
+ *
+ * A description (share/<app>/settings, LF lines; '#' starts a comment):
+ *   title=Swipe volume                  shown on the page
+ *   file=etc/topswipe.conf              the settings file, under CUSTOM/etc/
+ *   apply=hup /tmp/nac-topswipe.pid     after a change: SIGHUP to the pid in that
+ *                                       file (if it is one of the app's programs);
+ *                                       apply=none (or none given): at the next start
+ *   ENABLED  bool  -        1   "Swipe volume on"
+ *   AXIS     enum  x|y      x   "Drag direction"
+ *   STEP_PX  int   5..1000  80  "Movement per volume step (pixels)"
+ * One setting per line: key, type, range, default, label in double quotes.
+ * The settings file has KEY=value lines, read as the apps read them: '#'
+ * starts a comment, spaces around key and value don't count, the last line
+ * of a key counts. A missing key has its default.
+ *
+ * GET settings.json:
+ *   {"ok":true,"data":{"api":1,"apps":[
+ *     {"app":"topswipe","version":"3","running":true,"title":"Swipe volume",
+ *      "file":"etc/topswipe.conf","apply":"reload"|"next start",
+ *      "settings":[{"key":"ENABLED","type":"bool","label":"...","default":true,"value":true},
+ *                  {"key":"AXIS","type":"enum","choices":["x","y"],...,"value":"x"},
+ *                  {"key":"STEP_PX","type":"int","min":5,"max":1000,...,"value":80}]},
+ *     {"app":"usbupdate","version":"4","running":true,"settings":null}],
+ *    "log":["NAC USB update, ...","topswipe: installed 3 (was 2)",...]}}
+ *   "running": whether one of its programs (bin/ files in its FILES, not .so
+ *   or .sh) runs; null for an app without programs.
+ *   "settings" is null for an app without a description; "problem" says why
+ *   when one can't be read. A value in the file that isn't valid is shown as
+ *   the default, with "invalid":"<what the file says>".
+ *   "log" is the end of CUSTOM/update.log (what the USB sticks did).
+ *
+ * POST settings.json, data {"app":"topswipe","key":"STEP_PX","value":90}:
+ *   the key must be described and the value fit its type and range (bool:
+ *   true/false or 1/0, written as 1/0; int: a whole number; enum: one of the
+ *   choices, a string), else
+ *   {"ok":false,"error":"..."} and nothing is written. Otherwise only that
+ *   key's line is rewritten (comments and other lines kept; appended when
+ *   missing), through a temporary file and a rename, then applied:
+ *   {"ok":true,"data":{"app":...,"key":...,"value":90,
+ *                      "applied":"reloaded"|"next start"|"not running"}} */
+#ifndef APPSERVER_SETTINGS_H
+#define APPSERVER_SETTINGS_H
+
+#define SETTINGS_CUSTOM "/Data/mnt-wt/custom"
+#define SETTINGS_API 1
+
+/* The folder with apps/, share/, etc/ and update.log (default SETTINGS_CUSTOM). */
+void settings_root(const char *custom);
+
+/* 1 when the api=1 request is for settings.json, with its reply in *reply
+ * (malloc'd; NULL: no memory); 0 when it is for another path. */
+int settings_api(const char *request, char **reply);
+
+#endif

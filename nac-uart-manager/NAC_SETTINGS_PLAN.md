@@ -299,6 +299,53 @@ On the existing `?api=1` socket, like `media.json`, as `{method, path, data}`:
      and values, refusing an undescribed key and out-of-range values, the
      line rewritten with its comments kept, HUP sent, the page transferred
      and resumed.
+
+   **`settings.json` done (2026-12-03), not committed or built yet;
+   `nacpage.json` and the transfer still to do:**
+   - **The code:** `nac_src/appserver/settings.c` and `settings.h` (the
+     reply format is in the header). A new option `-C custom-dir` (default
+     `/Data/mnt-wt/custom`) is for the tests.
+   - **GET:**
+     - every app in `apps/` with its version;
+     - `running`: whether one of its programs runs. Programs are `bin/`
+       files that aren't `.so` or `.sh`, since those never show as a
+       process's exe. It is null when the app has none (`usbupdate`);
+     - the settings with type, range or choices, label, default and value.
+       bool values are `true`/`false`. A value in the file that isn't valid
+       is shown as the default, with `invalid`;
+     - the last 20 lines of `update.log`;
+     - a description that can't be read gives `settings: null` and a
+       `problem` naming the line.
+   - **POST:**
+     - strict JSON reading: a duplicate key or broken JSON is a `bad
+       request`;
+     - the app name, the key and the value checked against the description
+       (an int must be a JSON number, an enum a string, a bool true/false
+       or 1/0);
+     - every line of that key rewritten in place (the indent, spacing and
+       comment kept), or the key appended;
+     - written through `.tmp` and a rename, under a lock, then read back;
+     - `apply=hup` signals the pid in the pidfile only if
+       `/proc/<pid>/exe` is one of the app's programs. The answer's
+       `applied` is `reloaded`, `not running` or `next start`. `restart` is
+       not done yet and counts as `next start`.
+   - **Tests:** `test_settings` in `test_appserver.py` (a stand-in app whose
+     program is a copy of the shell). The whole `make test` passes on the
+     build VM, and the ARM build is clean.
+   - **Bench (2026-12-03):** the work-in-progress build was run by hand as a
+     second server (port 18301, no car data, no media) next to the
+     installed one, and reached through an SSH tunnel:
+     - GET listed the five apps and Swipe volume's real values (`ZONE_Y1`
+       200, set by the manager), and the `update.log` tail;
+     - `STEP_PX` 4 and `ZONE_Y1` `"85"` (a string) were refused;
+     - `STEP_PX` 90 changed only that line, and nac-topswipe's log showed
+       `step=90px` at once (same pid). Setting it back to 80 left the file
+       byte-identical to before;
+     - the temporary server and its files were removed afterwards.
+   - **For the page:** Swipe volume keeps its old zone when
+     `ZONE_X0 >= ZONE_X1` or `ZONE_Y0 >= ZONE_Y1` (`gesture.c`). Each POST
+     checks one key only, so the page must not let the edges cross (or must
+     move both in the right order).
 3. **`webapp-nac/`:**
    - the toolchain and checks copied from the bridge's `webapp/app/`;
    - the shared components copied in, with `check-shared`;

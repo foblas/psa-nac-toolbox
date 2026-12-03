@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import random
+import shutil
 import signal
 import socket
 import struct
@@ -718,9 +719,9 @@ def spy_copy(can_id, data, kind=0x03, from_vuc=1, channel=0x02):
     return bytes([from_vuc, 1, 0, 0]) + (5000).to_bytes(4, "little") + link
 
 
-def api(port, path, data=None):
+def api(port, path, data=None, method="GET", raw=None):
     ws = Ws(port, "/?api=1")
-    ws.send(0x1, json.dumps({"method": "GET", "path": path, "data": data}).encode())
+    ws.send(0x1, raw if raw is not None else json.dumps({"method": method, "path": path, "data": data}).encode())
     msgs = ws.all()
     return json.loads(msgs[0]) if msgs else None
 
@@ -973,6 +974,156 @@ def test_media():
             p.wait(5)
 
 
+SETTINGS_DESC = """\
+title=Fake app
+file=etc/fake.conf
+apply=hup {pidfile}
+# KEY      TYPE  RANGE    DEFAULT  LABEL
+ENABLED    bool  -        1        "On (really)"
+AXIS       enum  x|y      x        "Direction: x = across"
+STEP_PX    int   5..1000  80       "Step (pixels)"
+MAX_STEPS  int   1..20    3        "Most steps"
+"""
+
+SETTINGS_CONF = """\
+# Fake app settings
+ENABLED=0   # off for now
+ AXIS = y
+STEP_PX=80
+STEP_PX=7000
+"""
+
+
+def test_settings():
+    got_hup = []
+    signal.signal(signal.SIGHUP, lambda *_: got_hup.append(1))
+    with tempfile.TemporaryDirectory() as www:
+        custom = os.path.join(www, "custom")
+        pidfile = os.path.join(custom, "fake.pid")
+        conf = os.path.join(custom, "etc", "fake.conf")
+
+        def put(rel, text, mode=0o644):
+            path = os.path.join(custom, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+            os.chmod(path, mode)
+
+        put("apps/fake/VERSION", "3\n")
+        put("apps/fake/FILES", "bin/nac-fake\nshare/fake/settings\n")
+        put("share/fake/settings", SETTINGS_DESC.format(pidfile=pidfile))
+        put("etc/fake.conf", SETTINGS_CONF)
+        put("apps/lib/VERSION", "1\n")
+        put("apps/lib/FILES", "bin/libx.so\nbin/helper.sh\netc/lib.conf\n")
+        put("apps/broken/VERSION", "2\n")
+        put("apps/broken/FILES", "bin/nac-broken\n")
+        put("share/broken/settings", "file=etc/broken.conf\nSPEED int 9..1 5 \"Speed\"\n")
+        put("update.log", "".join(f"line {i}\n" for i in range(30)))
+        os.makedirs(os.path.join(custom, "bin"))
+        # a program of the app: a copy of the shell, waiting (sleep may be a
+        # coreutils multi-call binary, which refuses another name)
+        shutil.copy(shutil.which("dash") or shutil.which("sh"), os.path.join(custom, "bin", "nac-fake"))
+        fake = subprocess.Popen([os.path.join(custom, "bin", "nac-fake"), "-c", "read x"], stdin=subprocess.PIPE)
+        put("fake.pid", f"{fake.pid}\n")
+
+        p, port = start(www, "-s", "", "-A", "", "-M", "-C", custom)
+        try:
+            got = api(port, "settings.json")
+            data = (got or {}).get("data") or {}
+            apps = {a["app"]: a for a in data.get("apps", [])}
+            check(got and got.get("ok") is True and data.get("api") == 1 and
+                  [a["app"] for a in data["apps"]] == ["broken", "fake", "lib"], f"settings.json: the apps: {got}")
+            check(data.get("log") == [f"line {i}" for i in range(10, 30)], f"settings.json: the log's end: {data.get('log')}")
+            f = apps.get("fake", {})
+            check(f.get("version") == "3" and f.get("running") is True and f.get("title") == "Fake app" and
+                  f.get("file") == "etc/fake.conf" and f.get("apply") == "reload", f"fake app: {f}")
+            s = {x["key"]: x for x in f.get("settings") or []}
+            check(list(s) == ["ENABLED", "AXIS", "STEP_PX", "MAX_STEPS"], f"fake settings in order: {list(s)}")
+            check(s.get("ENABLED") == {"key": "ENABLED", "type": "bool", "label": "On (really)",
+                                       "default": True, "value": False}, f"ENABLED: {s.get('ENABLED')}")
+            check(s.get("AXIS") == {"key": "AXIS", "type": "enum", "label": "Direction: x = across",
+                                    "choices": ["x", "y"], "default": "x", "value": "y"}, f"AXIS: {s.get('AXIS')}")
+            check(s.get("STEP_PX") == {"key": "STEP_PX", "type": "int", "label": "Step (pixels)", "min": 5,
+                                       "max": 1000, "default": 80, "value": 80, "invalid": "7000"},
+                  f"STEP_PX: the last line counts, an invalid value shows the default: {s.get('STEP_PX')}")
+            check((s.get("MAX_STEPS") or {}).get("value") == 3, f"MAX_STEPS: missing, the default: {s.get('MAX_STEPS')}")
+            lib = apps.get("lib", {})
+            check(lib.get("running") is None and lib.get("settings") is None and "problem" not in lib,
+                  f"lib: no programs, no settings: {lib}")
+            br = apps.get("broken", {})
+            check(br.get("running") is False and br.get("settings") is None and
+                  "line 2" in (br.get("problem") or ""), f"broken description: {br}")
+
+            def post(data, raw=None):
+                return api(port, "settings.json", data, "POST", raw)
+
+            before = open(conf).read()
+            refusals = [
+                ({"app": "fake", "key": "SPEED", "value": 1}, "unknown setting"),
+                ({"app": "fake", "key": "STEP_PX", "value": 4}, "out of range 5..1000"),
+                ({"app": "fake", "key": "STEP_PX", "value": 1001}, "out of range"),
+                ({"app": "fake", "key": "STEP_PX", "value": "90"}, "out of range"),
+                ({"app": "fake", "key": "STEP_PX", "value": 90.5}, "out of range"),
+                ({"app": "fake", "key": "AXIS", "value": "z"}, "not one of"),
+                ({"app": "fake", "key": "AXIS", "value": "x\nSTEP_PX=1"}, "not one of"),
+                ({"app": "fake", "key": "ENABLED", "value": 2}, "true or false"),
+                ({"app": "fake", "key": "ENABLED", "value": "1"}, "true or false"),
+                ({"app": "../fake", "key": "ENABLED", "value": True}, "unknown app"),
+                ({"app": "nope", "key": "ENABLED", "value": True}, "unknown app"),
+                ({"app": "lib", "key": "ENABLED", "value": True}, "no settings"),
+                ({"app": "broken", "key": "SPEED", "value": 5}, "line 2"),
+                ({"app": "fake", "key": "ENABLED"}, "data must be"),
+                (None, "data must be"),
+            ]
+            for data, why in refusals:
+                got = post(data)
+                check(got and got.get("ok") is False and why in (got.get("error") or ""),
+                      f"POST {data} refused ({why}): {got}")
+            for raw in (b'{"method":"POST","path":"settings.json","data":{"app":"fake","key":"STEP_PX","value":90}',
+                        b'{"method":"POST","path":"settings.json","path":"x","data":{}}',
+                        b'{"method":"POST","path":"settings.json","data":{"app":"fake","key":"STEP_PX","value":90,"value":91}}'):
+                got = post(None, raw)
+                check(got and got.get("ok") is False and got.get("error") == "bad request", f"bad JSON {raw}: {got}")
+            got = api(port, "settings.json", method="PUT")
+            check(got and got.get("ok") is False, f"PUT refused: {got}")
+            check(open(conf).read() == before, "nothing written by the refusals")
+
+            got = post({"app": "fake", "key": "STEP_PX", "value": 90})
+            check(got == {"ok": True, "data": {"app": "fake", "key": "STEP_PX", "value": 90, "applied": "reloaded"}},
+                  f"STEP_PX=90: {got}")
+            check(wait_for(lambda: fake.poll() is not None) and fake.returncode == -signal.SIGHUP,
+                  f"the program got SIGHUP: {fake.returncode}")
+            got = post({"app": "fake", "key": "AXIS", "value": "x"})
+            check(got and got.get("ok") is True and got["data"]["applied"] == "not running",
+                  f"AXIS=x, the program gone: {got}")
+            got = post({"app": "fake", "key": "MAX_STEPS", "value": 5})
+            check(got and got.get("ok") is True and got["data"]["value"] == 5, f"MAX_STEPS=5: {got}")
+            put("fake.pid", f"{os.getpid()}\n")
+            got = post({"app": "fake", "key": "ENABLED", "value": True})
+            check(got and got.get("ok") is True and got["data"]["value"] is True and
+                  got["data"]["applied"] == "not running" and not got_hup,
+                  f"ENABLED=true, a pid that isn't the app's: not signalled: {got} {got_hup}")
+            check(open(conf).read() == "# Fake app settings\nENABLED=1   # off for now\n AXIS = x\n"
+                  "STEP_PX=90\nSTEP_PX=90\nMAX_STEPS=5\n", f"the file rewritten line by line: {open(conf).read()!r}")
+            check(sorted(os.listdir(os.path.dirname(conf))) == ["fake.conf"], "no temporary file left")
+            got = api(port, "settings.json")
+            s = {x["key"]: x for x in got["data"]["apps"][1]["settings"]}
+            check(s["STEP_PX"]["value"] == 90 and "invalid" not in s["STEP_PX"] and s["AXIS"]["value"] == "x"
+                  and s["ENABLED"]["value"] is True, f"GET after the changes: {s}")
+
+            os.remove(conf)
+            got = post({"app": "fake", "key": "AXIS", "value": "y"})
+            check(got and got.get("ok") is True and open(conf).read() == "AXIS=y\n",
+                  f"no settings file yet: written with the one key: {got}")
+        finally:
+            p.terminate()
+            p.wait(5)
+            if fake.poll() is None:
+                fake.kill()
+                fake.wait()
+            signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+
 def test_cluster_sender():
     with tempfile.TemporaryDirectory() as www:
         sock, conf, sink = (os.path.join(www, n) for n in ("aanav.sock", "aanav.conf", "sink"))
@@ -1097,6 +1248,7 @@ test_large_relay()
 test_navigation()
 test_navturn()
 test_media()
+test_settings()
 test_cluster_sender()
 if failures:
     print(f"{len(failures)} appserver test(s) failed")

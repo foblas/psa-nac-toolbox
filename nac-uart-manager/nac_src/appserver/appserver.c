@@ -22,7 +22,9 @@
  *       and GET navturn.json the phone's picture of the next turn (base64 PNG).
  *       GET media.json: the source playing and Android Auto's track (media.h);
  *       GET mediaart.json its cover (base64 PNG).
- *   /ws                                           relayed to the bridge frame by
+ *       GET and POST settings.json: the custom apps' settings, for the NAC
+ *       settings page (settings.h).
+ *   /ws                                          relayed to the bridge frame by
  *       frame (Telecoding; relay()); a 1011 close when it can't be reached.
  *   /?refresh=1                                   checks the bridge now;
  *       answers {"ok":true}. With &wait=1 it answers once that check has run (at
@@ -62,7 +64,9 @@
  * Usage: nac-appserver [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa]
  *                      [-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket]
  *                      [-A nav-socket] [-T turn-picture] [-K settings] [-y sink] [-E auto|bench|bluetooth-address] [-D port]
- *                      [-M] [-n] [-c] [-o] [-v] [-V]
+ *                      [-C custom-dir] [-M] [-n] [-c] [-o] [-v] [-V]
+ *   -C  the custom folder whose apps' settings settings.json shows and changes
+ *       (default SETTINGS_CUSTOM, /Data/mnt-wt/custom)
  *   -D  also listen on all addresses at this port for PC tools: /ws speaks the bridge's
  *       diagnostic protocol over the ELM327 (PyPSADiag's Websocket mode; needs -E)
  *   -s  the spy device (default /dev/vuc_spy; "" = no car data)
@@ -101,6 +105,7 @@
 #include "frames.h"
 #include "nav.h"
 #include "media.h"
+#include "settings.h"
 #include "cluster.h"
 #include "elm327_api.h"
 #include "elm327_psa.h"
@@ -747,6 +752,16 @@ static void api_call(struct conn *c, const char *path)
         ws_close(c, 1000, NULL);
         return;
     }
+    if (strstr(request, "settings.json")) {
+        char *settings = NULL;
+        if (settings_api(request, &settings)) {
+            ws_text(c->fd, settings ? settings : "{\"ok\":false,\"error\":\"no memory\"}");
+            free(settings);
+            free(request);
+            ws_close(c, 1000, NULL);
+            return;
+        }
+    }
     char host[64], err[200] = "no bridge in the start page (yet)";
     int port = 80;
     char *reply = NULL;
@@ -1362,7 +1377,7 @@ int main(int argc, char **argv)
 {
     const char *address = DEFAULT_ADDRESS, *pidfile = DEFAULT_PIDFILE;
     int port = DEFAULT_PORT, opt, once = 0;
-    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:A:T:K:y:E:D:MncovV")) != -1) {
+    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:A:T:K:y:E:D:C:MncovV")) != -1) {
         switch (opt) {
         case 'l': address = optarg; break;
         case 'P': port = atoi(optarg); break;
@@ -1385,6 +1400,7 @@ int main(int argc, char **argv)
             elm327_address = elm327_bench || strcmp(optarg, "auto") == 0 ? NULL : optarg;
             break;
         case 'D': psa_port = atoi(optarg); break;
+        case 'C': settings_root(optarg); break;
         case 'c': once = 1; break;
         case 'o': any_origin = 1; break;
         case 'v': verbose = 1; break;
@@ -1392,7 +1408,7 @@ int main(int argc, char **argv)
         default:
             fprintf(stderr, "usage: %s [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa] "
                     "[-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket] [-A nav-socket] [-K settings] [-y sink] "
-                    "[-E auto|bench|bluetooth-address] [-D port] [-n] [-c] [-o] [-v] [-V]\n", argv[0]);
+                    "[-E auto|bench|bluetooth-address] [-D port] [-C custom-dir] [-n] [-c] [-o] [-v] [-V]\n", argv[0]);
             return 2;
         }
     }
