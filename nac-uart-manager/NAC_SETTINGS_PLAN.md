@@ -504,8 +504,7 @@ On the existing `?api=1` socket, like `media.json`, as `{method, path, data}`:
 4. **The bridge's web app:** the NAC button, the transfer, the iframe and the
    two messages (bridge repo).
 
-   **Written (2026-12-03), in the bridge repo's working tree; not yet
-   committed there (its rules leave commits to the developer).** See its
+   **Committed in the bridge repo as `57b4a94` (2026-12-03).** See its
    `webapp/app/AGENTS.md`.
    - **Where:** a **NAC** button in Home's top bar, before "Reload app". It
      fits at 800×363 too (the title keeps 592 px).
@@ -537,9 +536,53 @@ On the existing `?api=1` socket, like `media.json`, as `{method, path, data}`:
      button over the bridge app, and its Back brought Home back.
 5. **Bench:** open, change Swipe volume's settings and try them on the
    screen, Back, the bridge offline, a NAC page missing (no button).
+
+   **Bench results (2026-12-03)**
+
+   - The bench bridge already served the packaged web app from `57b4a94`
+     (bundle ID `fb678eca109c48bc90920c32a320ec1f`). The NAC's cached copy
+     had the same ID. Connected Apps showed **NAC** on Home, opened the
+     settings page with the current blue ambience, and returned to Home
+     with **Back**.
+   - Changing the native colour scheme to Red recoloured the open NAC
+     page. Restoring Blue recoloured it again in the same browser window.
+   - The manager installed App service (`4665b52`) and wireless Android
+     Auto, recording both for the USB updater. Switching wireless Android
+     Auto on from the page ran `65-aanav.sh` and `66-aawifi.sh`. Their logs
+     showed the hook active and the MIP port served. Switching it off
+     again returned `/tmp/nac-aawifi.state` to `off: WIRELESS=0` and
+     restored the original config checksum. `CLIENT_OFF` stayed `0`.
+   - Two **+** taps in Swipe volume raised `STEP_PX` from `80` to `90`. The
+     existing process reloaded the new value and logged one knob notch
+     each way during two test swipes. Two **−** taps restored `80` and the
+     original config checksum.
+   - The same `WebBrowser` process returned to Home through six open and
+     close cycles. Its RSS was 80,620 KiB before the cycles, ranged from
+     80,276 to 81,320 KiB after individual cycles, and ended at 80,488 KiB.
+   - With the NAC's TCP traffic to the bridge blocked, **NAC** remained
+     visible on Home and the page opened from the local service. With
+     `nac-page.js` temporarily moved aside, the button disappeared on
+     reload. The firewall rule was removed and the page was restored
+     with its original checksum.
 6. **The App service's own settings** and the manager: the manager's "Swipe
    volume: settings" Task reads the same description, so the two can't
    drift apart. USB_UPDATES.md: "settings are on the NAC's screen".
+
+   **Implemented (2026-12-03, `525dcb0`)**
+
+   - The page shows the ELM327 WebSocket port and Bluetooth adapter as
+     read-only values. The PIN row reports whether a custom PIN is set.
+     `settings.json` rejects writes to App service settings.
+   - The manager uses the packaged Swipe volume description for labels,
+     defaults, ranges, and choices. Its existing Task still loads the
+     values from the NAC and reloads the running program after saving.
+   - The USB guide describes how to reach the settings and which updater
+     version is needed. The App service install summary lists the page.
+   - The build VM's native tests and ARM build passed, along with all 16
+     page tests, 285 manager tests, and all 35 USB updater cases.
+   - The manager installed the final App service build from `34de9a6` on
+     the bench. Its page showed the configured port, remembered adapter,
+     and default PIN status with the read-only heading.
 
 ## Checked on the bench NAC (2026-12-02)
 
