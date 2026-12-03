@@ -43,7 +43,7 @@ patched_sha() {
         0a18694f26a4e3e40b36da3cb907cbc424de9bfb2f1927b75f9e23199773a8e7)   # 42.01.72.32
             echo 405630aee9d47b8c4ae0294cb63518e7b09d3626d8fd7696aca14798060f7865 ;;
         8003855095e3a8af117b721b7515dfb31b770ec8f5bacc4f36d2dcb4ca17768a)   # 44.07.05.22
-            echo 871a31db1679ae77c31df0fa26b7587d5dd8522ac6fdf8657e82da9b01f51734 ;;
+            echo f6a3e739b539f749b99570c94cdc6655f65780f3accbc6ee7041e25334beb662 ;;
     esac
 }
 BT="dbus-send --system --print-reply --dest=com.contiautomotive.Bluetooth.MgrService"

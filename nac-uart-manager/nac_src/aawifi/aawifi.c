@@ -869,18 +869,31 @@ static int run_daemon(int argc, char **argv)
  * UUID 4de17a00-52cb-11e6-bdf4-0800200c9a66, and port "PSA" becomes "MIP".
  * Only for the libraries it was made for (size known, the bytes it replaces
  * checked); 66-aawifi.sh checks the SHA-256 of both files too.
- *   42.01.72.32: 127044 bytes, record 0x19efe, name 0x1d3a8
+ *   42.01.72.32: 127044 bytes, record 0x19efe, name 0x1d3a8, no gate
  *   44.07.05.22: 127140 bytes, record 0x19f1e, name 0x1d3c8 (same bytes
- *                around both, 0x20 later) */
+ *                around both, 0x20 later), plus the connect gate below.
+ *
+ * The connect gate (44.07 only): its CSR_BT_SPP_CONNECT_IND handler rejects
+ * a port that isn't in spell_selected_ports ("SPP .. is not associated with
+ * PCB or SCB, rejecting"), and MIP never is, so the phone's RFCOMM link is
+ * refused and no session starts. At 0xe440 the handler branches to the accept
+ * path only when the flag is set (bne, e3 04 00 1a); forcing that branch
+ * (b, ... ea) accepts MIP too. The stock ports keep their old behaviour (the
+ * flag is set when they connect, so they take the branch either way). 42.01's
+ * handler has no such gate. */
 static int run_patch_spp(int argc, char **argv)
 {
     static const unsigned char old_uuid[16] = {0x3d, 0x92, 0xd6, 0x40, 0xad, 0x7f, 0x11, 0xe0,
                                                0xb7, 0x80, 0x00, 0x02, 0xa5, 0xd5, 0xc5, 0x1b};
     static const unsigned char aa_uuid[16] = {0x4d, 0xe1, 0x7a, 0x00, 0x52, 0xcb, 0x11, 0xe6,
                                               0xbd, 0xf4, 0x08, 0x00, 0x20, 0x0c, 0x9a, 0x66};
-    static const struct { size_t size, uuid_at, name_at; } known[] = {
-        {127044, 0x19efe, 0x1d3a8}, /* 42.01.72.32 */
-        {127140, 0x19f1e, 0x1d3c8}, /* 44.07.05.22 */
+    /* gate_at 0 means the library needs no connect-gate fixup */
+    static const struct {
+        size_t size, uuid_at, name_at, gate_at;
+        unsigned char gate_old[4], gate_new[4];
+    } known[] = {
+        {127044, 0x19efe, 0x1d3a8, 0, {0}, {0}},                                    /* 42.01.72.32 */
+        {127140, 0x19f1e, 0x1d3c8, 0xe440, {0x03, 0x04, 0x00, 0x1a}, {0x03, 0x04, 0x00, 0xea}}, /* 44.07.05.22 */
     };
     enum { MAX_SIZE = 127140 };
     if (argc < 4) {
@@ -895,7 +908,8 @@ static int run_patch_spp(int argc, char **argv)
     size_t i;
     for (i = 0; i < sizeof known / sizeof known[0]; i++)
         if (n == known[i].size && !memcmp(d + known[i].uuid_at, old_uuid, 16) &&
-            !memcmp(d + known[i].name_at, "PSA", 4))
+            !memcmp(d + known[i].name_at, "PSA", 4) &&
+            (known[i].gate_at == 0 || !memcmp(d + known[i].gate_at, known[i].gate_old, 4)))
             break;
     if (i == sizeof known / sizeof known[0]) {
         fprintf(stderr, "patch-spp: %s isn't a library this patch is for\n", argv[2]);
@@ -903,6 +917,8 @@ static int run_patch_spp(int argc, char **argv)
     }
     memcpy(d + known[i].uuid_at, aa_uuid, 16);
     memcpy(d + known[i].name_at, "MIP", 4);
+    if (known[i].gate_at)
+        memcpy(d + known[i].gate_at, known[i].gate_new, 4);
     f = fopen(argv[3], "wb");
     if (!f || fwrite(d, 1, n, f) != n || fclose(f) != 0) {
         fprintf(stderr, "patch-spp: can't write %s\n", argv[3]);

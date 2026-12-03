@@ -166,9 +166,18 @@ undoes it).
 
 **Firmware 44.07.05.22** has a different `libbt-spp.so.1.0` (127140 bytes,
 sha256 `8003855095e3a8af...`) with the same SDP record and port-name table,
-0x20 later: UUID at 0x19f1e, `PSA` at 0x1d3c8. `patch-spp` knows both; the
-patched 44.07 copy is sha256 `871a31db1679ae77...`. (Computed from the
-extract; not tried on a 44.07 NAC yet.)
+0x20 later: UUID at 0x19f1e, `PSA` at 0x1d3c8. `patch-spp` knows both.
+
+44.07 also needs a second change the 42.01 library doesn't. Its
+`CSR_BT_SPP_CONNECT_IND` handler rejects any port that isn't in
+`spell_selected_ports` (`SPP .. is not associated with PCB or SCB,
+rejecting`), and `MIP` never is, so the phone opens the channel and the
+stack drops it — the hotspot never starts. At file offset `0xe440` the
+handler branches to the accept path only when that flag is set (`bne`,
+`e3 04 00 1a`); `patch-spp` forces the branch (`b`, `e3 04 00 ea`) so `MIP`
+is accepted too. The stock ports (COM1/CEA/IAP) are in the list, so they
+take the branch either way and are unaffected. Patched 44.07 copy is sha256
+`f6a3e739b539f749...`.
 
 ### Bluetooth: tried on the bench, the phone connects (2026-12-01)
 
