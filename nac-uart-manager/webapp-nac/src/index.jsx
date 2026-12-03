@@ -1,0 +1,57 @@
+import {render} from 'react-dom';
+import {useEffect, useState} from 'react';
+import App from './App';
+import css from './styles';
+import {createSocketBridge} from './shared/socketBridge';
+import {DEFAULT_THEME, themeCss} from './shared/theme';
+import {readPalette} from './model';
+
+// nac-appserver on the NAC: the page talks to it only, never to the bridge.
+export const ENDPOINT = 'ws://127.0.0.1:18300/';
+
+// The contract with the bridge's web app (NAC_SETTINGS_PLAN.md, "Opening it and going back"):
+// the app writes this script into a full-screen iframe and posts
+//     {type: 'nac-open', theme: {fill, bright, text, dim, chip}}
+// when it is open, and {type: 'nac-theme', theme: ...} when the ambience changes. Back posts
+// the string 'nac-close' to the parent, which removes the iframe. Opened on its own (no
+// parent), Back reloads, which brings back whatever the browser's start page loads.
+function Themed({children}) {
+    const [theme, setTheme] = useState(DEFAULT_THEME);
+    useEffect(() => {
+        function message(event) {
+            const data = event && event.data;
+            if (!data || (data.type !== 'nac-open' && data.type !== 'nac-theme')) { return; }
+            const palette = readPalette(data.theme);
+            setTheme(palette ? {key: 'posted', palette} : DEFAULT_THEME);
+        }
+        window.addEventListener('message', message, false);
+        return () => window.removeEventListener('message', message, false);
+    }, []);
+    return <div className="nac-app" data-theme={theme.key}><style type="text/css">{themeCss(css, theme)}</style>
+        {children}</div>;
+}
+
+function close() {
+    if (window.parent && window.parent !== window) {
+        window.parent.postMessage('nac-close', '*');
+    } else {
+        window.location.reload();
+    }
+}
+
+// Renders the page into container (default: the body); returns the cleanup. options:
+// {endpoint, WebSocket, onClose} for tests.
+export function start(container, options) {
+    const settings = options || {};
+    const target = container || document.body;
+    const bridge = createSocketBridge(settings.endpoint || ENDPOINT, {WebSocket: settings.WebSocket});
+    render(<Themed><div className="app-shell"><App bridge={bridge} onClose={settings.onClose || close} /></div></Themed>,
+        target);
+    return () => render(null, target);
+}
+
+// Started by itself where it is written into a page, unless the page says otherwise first
+// (window.NacPageManual, for tests that call start() with their own options).
+if (typeof window !== 'undefined' && window.document && window.document.body && !window.NacPageManual) {
+    start();
+}

@@ -386,6 +386,78 @@ On the existing `?api=1` socket, like `media.json`, as `{method, path, data}`:
    - for Swipe volume, a drawing of the screen with the zone on it;
    - jsdom tests against a fake nac-appserver;
    - `share/appserver/nac-page.js` added to the appserver package.
+
+   **The page done (2026-12-03), and tried on the bench NAC; not yet
+   committed.** The
+   Swipe volume drawing and the packaging are still to do. See
+   `webapp-nac/README.md`.
+   - **Toolchain:**
+     - the bridge app's webpack and Babel settings, with the tool versions
+       pinned to its lock file;
+     - output `dist/nac-page.js`, about 41.7 KB, which starts by itself;
+     - `check-page.cjs` runs the bridge's checks, plus printable ASCII
+       only, no `</script`, and 128 KiB at most. It writes
+       `dist/nac-page.json` (size, ID, source hash) for the package
+       builder.
+   - **Shared kit:** byte-identical copies from bridge `74cee4f`, listed in
+     `src/shared/SHARED.json`. `npm run check-shared -- <bridge checkout>`
+     reports them all the same.
+   - **The page (`src/App.jsx`, logic in `src/model.js`):**
+     - the apps on the left, with their version and an "on" badge when
+       running, plus a "USB update log" entry;
+     - the chosen app's settings on the right: bool as a switch, enum as
+       segments (or the full-view picker for long lists), int as a stepper
+       whose step is about a hundredth of its range;
+     - each row's help gives the range and default, and after a change the
+       outcome ("Saved, in use now", "Saved; used from the next start",
+       "Not saved: ...");
+     - switches and choices are saved at once. Steps are saved 0.8 s after
+       the last tap, and at most one request per setting is in flight, with
+       only the newest value sent after it;
+     - Swipe volume's zone edges are limited so they can't cross
+       (`PAIRS` in `model.js`);
+     - another API version, or no `settings.json` (an older App service
+       relays it to the bridge), shows the "update the App service" notice
+       with Try again;
+     - the posted palette is checked (five `#rrggbb` colours) before the
+       CSS is themed;
+     - the sidebar stops 110 px above the bottom, clear of the NAC
+       browser's back arrow.
+   - **Tests:** 13 pass under `npm test`: 5 for the logic, 8 for the built
+     page in jsdom against a fake nac-appserver, including in an iframe
+     (Back posts `nac-close`).
+   - **Seen in a PC browser at 1280×720** with a fake server: all ten Swipe
+     volume settings fit without scrolling.
+   - **On the bench NAC (2026-12-03):**
+     - The page was copied to `share/appserver/nac-page.js` by hand, and a
+       test page standing in for the bridge app was loaded in the NAC
+       browser over D-Bus. The test page:
+       - asked `nacpage.json`;
+       - fetched the page over `?nacpage=1` (6 chunks, 41,613 bytes, the
+         right length);
+       - wrote it into a full-screen iframe in a `<script>`;
+       - posted `nac-open` with a red palette;
+       - tapped through the page from outside (the iframe is in the same
+         `null` origin).
+     - **What worked:** it rendered as on the PC, in the posted colours,
+       with the browser's back arrow over the empty bottom-left corner. It
+       listed the five real apps with Swipe volume's real values, and Back
+       posted `nac-close`, after which the test page removed the iframe.
+     - **First run:** no change was saved, because `Object.assign` is
+       missing in the NAC's browser (now in `nac_src/NAC_BROWSER.md`). The
+       page uses small ES5 helpers instead, and the jsdom tests remove
+       `Object.assign` and the other missing APIs before running it.
+     - **Second run:** two + taps in one instant gave 85, not 90, because
+       each tap stepped from the rendered value. + and − and the switches
+       now work from the latest value (a ref), and the test taps three
+       times in one instant.
+     - **Third run:** + + saved `STEP_PX=90` once, and nac-topswipe's log
+       showed `step=90px`. − − saved 80 (`step=80px`). Back closed the
+       page.
+     - **Afterwards:** the start page was loaded back, and the settings
+       file was byte-identical to before. The test files and the
+       hand-copied page were removed: the page isn't in any package or
+       install yet.
 4. **The bridge's web app:** the NAC button, the transfer, the iframe and the
    two messages (bridge repo).
 5. **Bench:** open, change Swipe volume's settings and try them on the

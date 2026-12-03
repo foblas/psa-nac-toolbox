@@ -1,0 +1,25 @@
+{
+    "name": "nac-settings-page",
+    "version": "0.1.0",
+    "private": true,
+    "description": "The NAC settings page: a Preact page opened from the bridge's web app, served by nac-appserver",
+    "scripts": {
+        "build": "webpack --config webpack.config.js && node check-page.cjs",
+        "test": "npm run build && node --test test/model.test.mjs test/page.test.cjs",
+        "check-shared": "node check-shared.cjs"
+    },
+    "dependencies": {
+        "preact": "10.29.8"
+    },
+    "devDependencies": {
+        "@babel/core": "7.29.7",
+        "@babel/preset-env": "7.29.7",
+        "@babel/preset-react": "7.29.7",
+        "acorn": "8.19.0",
+        "babel-loader": "10.1.1",
+        "jsdom": "26.1.0",
+        "terser-webpack-plugin": "5.6.1",
+        "webpack": "5.111.1",
+        "webpack-cli": "6.0.1"
+    }
+}

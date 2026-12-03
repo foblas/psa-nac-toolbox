@@ -36,6 +36,16 @@ Security findings about this browser are in
   Babel with `preset-env` for `ie: 9`, `loose`, and terser `ecma: 5`,
   `ascii_only`), and add no code that needs Promise, Map, Set or Symbol. An
   ES5 syntax check doesn't catch a missing runtime API.
+- **`Object.assign` is missing too** (2026-12-03). The first NAC run of the
+  settings page lost every change: its state updates called
+  `Object.assign`, which threw in the click handler, while Back, which
+  doesn't use it, worked. Babel's `preset-env` compiles syntax but adds no
+  polyfills (`useBuiltIns: false`), so this broke only on the NAC.
+  - `webapp-nac`'s jsdom tests now remove `Object.assign`, `Promise`, `Map`,
+    `Set`, `Symbol`, `fetch` and a few ES2015 methods from the page's window
+    before running it.
+  - Errors in an iframe's handlers aren't reported by an `onerror` set
+    before `document.open()`: the open replaces it.
 
 ## Screen space
 
