@@ -3,6 +3,9 @@ __pycache__/
 *.pyo
 *.egg-info/
 dist/
+# The built NAC settings page is versioned, like the built NAC programs: the USB package
+# builder takes it from here, and Node is needed only to rebuild it.
+!nac-uart-manager/webapp-nac/dist/
 build/
 .pytest_cache/
 *.db
