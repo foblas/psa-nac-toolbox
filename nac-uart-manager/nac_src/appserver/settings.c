@@ -12,6 +12,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "settings.h"
@@ -24,6 +25,8 @@
 #define LOG_BYTES 4096      /* the end of update.log read */
 #define LOG_LINES 20
 #define MAX_PROCS 1024
+#define MAX_SCRIPTS 4       /* start.d scripts of apply=restart */
+#define RESTART_LOGS "/tmp/nac-custom"   /* where the boot writes the start.d logs */
 
 static char root[256] = SETTINGS_CUSTOM;
 static pthread_mutex_t write_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -367,7 +370,8 @@ struct setting {
 
 struct desc {
     char title[64], file[64], pidfile[128], problem[160];
-    int apply, count;
+    char scripts[MAX_SCRIPTS][64];   /* apply=restart: start.d/<name>.sh, run in this order */
+    int apply, count, nscripts;
     struct setting s[MAX_SETTINGS];
 };
 
@@ -470,6 +474,23 @@ static int path_ok(const char *s)
     return name_ok(s, 127, "/._-") && !strstr(s, "..") && !strstr(s, "//");
 }
 
+/* "start.d/65-a.sh start.d/66-b.sh": the scripts of apply=restart into d;
+ * NULL, or why they aren't valid */
+static const char *parse_scripts(char *v, struct desc *d)
+{
+    char *at = NULL;
+    for (char *s = strtok_r(v, " \t", &at); s; s = strtok_r(NULL, " \t", &at)) {
+        size_t n = strlen(s);
+        if (strncmp(s, "start.d/", 8) || n < 12 || strcmp(s + n - 3, ".sh") || s[8] == '.' ||
+            !name_ok(s + 8, sizeof d->scripts[0] - 9, "._-"))
+            return "restart takes start.d/<name>.sh scripts";
+        if (d->nscripts == MAX_SCRIPTS)
+            return "too many restart scripts";
+        strcpy(d->scripts[d->nscripts++], s);
+    }
+    return d->nscripts ? NULL : "restart takes start.d/<name>.sh scripts";
+}
+
 /* CUSTOM/share/<app>/settings into d: 1 read, 0 there is none, -1 not
  * valid (d->problem says why) */
 static int read_desc(const char *app, struct desc *d)
@@ -512,7 +533,8 @@ static int read_desc(const char *app, struct desc *d)
                     d->apply = A_HUP;
                     strcpy(d->pidfile, trim(v + 4));
                 } else if (!strncmp(v, "restart ", 8)) {
-                    d->apply = A_RESTART;     /* not done yet: at the next start */
+                    d->apply = A_RESTART;
+                    why = parse_scripts(v + 8, d);
                 } else {
                     why = "apply must be hup <pidfile>, restart <script> or none";
                 }
@@ -818,7 +840,8 @@ static char *get_reply(void)
             put_str(&o, d->title[0] ? d->title : names[i]);
             put(&o, ",\"file\":");
             put_str(&o, d->file);
-            put(&o, ",\"apply\":\"%s\",\"settings\":", d->apply == A_HUP ? "reload" : "next start");
+            put(&o, ",\"apply\":\"%s\",\"settings\":",
+                d->apply == A_HUP ? "reload" : d->apply == A_RESTART ? "restart" : "next start");
             put_settings(&o, d, conf);
             if (!conf && conf_errno != ENOENT) {
                 put(&o, ",\"problem\":");
@@ -903,9 +926,107 @@ static int write_file(const char *path, const char *text)
     return 0;
 }
 
-/* SIGHUP to the pid in d->pidfile if it is one of the app's programs */
+/* apply=restart: the start.d scripts run again, in order, as the boot runs them
+ * (setsid sh, output to RESTART_LOGS/<name>.log), by one thread at a time. A
+ * save while they run queues one more round after it (with the scripts of every
+ * save queued meanwhile), so each change is applied, and runs never overlap: the
+ * scripts read the settings file when they start. */
+static pthread_mutex_t restart_lock = PTHREAD_MUTEX_INITIALIZER;
+static int restarting;                       /* a restart thread runs */
+static char queued[MAX_SCRIPTS * 2][64];     /* scripts for the round after it */
+static int nqueued;
+
+static void queue_scripts(const struct desc *d)
+{
+    for (int i = 0; i < d->nscripts; i++) {
+        int have = 0;
+        for (int j = 0; j < nqueued; j++)
+            have |= !strcmp(queued[j], d->scripts[i]);
+        if (!have && nqueued < MAX_SCRIPTS * 2)
+            strcpy(queued[nqueued++], d->scripts[i]);
+    }
+}
+
+/* One script, waited for. The child only calls async-signal-safe functions (this
+ * process has threads); the D-Bus address is set by the shell, since the scripts
+ * use systemctl and dbus-send (outside a login shell they silently fail without it). */
+static void run_script(const char *script)
+{
+    char path[512], log[512];
+    const char *name = strrchr(script, '/') + 1;
+    snprintf(path, sizeof path, "%s/%.63s", root, script);
+    snprintf(log, sizeof log, RESTART_LOGS "/%.*s.log", (int)(strlen(name) - 3), name);
+    mkdir(RESTART_LOGS, 0755);
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        int in = open("/dev/null", O_RDONLY);
+        int out = open(log, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (in >= 0)
+            dup2(in, 0);
+        if (out >= 0) {
+            dup2(out, 1);
+            dup2(out, 2);
+        }
+        for (int fd = 3; fd < 1024; fd++)
+            close(fd);
+        execl("/bin/sh", "sh", "-c",
+              "DBUS_SYSTEM_BUS_ADDRESS=${DBUS_SYSTEM_BUS_ADDRESS:-unix:path=/run/dbus/system_bus_socket} "
+              "exec sh \"$0\"", path, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0)
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+            ;
+}
+
+static void *restart_thread(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        char scripts[MAX_SCRIPTS * 2][64];
+        pthread_mutex_lock(&restart_lock);
+        int n = nqueued;
+        memcpy(scripts, queued, sizeof scripts);
+        nqueued = 0;
+        if (!n)
+            restarting = 0;
+        pthread_mutex_unlock(&restart_lock);
+        if (!n)
+            return NULL;
+        for (int i = 0; i < n; i++)
+            run_script(scripts[i]);
+    }
+}
+
+static const char *restart(const struct desc *d)
+{
+    pthread_mutex_lock(&restart_lock);
+    queue_scripts(d);
+    const char *result = "restarting";
+    if (!restarting) {
+        pthread_t t;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&t, &attr, restart_thread, NULL) == 0) {
+            restarting = 1;
+        } else {
+            nqueued = 0;
+            result = "next start";
+        }
+        pthread_attr_destroy(&attr);
+    }
+    pthread_mutex_unlock(&restart_lock);
+    return result;
+}
+
+/* SIGHUP to the pid in d->pidfile if it is one of the app's programs; the
+ * scripts of apply=restart run again */
 static const char *apply(const char *app, const struct desc *d)
 {
+    if (d->apply == A_RESTART)
+        return restart(d);
     if (d->apply != A_HUP)
         return "next start";
     char line[32], path[64], exe[512];

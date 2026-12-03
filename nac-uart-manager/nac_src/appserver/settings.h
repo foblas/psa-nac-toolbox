@@ -7,6 +7,9 @@
  *   file=etc/topswipe.conf              the settings file, under CUSTOM/etc/
  *   apply=hup /tmp/nac-topswipe.pid     after a change: SIGHUP to the pid in that
  *                                       file (if it is one of the app's programs);
+ *                                       apply=restart start.d/65-a.sh start.d/66-b.sh:
+ *                                       those scripts run again, in order, detached
+ *                                       (logs in /tmp/nac-custom, as at boot);
  *                                       apply=none (or none given): at the next start
  *   ENABLED  bool  -        1   "Swipe volume on"
  *   AXIS     enum  x|y      x   "Drag direction"
@@ -19,7 +22,7 @@
  * GET settings.json:
  *   {"ok":true,"data":{"api":1,"apps":[
  *     {"app":"topswipe","version":"3","running":true,"title":"Swipe volume",
- *      "file":"etc/topswipe.conf","apply":"reload"|"next start",
+ *      "file":"etc/topswipe.conf","apply":"reload"|"restart"|"next start",
  *      "settings":[{"key":"ENABLED","type":"bool","label":"...","default":true,"value":true},
  *                  {"key":"AXIS","type":"enum","choices":["x","y"],...,"value":"x"},
  *                  {"key":"STEP_PX","type":"int","min":5,"max":1000,...,"value":80}]},
@@ -40,7 +43,9 @@
  *   key's line is rewritten (comments and other lines kept; appended when
  *   missing), through a temporary file and a rename, then applied:
  *   {"ok":true,"data":{"app":...,"key":...,"value":90,
- *                      "applied":"reloaded"|"next start"|"not running"}} */
+ *                      "applied":"reloaded"|"restarting"|"next start"|"not running"}}
+ *   "restarting": the scripts run now or right after the round already running
+ *   (a save during a round queues one more, so rounds never overlap). */
 #ifndef APPSERVER_SETTINGS_H
 #define APPSERVER_SETTINGS_H
 

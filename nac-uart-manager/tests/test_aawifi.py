@@ -87,8 +87,28 @@ def test_files():
         data = rf.read(f)
         assert data.startswith(b"#!/bin/sh\n") and b"\r" not in data, f
     assert set(uu.files_of("aawifi")) == {"bin/libnac-aawifi.so", "bin/nac-aawifi", "bin/aawifi-helper.sh",
-                                          "start.d/66-aawifi.sh", "etc/aawifi.conf"}
+                                          "start.d/66-aawifi.sh", "etc/aawifi.conf", "share/aawifi/settings"}
     assert "start.d/65-aanav.sh" in uu.files_of("aanav")  # loads the wireless hook too
+    rm = aw.remove_command()
+    assert aw.DESCRIPTION in rm and "rmdir /Data/mnt-wt/custom/share/aawifi" in rm
+
+
+def test_settings_description():
+    """share/aawifi/settings, what the NAC settings page shows (NAC_SETTINGS_PLAN.md): the
+    WIRELESS switch with the manager's default, applied the way the manager applies it."""
+    text = rf.read(aw.DESCRIPTION).decode("ascii")
+    assert "\r" not in text
+    lines = [line for line in text.splitlines() if line and not line.startswith("#")]
+    head = dict(line.split("=", 1) for line in lines if "=" in line)
+    assert head == {"title": "Wireless Android Auto", "file": "etc/aawifi.conf",
+                    "apply": "restart start.d/65-aanav.sh start.d/66-aawifi.sh"}
+    assert aw.CONF.endswith("/" + head["file"])
+    # the scripts in the order apply_command runs them
+    scripts = [f"{aw.CUSTOM}/{s}" for s in head["apply"].split()[1:]]
+    assert scripts == [aw.AANAV_START, aw.START]
+    rows = [line.split(None, 4) for line in lines if "=" not in line]
+    assert [r[:4] for r in rows] == [["WIRELESS", "bool", "-", str(aw.AawifiSettings().WIRELESS)]]
+    assert rows[0][4].startswith('"') and rows[0][4].endswith('"') and "Bluetooth" in rows[0][4]
 
 
 def test_patch_constants_agree():

@@ -15,6 +15,7 @@ On the NAC:
     /Data/mnt-wt/custom/etc/aawifi.conf         the settings
     /Data/mnt-wt/custom/etc/aawifi.key          the hotspot's key (made once, 0600)
     /Data/mnt-wt/custom/etc/aawifi.failed       Bluetooth didn't come back with the patch
+    /Data/mnt-wt/custom/share/aawifi/settings   what the NAC settings page shows (the on/off switch)
     /tmp/nac-aawifi.state                       66-aawifi.sh's last result
     /tmp/nac-aawifi.log                         the daemon's log
 """
@@ -35,6 +36,9 @@ START = f"{CUSTOM}/start.d/66-aawifi.sh"
 CONF = f"{CUSTOM}/etc/aawifi.conf"
 KEY = f"{CUSTOM}/etc/aawifi.key"
 FAILED = f"{CUSTOM}/etc/aawifi.failed"
+# What the NAC settings page shows (NAC_SETTINGS_PLAN.md): the WIRELESS switch, applied by
+# nac-appserver running 65-aanav.sh and 66-aawifi.sh again (apply=restart)
+DESCRIPTION = f"{CUSTOM}/share/aawifi/settings"
 STATE = "/tmp/nac-aawifi.state"
 LOG = "/tmp/nac-aawifi.log"
 AANAV_LOG = "/tmp/nac-custom/65-aanav.log"
@@ -196,11 +200,12 @@ def remove_command(keep_settings: bool = True) -> str:
     daemon; 65 then drops the hook from the service), delete the files. The key is
     kept with the settings. 65-aanav.sh stays: turn-by-turn shares it."""
     c, s = shell_quote(CONF), shell_quote(START)
-    files = [LIB, DAEMON, HELPER, START, FAILED] + ([] if keep_settings else [CONF, KEY])
+    files = [LIB, DAEMON, HELPER, START, FAILED, DESCRIPTION] + ([] if keep_settings else [CONF, KEY])
     return (f"if [ -f {s} ]; then [ -f {c} ] && cp {c} {c}.keep; "
             f"printf 'WIRELESS=0\\n' > {c}; sh {s} > {shell_quote(START_LOG)} 2>&1; "
             f"[ -f {c}.keep ] && mv -f {c}.keep {c} || rm -f {c}; fi; "
             f"rm -f {' '.join(shell_quote(f) for f in files)} {s}.bak {shell_quote(STATE)}; "
+            f"rmdir {shell_quote(DESCRIPTION.rsplit('/', 1)[0])} 2>/dev/null; "
             f"[ -f {shell_quote(AANAV_START)} ] && sh {shell_quote(AANAV_START)} > "
             f"{shell_quote(AANAV_LOG)} 2>&1; "
             "echo AW_REMOVED")

@@ -102,6 +102,7 @@ class InstallAawifi(Action):
                 f"copy {aw.LIB}, {aw.DAEMON} and {aw.HELPER} (over SSH, SHA-256 checked)",
                 f"copy {aw.START} and {aw.AANAV_START} (shared with turn-by-turn)",
                 f"write {aw.CONF} with the defaults (WIRELESS=0), only if it doesn't exist",
+                f"copy {aw.DESCRIPTION} (the on/off switch on the NAC settings page)",
                 f"sh {aw.AANAV_START}; sh {aw.START}: with WIRELESS=1 the Android Auto service and "
                 "Bluetooth are restarted once (a connected phone reconnects); the Bluetooth patch is "
                 "undone again if Bluetooth doesn't come back with it",
@@ -113,7 +114,8 @@ class InstallAawifi(Action):
     def apply(self, journal: JournalEntry, **kwargs: Any) -> JournalEntry:
         start = time.time()
         journal.status = ActionStatus.RUNNING
-        dirs = " ".join(shell_quote(d) for d in (f"{aw.CUSTOM}/bin", f"{aw.CUSTOM}/etc", f"{aw.CUSTOM}/start.d"))
+        dirs = " ".join(shell_quote(d) for d in (f"{aw.CUSTOM}/bin", f"{aw.CUSTOM}/etc", f"{aw.CUSTOM}/start.d",
+                                                 aw.DESCRIPTION.rsplit("/", 1)[0]))
         r = self._runner.run(f"mkdir -p {dirs} && echo ok", timeout=15.0)
         if "ok" not in r.stdout:
             return _fail(journal, start, f"Could not prepare the folders: {r.stdout}")
@@ -131,6 +133,8 @@ class InstallAawifi(Action):
                               uploader=self.uploader)
             script = remote_files.copy(self._runner, aw.START, remote_files.read(aw.START), "755",
                                        uploader=self.uploader)
+            remote_files.copy(self._runner, aw.DESCRIPTION, remote_files.read(aw.DESCRIPTION), "644",
+                              uploader=self.uploader)
             have_conf = "yes" in self._runner.run(f"[ -f {shell_quote(aw.CONF)} ] && echo yes",
                                                   timeout=5.0).stdout
             if not have_conf:
@@ -253,7 +257,7 @@ class RemoveAawifi(Action):
         return []
 
     def plan(self, **kwargs: Any) -> ActionPlan:
-        files = [aw.LIB, aw.DAEMON, aw.HELPER, aw.START] + ([] if kwargs.get("keep_settings", True)
+        files = [aw.LIB, aw.DAEMON, aw.HELPER, aw.START, aw.DESCRIPTION] + ([] if kwargs.get("keep_settings", True)
                                                               else [aw.CONF, aw.KEY])
         return ActionPlan(nac_commands=[f"sh {aw.START} with WIRELESS=0 (Bluetooth patch, firewall, daemon off)",
                                         f"rm {' '.join(files)}",

@@ -211,7 +211,28 @@ STEP_PX      int   5..1000    80       "Movement per volume step (pixels)"
   JSON shaped like the bridge's `setup/schema.json` (sections with fields and
   options), so the bridge app's way of drawing a settings form carries over.
 - `apply=` says what makes a change take effect: `hup <pidfile>`,
-  `restart <start.d script>`, or `none` (read at the next start).
+  `restart <start.d script> [<start.d script>...]`, or `none` (read at the
+  next start).
+  - `restart` (written 2026-12-03, for wireless Android Auto): after a
+    save, nac-appserver runs the scripts again, in order, the way the boot
+    runs them. They run detached (`setsid sh`), with output in
+    `/tmp/nac-custom/<name>.log`, stdin from `/dev/null`, and the D-Bus
+    address set, since the scripts use `systemctl` and `dbus-send`. One
+    thread runs them. A save during a run queues one more round after it,
+    so rounds never overlap, and the last value always gets applied. The
+    reply says `"applied":"restarting"`, and `settings.json` says
+    `"apply":"restart"`; the page shows "a change restarts the app" and
+    "Saved; the app restarts with it now".
+  - At most four scripts, each `start.d/<name>.sh`; anything else makes
+    the description invalid.
+- **Wireless Android Auto** (`share/aawifi/settings`) has only the on/off
+  switch, `WIRELESS`, with
+  `apply=restart start.d/65-aanav.sh start.d/66-aawifi.sh`: the same two
+  scripts, in the same order, as the manager's apply. Switching it on or
+  off restarts the Android Auto service and Bluetooth, so a connected phone
+  or a call drops; the label says Bluetooth restarts. Its other settings
+  stay with the manager's Task. `tests/test_aawifi.py` checks the
+  description against the manager's settings and scripts.
 - **Where it goes:** not in `etc/`, because the updater keeps existing `etc/`
   files (the user's settings) and would never update a description there.
   A new folder `share/<app>/` that updates like `bin/`. The updater's

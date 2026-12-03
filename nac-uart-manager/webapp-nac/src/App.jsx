@@ -186,8 +186,8 @@ export default function App({bridge, onClose}) {
 function AppDetail({app, values, texts, states, picker, onPick, onSet, onStep, onFlip, onTyped}) {
     const head = <div className="np-head">{versionText(app.version)}
         {app.running === true ? ' · running' : app.running === false ? ' · not running' : ''}
-        {app.settings && app.settings.length ? (app.apply === 'reload' ?
-            ' · changes are used at once' : ' · changes are used from the next start') : ''}</div>;
+        {app.settings && app.settings.length ? (app.apply === 'reload' ? ' · changes are used at once' :
+            app.apply === 'restart' ? ' · a change restarts the app' : ' · changes are used from the next start') : ''}</div>;
     if (app.problem) {
         return <div>{head}<Notice title="The settings description can't be read">{app.problem}</Notice></div>;
     }

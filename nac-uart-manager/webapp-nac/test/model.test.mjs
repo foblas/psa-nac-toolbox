@@ -64,6 +64,10 @@ test('Typed numbers and steps', () => {
     assert.equal(stepOf({min: 1, max: 20}), 1);
     assert.equal(appliedText('reloaded'), 'Saved, in use now');
     assert.equal(appliedText('next start'), 'Saved; used from the next start');
+    assert.equal(appliedText('restarting'), 'Saved; the app restarts with it now');
+    const restart = readSettings({api: API, apps: [{app: 'aawifi', version: '1', running: true, apply: 'restart', settings: []},
+        {app: 'x', version: '1', running: true, apply: 'reboot', settings: []}]});
+    assert.deepEqual(restart.apps.map(a => a.apply), ['restart', 'next start']);
 });
 
 function fakeTimers() {

@@ -1124,6 +1124,93 @@ def test_settings():
             signal.signal(signal.SIGHUP, signal.SIG_DFL)
 
 
+RESTART_SCRIPT = """\
+#!/bin/sh
+echo "{name} out"
+echo "{name}-start $(sed -n 's/^WIRELESS=//p' {conf}) sid=$(cut -d' ' -f6 /proc/$$/stat) pid=$$ \
+sockets=$(ls -l /proc/$$/fd | grep -c socket) in=$(readlink /proc/$$/fd/0) dbus=$DBUS_SYSTEM_BUS_ADDRESS" >> {ran}
+sleep 1
+echo "{name}-end" >> {ran}
+"""
+
+
+def test_settings_restart():
+    """apply=restart: the scripts run again, in order, detached; saves during a round queue one more."""
+    with tempfile.TemporaryDirectory() as www:
+        custom = os.path.join(www, "custom")
+        conf = os.path.join(custom, "etc", "wifi.conf")
+        ran = os.path.join(www, "ran")
+
+        def put(rel, text):
+            path = os.path.join(custom, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+
+        put("apps/wifi/VERSION", "1\n")
+        put("apps/wifi/FILES", "start.d/91-one.sh\nstart.d/92-two.sh\nshare/wifi/settings\n")
+        put("share/wifi/settings", "title=Wifi\nfile=etc/wifi.conf\n"
+            "apply=restart start.d/91-one.sh  start.d/92-two.sh\nWIRELESS bool - 0 \"Wireless on\"\n")
+        put("etc/wifi.conf", "WIRELESS=0\n")
+        for name in ("91-one", "92-two"):
+            put(f"start.d/{name}.sh", RESTART_SCRIPT.format(name=name, conf=conf, ran=ran))
+        bad = {"b1": "restart", "b2": "restart start.d/../x.sh", "b3": "restart bin/x.sh",
+               "b4": "restart start.d/x.sh;reboot", "b5": "restart start.d/a.sh start.d/b.sh start.d/c.sh "
+                                                         "start.d/d.sh start.d/e.sh"}
+        for app, apply_line in bad.items():
+            put(f"apps/{app}/VERSION", "1\n")
+            put(f"share/{app}/settings", f"file=etc/{app}.conf\napply={apply_line}\nX bool - 0 \"X\"\n")
+        saved_dbus = os.environ.pop("DBUS_SYSTEM_BUS_ADDRESS", None)
+        p, port = start(www, "-s", "", "-A", "", "-M", "-C", custom)
+        try:
+            got = api(port, "settings.json")
+            apps = {a["app"]: a for a in ((got or {}).get("data") or {}).get("apps", [])}
+            check(apps.get("wifi", {}).get("apply") == "restart", f"apply restart: {apps.get('wifi')}")
+            for app in bad:
+                check(apps.get(app, {}).get("settings") is None and "restart" in (apps[app].get("problem") or ""),
+                      f"{bad[app]!r} refused: {apps.get(app)}")
+
+            def lines():
+                return open(ran).read().split("\n")[:-1] if os.path.exists(ran) else []
+
+            got = api(port, "settings.json", {"app": "wifi", "key": "WIRELESS", "value": True}, "POST")
+            check(got and got.get("ok") is True and got["data"]["applied"] == "restarting", f"WIRELESS=1: {got}")
+            check(wait_for(lambda: len(lines()) == 4, 10), f"one round: {lines()}")
+            first = lines()
+            check([x.split(" ")[0] for x in first] == ["91-one-start", "91-one-end", "92-two-start", "92-two-end"],
+                  f"the scripts in order, one after the other: {first}")
+            fields = dict(f.split("=", 1) for f in first[0].split(" ")[2:])
+            check(first[0].split(" ")[1] == "1", f"the script read the new value: {first[0]}")
+            check(fields["sid"] == fields["pid"], f"in a session of its own (setsid): {first[0]}")
+            check(fields["in"] == "/dev/null" and fields["sockets"] == "0",
+                  f"stdin /dev/null, none of the server's sockets: {first[0]}")
+            check(fields["dbus"] == "unix:path=/run/dbus/system_bus_socket", f"the D-Bus address set: {first[0]}")
+            log = "/tmp/nac-custom/91-one.log"
+            check(open(log).read() == "91-one out\n", f"its output in {log}")
+
+            # three saves while a round runs: one more round after it, with the last value; no overlap
+            os.remove(ran)
+            for value in (True, False, True, False):
+                got = api(port, "settings.json", {"app": "wifi", "key": "WIRELESS", "value": value}, "POST")
+                check(got and got["data"]["applied"] == "restarting", f"WIRELESS={value}: {got}")
+                if value is True and not lines():
+                    wait_for(lambda: lines(), 5)   # the first round has started
+            check(wait_for(lambda: len(lines()) == 8, 15), f"two rounds: {lines()}")
+            time.sleep(2.5)
+            got_lines = lines()
+            check([x.split(" ")[0] for x in got_lines] == ["91-one-start", "91-one-end", "92-two-start", "92-two-end"] * 2,
+                  f"two rounds, never overlapping, no third: {got_lines}")
+            check(got_lines[4].split(" ")[1] == "0", f"the second round read the last value: {got_lines[4]}")
+        finally:
+            p.terminate()
+            p.wait(5)
+            if saved_dbus is not None:
+                os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = saved_dbus
+            for name in ("91-one", "92-two"):
+                if os.path.exists(f"/tmp/nac-custom/{name}.log"):
+                    os.remove(f"/tmp/nac-custom/{name}.log")
+
+
 def test_nac_page():
     with tempfile.TemporaryDirectory() as www:
         custom = os.path.join(www, "custom")
@@ -1295,6 +1382,7 @@ test_navigation()
 test_navturn()
 test_media()
 test_settings()
+test_settings_restart()
 test_nac_page()
 test_cluster_sender()
 if failures:
