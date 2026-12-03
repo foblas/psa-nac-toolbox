@@ -64,7 +64,8 @@ function fakeServer(w, data) {
                 reply = {ok: false, error: d.key + ': out of range ' + s.min + '..' + s.max};
             } else {
                 s.value = d.value;
-                reply = {ok: true, data: {app: d.app, key: d.key, value: d.value, applied: 'reloaded'}};
+                reply = {ok: true, data: {app: d.app, key: d.key, value: d.value,
+                    applied: app.apply === 'restart' ? 'restarting' : 'reloaded'}};
             }
         } else {
             reply = {ok: false, error: 'bridge-offline'};
@@ -151,6 +152,28 @@ test('Shows App service status without controls and still opens the first editab
         assert.match(t.row('PIN').textContent, /Custom PIN/);
         assert.equal(t.$('.st-main button, .st-main input'), null);
         assert.deepEqual(t.server.requests.map(request => request.method), ['GET']);
+    } finally {
+        t.stop();
+        t.w.close();
+    }
+});
+
+test('Shows Android Auto turns settings and saves switches through the settings API', async () => {
+    const data = DATA();
+    const settings = [['ENABLED', true], ['START', false], ['TURN_IMAGE', true], ['CLUSTER', false],
+        ['STREET_MAP', true]].map(([key, value]) => ({key, value, default: value, type: 'bool', label: key}));
+    data.apps.push({app: 'aanav', version: 'manager', running: false, apply: 'restart', settings});
+    const t = open(data);
+    try {
+        await until(() => t.$$('.st-item').some(e => /Android Auto turns/.test(e.textContent)), 'the app list');
+        t.$$('.st-item').filter(e => /Android Auto turns/.test(e.textContent))[0].click();
+        await until(() => t.row('CLUSTER'), 'Android Auto turns settings');
+        assert.deepEqual(t.$$('[role="switch"]').map(e => e.id), settings.map(s => 'np-aanav-' + s.key));
+        assert.equal(t.$('.np-head').textContent, 'installed by the manager · changes may restart the app');
+        t.row('CLUSTER').querySelector('[role="switch"]').click();
+        await until(() => /Saved, applying changes/.test(t.row('CLUSTER').textContent), 'CLUSTER saved');
+        assert.deepEqual(t.server.requests[1], {method: 'POST', path: 'settings.json',
+            data: {app: 'aanav', key: 'CLUSTER', value: true}});
     } finally {
         t.stop();
         t.w.close();

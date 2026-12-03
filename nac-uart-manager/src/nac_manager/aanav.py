@@ -26,6 +26,7 @@ LIB = "/Data/mnt-wt/custom/bin/libnac-aanav.so"
 MON = "/Data/mnt-wt/custom/bin/nac-aanavmon"
 START = "/Data/mnt-wt/custom/start.d/65-aanav.sh"
 CONF = "/Data/mnt-wt/custom/etc/aanav.conf"
+DESCRIPTION = "/Data/mnt-wt/custom/share/aanav/settings"
 FAILED = "/Data/mnt-wt/custom/etc/aanav.failed"
 DROPIN = "/run/systemd/system/oip-pi-androidauto.service.d/50-aanav.conf"
 STATE = "/tmp/nac-aanav.state"
@@ -227,7 +228,7 @@ def remove_command(keep_settings: bool = True) -> str:
     """Take the hook out of the service (restart only if it has it), delete the files.
     While wireless Android Auto is installed, 65-aanav.sh stays (it loads that hook
     too) and is run again without libnac-aanav.so instead."""
-    files = [LIB, MON, FAILED] + ([] if keep_settings else [CONF])
+    files = [LIB, MON, FAILED, DESCRIPTION, DESCRIPTION + ".bak"] + ([] if keep_settings else [CONF])
     q = " ".join(shell_quote(f) for f in files)
     return (f"if [ -f {shell_quote(WIRELESS_LIB)} ]; then "
             f"rm -f {q} {shell_quote(STATE)}; "
@@ -239,4 +240,4 @@ def remove_command(keep_settings: bool = True) -> str:
             '[ -n "$p" ] && grep -q libnac-aanav /proc/$p/maps 2>/dev/null && '
             f"systemctl restart {UNIT} && echo AN_RESTARTED; "
             f"rm -f {q} {shell_quote(START)} {shell_quote(START)}.bak {shell_quote(STATE)}; fi; "
-            "echo AN_REMOVED")
+            f"rmdir {shell_quote(DESCRIPTION.rsplit('/', 1)[0])} 2>/dev/null; echo AN_REMOVED")

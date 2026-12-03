@@ -84,6 +84,7 @@ class InstallAanav(Action):
             nac_commands=[
                 f"copy {an.LIB} and {an.MON} (over SSH, SHA-256 checked)",
                 f"copy {an.START}",
+                f"copy {an.DESCRIPTION} (the NAC settings page controls)",
                 f"write {an.CONF} with the defaults, only if it doesn't exist",
                 f"sh {an.START}: when enabled, a drop-in in /run loads the hook and the Android Auto "
                 "service is restarted once (a connected phone reconnects); it is taken out again if "
@@ -97,7 +98,8 @@ class InstallAanav(Action):
         start = time.time()
         journal.status = ActionStatus.RUNNING
         dirs = " ".join(shell_quote(d) for d in ("/Data/mnt-wt/custom/bin", "/Data/mnt-wt/custom/etc",
-                                                 "/Data/mnt-wt/custom/start.d"))
+                                                 "/Data/mnt-wt/custom/start.d",
+                                                 an.DESCRIPTION.rsplit("/", 1)[0]))
         r = self._runner.run(f"mkdir -p {dirs} && echo ok", timeout=15.0)
         if "ok" not in r.stdout:
             return _fail(journal, start, f"Could not prepare the folders: {r.stdout}")
@@ -111,6 +113,8 @@ class InstallAanav(Action):
                                     uploader=self.uploader, binary=True)
             script = remote_files.copy(self._runner, an.START, remote_files.read(an.START), "755",
                                        uploader=self.uploader)
+            remote_files.copy(self._runner, an.DESCRIPTION, remote_files.read(an.DESCRIPTION), "644",
+                              uploader=self.uploader)
             have_conf = "yes" in self._runner.run(f"[ -f {shell_quote(an.CONF)} ] && echo yes",
                                                   timeout=5.0).stdout
             if not have_conf:
@@ -247,7 +251,7 @@ class RemoveAanav(Action):
         return []
 
     def plan(self, **kwargs: Any) -> ActionPlan:
-        files = [an.LIB, an.MON, an.START] + ([] if kwargs.get("keep_settings", True) else [an.CONF])
+        files = [an.LIB, an.MON, an.START, an.DESCRIPTION] + ([] if kwargs.get("keep_settings", True) else [an.CONF])
         return ActionPlan(nac_commands=[f"rm {an.DROPIN}; systemctl daemon-reload",
                                         f"systemctl restart {an.UNIT}  (only if it has the hook)",
                                         f"rm {' '.join(files)}"],

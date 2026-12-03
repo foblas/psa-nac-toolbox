@@ -52,7 +52,8 @@ export function readSettings(data) {
             app: app.app,
             title: typeof app.title === 'string' && app.title ? app.title : TITLES[app.app] || app.app,
             version: typeof app.version === 'string' ? app.version : '',
-            running: app.running === true || app.running === false ? app.running : null,
+            // The process tracked for aanav is the optional monitor. The hook runs inside Android Auto.
+            running: app.app !== 'aanav' && typeof app.running === 'boolean' ? app.running : null,
             apply: app.apply === 'reload' || app.apply === 'restart' ? app.apply : 'next start',
             problem: typeof app.problem === 'string' ? app.problem : '',
             settings
@@ -153,7 +154,7 @@ export function rangeText(setting, lo, hi) {
 // What happened after a save (the POST reply's "applied").
 export function appliedText(applied) {
     return applied === 'reloaded' ? 'Saved, in use now' :
-        applied === 'restarting' ? 'Saved; the app restarts with it now' :
+        applied === 'restarting' ? 'Saved, applying changes' :
         applied === 'not running' ? 'Saved; used when the app runs' : 'Saved; used from the next start';
 }
 

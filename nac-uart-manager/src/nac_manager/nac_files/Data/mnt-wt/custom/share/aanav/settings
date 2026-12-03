@@ -1,0 +1,12 @@
+# Android Auto turn-by-turn controls for the NAC settings page.
+# Defaults match aanav.conf. The MAP replacement list is edited in the manager.
+# 65-aanav.sh restarts the Android Auto service when the hook configuration changes.
+title=Android Auto turns
+file=etc/aanav.conf
+apply=restart start.d/65-aanav.sh
+# KEY        TYPE  RANGE  DEFAULT  LABEL
+ENABLED      bool  -      1        "Android Auto turns on"
+START        bool  -      0        "Ask the phone to start sending directions"
+TURN_IMAGE   bool  -      1        "Receive turn images from the phone"
+CLUSTER      bool  -      0        "Show turns on the car's displays"
+STREET_MAP   bool  -      1        "Replace unsupported letters in street names"

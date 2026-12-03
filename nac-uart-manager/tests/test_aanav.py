@@ -13,6 +13,7 @@ import pytest
 
 from nac_manager import aanav as an
 from nac_manager import remote_files as rf
+from nac_manager import usbupdate as uu
 
 SH = shutil.which("sh")
 needs_sh = pytest.mark.skipif(not SH or not shutil.which("sha256sum"), reason="no POSIX tools")
@@ -20,6 +21,21 @@ needs_sh = pytest.mark.skipif(not SH or not shutil.which("sha256sum"), reason="n
 
 def test_repo_default_file_is_the_rendered_defaults():
     assert rf.read(an.CONF) == an.render_conf(an.AanavSettings())
+
+
+def test_settings_description_matches_the_manager():
+    text = rf.read(an.DESCRIPTION).decode("ascii")
+    assert "\r" not in text
+    lines = [line for line in text.splitlines() if line and not line.startswith("#")]
+    headers = dict(line.split("=", 1) for line in lines if "=" in line)
+    custom = "/Data/mnt-wt/custom/"
+    assert headers == {"title": "Android Auto turns", "file": an.CONF.removeprefix(custom),
+                       "apply": "restart " + an.START.removeprefix(custom)}
+    defaults = an.AanavSettings()
+    switches = [line.split(maxsplit=4) for line in lines if "=" not in line]
+    assert [row[:4] for row in switches] == [[key, "bool", "-", str(getattr(defaults, key))]
+                                            for key in an.SWITCHES]
+    assert an.DESCRIPTION.removeprefix(custom) in uu.files_of("aanav")
 
 
 def test_parse_conf():
@@ -208,6 +224,7 @@ def test_commands():
     assert f"rm -f {an.FAILED}" not in an.apply_command(retry_failed=False)
     rm = an.remove_command(keep_settings=True)
     assert an.DROPIN in rm and an.LIB in rm and an.MON in rm and an.CONF not in rm
+    assert an.DESCRIPTION in rm and "rmdir /Data/mnt-wt/custom/share/aanav" in rm
     assert an.CONF in an.remove_command(keep_settings=False)
     assert "systemctl restart" in rm and "libnac-aanav" in rm  # restarts only a hooked service
 

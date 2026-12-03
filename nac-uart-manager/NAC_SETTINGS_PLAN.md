@@ -221,8 +221,8 @@ STEP_PX      int   5..1000    80       "Movement per volume step (pixels)"
     thread runs them. A save during a run queues one more round after it,
     so rounds never overlap, and the last value always gets applied. The
     reply says `"applied":"restarting"`, and `settings.json` says
-    `"apply":"restart"`; the page shows "a change restarts the app" and
-    "Saved; the app restarts with it now".
+    `"apply":"restart"`. The page warns that changes may restart the app
+    and reports that it is applying the saved change.
   - At most four scripts, each `start.d/<name>.sh`; anything else makes
     the description invalid.
 - **Wireless Android Auto** (`share/aawifi/settings`) has only the on/off
@@ -233,6 +233,10 @@ STEP_PX      int   5..1000    80       "Movement per volume step (pixels)"
   or a call drops; the label says Bluetooth restarts. Its other settings
   stay with the manager's Task. `tests/test_aawifi.py` checks the
   description against the manager's settings and scripts.
+- **Android Auto turns** (`share/aanav/settings`) exposes switches for the
+  turn feed, requesting the feed from the phone, turn images, car displays,
+  and street-name replacements. `65-aanav.sh` restarts Android Auto when the
+  hook configuration changes. Edit individual `MAP` entries in the manager.
 - **Where it goes:** not in `etc/`, because the updater keeps existing `etc/`
   files (the user's settings) and would never update a description there.
   A new folder `share/<app>/` that updates like `bin/`. The updater's

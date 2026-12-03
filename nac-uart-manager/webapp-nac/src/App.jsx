@@ -188,7 +188,7 @@ function AppDetail({app, values, texts, states, picker, onPick, onSet, onStep, o
     const head = <div className="np-head">{versionText(app.version)}
         {app.running === true ? ' · running' : app.running === false ? ' · not running' : ''}
         {editable ? (app.apply === 'reload' ? ' · changes are used at once' :
-            app.apply === 'restart' ? ' · a change restarts the app' : ' · changes are used from the next start') : ''}
+            app.apply === 'restart' ? ' · changes may restart the app' : ' · changes are used from the next start') : ''}
         {!editable && app.settings && app.settings.length ? ' · read-only' : ''}</div>;
     if (app.problem) {
         return <div>{head}<Notice title="The settings description can't be read">{app.problem}</Notice></div>;

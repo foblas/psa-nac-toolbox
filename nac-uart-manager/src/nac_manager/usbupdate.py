@@ -40,7 +40,8 @@ APPS: dict[str, list[str]] = {
                   "share/appserver/nac-page.js"],
     "topswipe": ["bin/nac-topswipe", "start.d/70-topswipe.sh", "etc/topswipe.conf",
                  "share/topswipe/settings"],
-    "aanav": ["bin/libnac-aanav.so", "bin/nac-aanavmon", "start.d/65-aanav.sh", "etc/aanav.conf"],
+    "aanav": ["bin/libnac-aanav.so", "bin/nac-aanavmon", "start.d/65-aanav.sh", "etc/aanav.conf",
+              "share/aanav/settings"],
     # wireless Android Auto: its hook is loaded by start.d/65-aanav.sh, which belongs to
     # "aanav" (one app per file): a stick install needs the aanav package too
     "aawifi": ["bin/libnac-aawifi.so", "bin/nac-aawifi", "bin/aawifi-helper.sh", "start.d/66-aawifi.sh",

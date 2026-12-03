@@ -21,6 +21,7 @@ test('readSettings keeps valid apps and settings, and refuses another API versio
     assert.deepEqual(read.apps[0].settings.map(s => s.key), ['ENABLED', 'AXIS', 'ZONE_X0', 'ZONE_X1']);
     assert.equal(read.apps[1].title, 'USB updates');
     assert.equal(read.apps[1].running, null);
+    assert.equal(read.apps[2].running, null);
     assert.equal(read.apps[2].problem, 'description line 3: bad key');
     assert.deepEqual(read.log, ['a', 'b']);
     assert.match(readSettings({api: 2, apps: []}).problem, /needs settings API 1/);
@@ -64,7 +65,7 @@ test('Typed numbers and steps', () => {
     assert.equal(stepOf({min: 1, max: 20}), 1);
     assert.equal(appliedText('reloaded'), 'Saved, in use now');
     assert.equal(appliedText('next start'), 'Saved; used from the next start');
-    assert.equal(appliedText('restarting'), 'Saved; the app restarts with it now');
+    assert.equal(appliedText('restarting'), 'Saved, applying changes');
     const restart = readSettings({api: API, apps: [{app: 'aawifi', version: '1', running: true, apply: 'restart', settings: []},
         {app: 'x', version: '1', running: true, apply: 'reboot', settings: []}]});
     assert.deepEqual(restart.apps.map(a => a.apply), ['restart', 'next start']);
