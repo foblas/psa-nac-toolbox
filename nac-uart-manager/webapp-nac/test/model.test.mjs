@@ -1,8 +1,8 @@
 // Unit tests for the page's logic (src/model.js).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {readSettings, limits, parseInt10, stepOf, rangeText, appSummary, appliedText, createSaver, readPalette, API}
-    from '../src/model.js';
+import {readSettings, limits, parseInt10, stepOf, rangeText, appSummary, appliedText, createSaver, readPalette, API,
+    zoneOf} from '../src/model.js';
 
 const SWIPE = {app: 'topswipe', version: '3', running: true, title: 'Swipe volume', file: 'etc/topswipe.conf',
     apply: 'reload', settings: [
@@ -37,6 +37,21 @@ test('The zone edges of Swipe volume cannot cross; other ints keep their own ran
     assert.deepEqual(limits('other', s[3], {ZONE_X0: 100, ZONE_X1: 1700}), {lo: 1, hi: 1920});
     assert.match(rangeText(s[3], 101, 1920), /101 to 1920 \(keeps the area from crossing\), default 1700/);
     assert.equal(rangeText(s[0]), 'Default on');
+});
+
+test('Swipe volume\'s area for the drawing of the screen', () => {
+    const zone = zoneOf('topswipe', {ENABLED: true, AXIS: 'x', ZONE_X0: 0, ZONE_X1: 1700, ZONE_Y0: 0, ZONE_Y1: 85});
+    assert.deepEqual(zone.box, {left: '0%', width: '88.542%', top: '0%', height: '11.806%'});
+    assert.equal(zone.on, true);
+    assert.equal(zone.text, 'A drag left and right that starts in the area changes the volume. ' +
+        'Area: 1700 x 85 pixels, from 0,0 to 1700,85 of the 1920 x 720 screen.');
+    // Off, up and down, an edge missing (the screen's) and one out of range (clamped)
+    const odd = zoneOf('topswipe', {ENABLED: false, AXIS: 'y', ZONE_X0: 960, ZONE_Y0: -5, ZONE_Y1: 'x'});
+    assert.deepEqual([odd.x0, odd.x1, odd.y0, odd.y1, odd.on], [960, 1920, 0, 720, false]);
+    assert.match(odd.text, /^Off\. A drag up and down/);
+    // Crossed edges draw an empty area, not a negative one
+    assert.equal(zoneOf('topswipe', {ZONE_X0: 500, ZONE_X1: 100}).box.width, '0%');
+    assert.equal(zoneOf('aanav', {ZONE_X0: 1}), null);
 });
 
 test('Typed numbers and steps', () => {

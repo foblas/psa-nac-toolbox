@@ -8,7 +8,9 @@
 A package holds APP, VERSION and the app's files at their paths under
 /Data/mnt-wt/custom, taken from src/nac_manager/nac_files (the programs as
 tools/build_nac.py committed them). It refuses to build from programs that
-don't match nac_src/manifest.json, or from scripts with CRLF line endings.
+don't match nac_src/manifest.json, from a NAC settings page that isn't the
+current build of webapp-nac (tools/nac_page.py), or from scripts with CRLF
+line endings.
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ DIST = ROOT / "dist"
 
 sys.path.insert(0, str(ROOT / "src"))
 from nac_manager.usbupdate import APPS  # noqa: E402  which files belong to which app
+sys.path.insert(0, str(ROOT / "tools"))
+import nac_page  # noqa: E402  the NAC settings page and its build check
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
@@ -63,6 +67,10 @@ def file_data(rel: str) -> bytes:
             raise BuildError(f"{rel}: not in nac_src/manifest.json")
         if hashlib.sha256(data).hexdigest() != programs[name]["sha256"]:
             raise BuildError(f"{rel}: doesn't match nac_src/manifest.json (run tools/build_nac.py)")
+    elif rel == nac_page.REL:  # the NAC settings page: built by webapp-nac, one line of ES5
+        problems = nac_page.problems()
+        if problems:
+            raise BuildError(f"{rel}: " + "; ".join(problems))
     else:
         if b"\r" in data:
             raise BuildError(f"{rel}: has CRLF line endings (the NAC's shell needs LF)")

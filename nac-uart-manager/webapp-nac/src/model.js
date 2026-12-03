@@ -96,6 +96,29 @@ export const PAIRS = {
     topswipe: [['ZONE_X0', 'ZONE_X1'], ['ZONE_Y0', 'ZONE_Y1']]
 };
 
+// The NAC screen in pixels, as Swipe volume's zone is given (nac_src/topswipe).
+export const SCREEN = {w: 1920, h: 720};
+
+// Swipe volume's zone for the drawing of the screen: its edges in pixels (an edge without a
+// whole number is the screen's), the box in percent of the screen, and a caption; null for
+// other apps.
+export function zoneOf(app, values) {
+    if (app !== 'topswipe') { return null; }
+    const edge = (key, fallback, size) => isInt(values[key]) ? Math.max(0, Math.min(size, values[key])) : fallback;
+    const x0 = edge('ZONE_X0', 0, SCREEN.w);
+    const x1 = Math.max(x0, edge('ZONE_X1', SCREEN.w, SCREEN.w));
+    const y0 = edge('ZONE_Y0', 0, SCREEN.h);
+    const y1 = Math.max(y0, edge('ZONE_Y1', SCREEN.h, SCREEN.h));
+    const pct = (n, size) => Math.round(n / size * 100000) / 1000 + '%';
+    const drag = values.AXIS === 'y' ? 'up and down' : 'left and right';
+    return {x0, x1, y0, y1, on: values.ENABLED !== false,
+        box: {left: pct(x0, SCREEN.w), width: pct(x1 - x0, SCREEN.w), top: pct(y0, SCREEN.h),
+            height: pct(y1 - y0, SCREEN.h)},
+        text: (values.ENABLED === false ? 'Off. ' : '') + 'A drag ' + drag + ' that starts in the area changes the ' +
+            'volume. Area: ' + (x1 - x0) + ' x ' + (y1 - y0) + ' pixels, from ' + x0 + ',' + y0 + ' to ' + x1 + ',' +
+            y1 + ' of the ' + SCREEN.w + ' x ' + SCREEN.h + ' screen.'};
+}
+
 // The range an int may take now: its own, narrowed by the other end of its pair.
 export function limits(app, setting, values) {
     let lo = setting.min;

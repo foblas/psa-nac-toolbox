@@ -116,3 +116,85 @@ def test_cli(tmp_path, capsys):
     assert mk.main(["--remove", "appserver", "--out", str(tmp_path)]) == 0
     assert mk.main(["nope", "1", "--out", str(tmp_path)]) == 1
     assert "unknown app" in capsys.readouterr().err
+
+
+# --- the NAC settings page (tools/nac_page.py) -------------------------------------------
+
+page = mk.nac_page
+
+
+def test_the_page_in_nac_files_is_the_current_build():
+    """webapp-nac/dist and the nac_files copy match the sources: after a change in
+    webapp-nac, run npm run build there (it writes both)."""
+    assert page.problems() == []
+    assert page.INSTALLED == mk.CUSTOM / page.REL
+    assert page.REL in mk.APPS["appserver"]
+
+
+@pytest.fixture
+def webapp(tmp_path, monkeypatch):
+    """A copy of webapp-nac's sources and built page, with nac_page pointed at it."""
+    web = tmp_path / "webapp-nac"
+    for rel in page.source_files() + ["dist/nac-page.js", "dist/nac-page.json"]:
+        (web / rel).parent.mkdir(parents=True, exist_ok=True)
+        (web / rel).write_bytes((page.WEBAPP / rel).read_bytes())
+    installed = tmp_path / "custom" / page.REL
+    installed.parent.mkdir(parents=True)
+    installed.write_bytes(page.DIST_PAGE.read_bytes())
+    monkeypatch.setattr(page, "WEBAPP", web)
+    monkeypatch.setattr(page, "DIST_PAGE", web / "dist" / "nac-page.js")
+    monkeypatch.setattr(page, "DIST_INFO", web / "dist" / "nac-page.json")
+    monkeypatch.setattr(page, "INSTALLED", installed)
+    monkeypatch.setattr(mk, "CUSTOM", tmp_path / "custom")
+    for rel in mk.APPS["appserver"]:
+        if rel != page.REL:
+            (mk.CUSTOM / rel).parent.mkdir(parents=True, exist_ok=True)
+            (mk.CUSTOM / rel).write_bytes((page.ROOT / "src" / "nac_manager" / "nac_files" / "Data" / "mnt-wt"
+                                           / "custom" / rel).read_bytes())
+    assert page.problems() == []
+    return web
+
+
+def test_source_hash_reads_crlf_as_lf(webapp):
+    before = page.source_hash(webapp)
+    f = webapp / "src" / "model.js"
+    f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    assert page.source_hash(webapp) == before
+    f.write_bytes(f.read_bytes() + b"// changed\r\n")
+    assert page.source_hash(webapp) != before
+
+
+def test_a_page_older_than_its_sources_is_refused(webapp):
+    (webapp / "src" / "model.js").write_bytes((webapp / "src" / "model.js").read_bytes() + b"// changed\n")
+    assert any("older than its sources" in p for p in page.problems())
+    with pytest.raises(mk.BuildError, match="older than its sources"):
+        mk.build_package("appserver", "1", webapp.parent / "out")
+
+
+def test_a_new_source_file_counts(webapp):
+    (webapp / "src" / "extra.js").write_text("export var x = 1;\n")
+    assert any("older than its sources" in p for p in page.problems())
+
+
+def test_a_nac_files_copy_that_isnt_the_build_is_refused(webapp):
+    page.INSTALLED.write_bytes(page.INSTALLED.read_bytes() + b"x")
+    with pytest.raises(mk.BuildError, match="isn't the page in webapp-nac/dist"):
+        mk.build_package("appserver", "1", webapp.parent / "out")
+
+
+def test_a_sidecar_that_doesnt_describe_the_page_is_refused(webapp):
+    page.DIST_PAGE.write_bytes(page.DIST_PAGE.read_bytes() + b";")
+    page.INSTALLED.write_bytes(page.DIST_PAGE.read_bytes())
+    assert any("doesn't describe" in p for p in page.problems())
+
+
+def test_no_built_page(webapp):
+    page.DIST_PAGE.unlink()
+    assert page.problems() == ["webapp-nac/dist has no built page: run npm run build in webapp-nac"]
+
+
+def test_the_package_holds_the_page_as_built(webapp):
+    m = members(mk.build_package("appserver", "4", webapp.parent / "out"))
+    info, data = m[page.REL]
+    assert data == page.DIST_PAGE.read_bytes() and info.mode == 0o644
+    assert len(data) <= page.LIMIT and not data.endswith(b"\n")  # one line, as webpack writes it

@@ -29,6 +29,10 @@ function swipe() {
                 value: 1690},
             {key: 'ZONE_X1', type: 'int', label: 'Swipe area: right edge (pixels)', min: 1, max: 1920, default: 1700,
                 value: 1700},
+            {key: 'ZONE_Y0', type: 'int', label: 'Swipe area: top edge (pixels)', min: 0, max: 719, default: 0,
+                value: 0},
+            {key: 'ZONE_Y1', type: 'int', label: 'Swipe area: bottom edge (pixels)', min: 1, max: 720, default: 85,
+                value: 90},
             {key: 'STEP_PX', type: 'int', label: 'Movement per volume step (pixels)', min: 5, max: 1000, default: 80,
                 value: 80}
         ]};
@@ -173,6 +177,30 @@ test('The swipe area edges cannot cross, and a typed number must fit', async () 
     await until(() => t.server.requests.length === 2, 'ZONE_X0 saved');
     await tick(1000);
     assert.deepEqual(t.server.requests.slice(1).map(r => r.data), [{app: 'topswipe', key: 'ZONE_X0', value: 1699}]);
+    t.stop();
+    t.w.close();
+});
+
+test('Swipe volume shows its area on a drawing of the screen, following the edges as they change', async () => {
+    const t = open(DATA());
+    await until(() => t.row('ZONE_X0'), 'the settings');
+    const zone = () => t.$('[data-testid="np-zone"]');
+    const area = () => t.$('[data-testid="np-zone"] .np-area');
+    assert.equal(area().style.left, '88.021%');     // 1690 of 1920
+    assert.equal(area().style.width, '0.521%');     // 10 pixels
+    assert.equal(area().style.top, '0%');
+    assert.equal(area().style.height, '12.5%');     // 90 of 720
+    assert.match(zone().textContent, /left and right .* 10 x 90 pixels, from 1690,0 to 1700,90/);
+    t.row('ZONE_X0').querySelector('[aria-label^="Decrease"]').click();
+    await tick();
+    assert.equal(area().style.width, '1.042%');     // 20 pixels, before the save
+    t.row('ENABLED').querySelector('button').click();
+    await tick();
+    assert.match(area().className, /np-off/);
+    assert.match(zone().textContent, /^Off\. /);
+    t.$$('.st-item').filter(e => /App service/.test(e.textContent))[0].click();
+    await tick();
+    assert.equal(zone(), null);  // only Swipe volume has one
     t.stop();
     t.w.close();
 });

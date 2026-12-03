@@ -387,10 +387,8 @@ On the existing `?api=1` socket, like `media.json`, as `{method, path, data}`:
    - jsdom tests against a fake nac-appserver;
    - `share/appserver/nac-page.js` added to the appserver package.
 
-   **The page done (2026-12-03), and tried on the bench NAC; not yet
-   committed.** The
-   Swipe volume drawing and the packaging are still to do. See
-   `webapp-nac/README.md`.
+   **Done (2026-12-03): the page, tried on the bench NAC; the Swipe volume
+   drawing; the packaging.** See `webapp-nac/README.md`.
    - **Toolchain:**
      - the bridge app's webpack and Babel settings, with the tool versions
        pinned to its lock file;
@@ -427,7 +425,31 @@ On the existing `?api=1` socket, like `media.json`, as `{method, path, data}`:
      page in jsdom against a fake nac-appserver, including in an iframe
      (Back posts `nac-close`).
    - **Seen in a PC browser at 1280×720** with a fake server: all ten Swipe
-     volume settings fit without scrolling.
+     volume settings fit without scrolling. With the drawing (below) the
+     last three need the scroll arrows.
+   - **The Swipe volume drawing:** above its settings, the 1920×720
+     screen at an eighth of its size (242×92 px) with the swipe area on it,
+     in the theme's accent colours (grey when the app is off). Beside it, a
+     sentence with the drag direction and the area in pixels. It follows
+     the values as they are set, before they are saved (`zoneOf` in
+     `model.js`).
+   - **Packaging:**
+     - `npm run build` also copies the page to
+       `src/nac_manager/nac_files/.../share/appserver/nac-page.js`, with
+       the other NAC files. The copy is versioned (`-text` in
+       `.gitattributes`: one line, no newline at the end).
+     - The appserver app (`usbupdate.APPS`) holds it, so its USB package
+       installs it and a removal deletes `share/appserver/`.
+     - `tools/make_usb_update.py` refuses to pack it unless
+       `tools/nac_page.py` finds it current: `dist/nac-page.json` describes
+       `dist/nac-page.js`, its source hash is that of today's sources (the
+       same hash as `check-page.cjs`), and the nac_files copy is the same
+       page.
+     - The manager's App service install copies it too (over SSH, as a
+       built file: `remote_files.is_binary`), and its removal deletes it.
+     - Tested: `tests/test_make_usb_update.py` (stale sources, a new
+       source file, a changed copy, a wrong sidecar) and
+       `tools/test_usbupdate.py` (35 of 35, with the real packages).
    - **On the bench NAC (2026-12-03):**
      - The page was copied to `share/appserver/nac-page.js` by hand, and a
        test page standing in for the bridge app was loaded in the NAC
@@ -456,8 +478,8 @@ On the existing `?api=1` socket, like `media.json`, as `{method, path, data}`:
        page.
      - **Afterwards:** the start page was loaded back, and the settings
        file was byte-identical to before. The test files and the
-       hand-copied page were removed: the page isn't in any package or
-       install yet.
+       hand-copied page were removed. (The page is now in the App
+       service's package and install, but not yet installed on the bench.)
 4. **The bridge's web app:** the NAC button, the transfer, the iframe and the
    two messages (bridge repo).
 5. **Bench:** open, change Swipe volume's settings and try them on the

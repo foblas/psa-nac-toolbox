@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {Frame, Nav, Dot, Row, Switch, Choice, Options, Stepper, Button, RefreshButton, useWide} from './shared/ui';
 import {readSettings, appSummary, versionText, stepOf, limits, parseInt10, rangeText, appliedText, valuesOf,
-    createSaver, INT_DELAY, put, putIn} from './model';
+    createSaver, INT_DELAY, put, putIn, zoneOf} from './model';
 
 const LOG = '#log';
 
@@ -25,6 +25,19 @@ function SettingRow({app, setting, value, text, lo, hi, state, onSet, onStep, on
     }
     return <Row path={setting.key} label={setting.label} tip={tip} bad={!!(state && state.bad)}
         changed={!!(state && state.saving)}>{control}</Row>;
+}
+
+// Swipe volume's area drawn on the screen (1920 x 720, an eighth of the size), following the
+// values as they are set.
+function ZoneDrawing({zone}) {
+    const b = zone.box;
+    return <div className="np-zone" data-testid="np-zone">
+        <div className="np-screen" aria-hidden="true">
+            <div className={'np-area' + (zone.on ? '' : ' np-off')}
+                style={{left: b.left, top: b.top, width: b.width, height: b.height}} />
+        </div>
+        <div className="np-zone-text">{zone.text}</div>
+    </div>;
 }
 
 function Notice({title, children}) {
@@ -185,7 +198,8 @@ function AppDetail({app, values, texts, states, picker, onPick, onSet, onStep, o
             <Options choices={open.choices.map(c => ({value: c, label: c}))} value={values[open.key]}
                 onPick={choice => { onPick(null); onSet(app.app, open, choice, 0); }} /></div>;
     }
-    return <div>{head}{app.settings.map(setting => {
+    const zone = zoneOf(app.app, values);
+    return <div>{head}{zone ? <ZoneDrawing zone={zone} /> : null}{app.settings.map(setting => {
         const id = app.app + '/' + setting.key;
         const value = values[setting.key];
         const range = setting.type === 'int' ? limits(app.app, setting, values) : {lo: 0, hi: 0};

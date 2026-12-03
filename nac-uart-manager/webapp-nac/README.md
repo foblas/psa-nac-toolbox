@@ -26,7 +26,11 @@ npm.cmd test
 
 - `build` runs webpack, then `check-page.cjs`: the bridge app's bundle checks
   (ES5, no HTTP loaders, no source map), plus printable ASCII only, no
-  `</script`, and at most 128 KiB. Then it writes `dist/nac-page.json`.
+  `</script`, and at most 128 KiB. Then it writes `dist/nac-page.json` and
+  copies the page into `../src/nac_manager/nac_files/Data/mnt-wt/custom/share/appserver/`,
+  where the manager's install and the USB package builder take it from.
+  `tools/make_usb_update.py` refuses a page older than its sources
+  (`tools/nac_page.py`), so commit `dist/` and the copy after each change.
 - `test` builds, then runs `test/model.test.mjs` (the logic) and
   `test/page.test.cjs` (the built page in jsdom, against a fake
   nac-appserver).

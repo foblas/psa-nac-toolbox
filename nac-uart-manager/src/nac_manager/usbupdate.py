@@ -35,7 +35,9 @@ ME = "usbupdate"
 # nac-liveview and nac-vucspy (the manager copies those itself).
 APPS: dict[str, list[str]] = {
     "usbupdate": ["start.d/40-usbupdate.sh"],
-    "appserver": ["bin/nac-appserver", "bin/nac-urlpsa", "start.d/60-appserver.sh"],
+    # share/appserver/nac-page.js: the NAC settings page (webapp-nac), served by nac-appserver
+    "appserver": ["bin/nac-appserver", "bin/nac-urlpsa", "start.d/60-appserver.sh",
+                  "share/appserver/nac-page.js"],
     "topswipe": ["bin/nac-topswipe", "start.d/70-topswipe.sh", "etc/topswipe.conf",
                  "share/topswipe/settings"],
     "aanav": ["bin/libnac-aanav.so", "bin/nac-aanavmon", "start.d/65-aanav.sh", "etc/aanav.conf"],

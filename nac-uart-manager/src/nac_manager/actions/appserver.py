@@ -43,8 +43,11 @@ class InstallAppServer(Action):
     params = INSTALL_PARAMS
 
     def check(self, **kwargs: Any) -> list[str]:
-        return [f"{path} isn't built yet: run tools/build_nac.py (see nac_src/BUILD.md)"
-                for path in (asv.BIN, asv.URLPSA_BIN) if not remote_files.local_path(path).is_file()]
+        missing = [f"{path} isn't built yet: run tools/build_nac.py (see nac_src/BUILD.md)"
+                   for path in (asv.BIN, asv.URLPSA_BIN) if not remote_files.local_path(path).is_file()]
+        if not remote_files.local_path(asv.PAGE).is_file():
+            missing.append(f"{asv.PAGE} isn't built yet: run npm run build in webapp-nac (see webapp-nac/README.md)")
+        return missing
 
     def plan(self, **kwargs: Any) -> ActionPlan:
         return ActionPlan(
@@ -52,6 +55,7 @@ class InstallAppServer(Action):
                 "stop a running nac-appserver",
                 f"copy {asv.BIN} and {asv.URLPSA_BIN} (over SSH, SHA-256 checked)",
                 f"copy {asv.START}",
+                f"copy {asv.PAGE} (the NAC settings page)",
                 f"start it: sh {asv.START}",
                 "wait for its first check: it reads the NAC's start page (URL_PSA) and, when that names "
                 f"a bridge, downloads the app from it into {asv.WWW}",
@@ -76,7 +80,7 @@ class InstallAppServer(Action):
         start = time.time()
         journal.status = ActionStatus.RUNNING
         dirs = " ".join(shell_quote(d) for d in ("/Data/mnt-wt/custom/bin", "/Data/mnt-wt/custom/start.d",
-                                                 asv.WWW))
+                                                 asv.WWW, asv.PAGE.rsplit("/", 1)[0]))
         r = self._runner.run(f"{asv.stop_command()}; mkdir -p {dirs} && echo ok", timeout=15.0)
         if "ok" not in r.stdout:
             return _fail(journal, start, f"Could not prepare the folders: {r.stdout}")
@@ -89,6 +93,9 @@ class InstallAppServer(Action):
                               uploader=self.uploader, binary=True)
             script = remote_files.copy(self._runner, asv.START, remote_files.read(asv.START), "755",
                                        uploader=self.uploader)
+            # one line of 40 KB or so: over SSH, like a program
+            remote_files.copy(self._runner, asv.PAGE, remote_files.read(asv.PAGE), "644",
+                              uploader=self.uploader, binary=True)
         except remote_files.CopyError as e:
             self._complete_substep(step, "error")
             return _fail(journal, start, str(e))

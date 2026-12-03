@@ -25,6 +25,14 @@ const page = '.np .st-side{bottom:110px;}' +
     'background:#24435f;}' +
     '.np .np-btns .st-primary{background:#2f7fc4;border-color:#4aa3f0;}' +
     '.np .np-pick-title{font-size:18px;margin:0 0 10px;}' +
-    '.np .np-log{font-size:15px;}';
+    '.np .np-log{font-size:15px;}' +
+    // Swipe volume's area on a drawing of the screen: 1920 x 720 at an eighth
+    '.np .np-zone{position:relative;min-height:92px;margin:0 0 12px;}' +
+    '.np .np-screen{position:absolute;left:0;top:0;width:242px;height:92px;border:1px solid #3b5368;' +
+    'border-radius:4px;background:#0f171f;box-sizing:border-box;overflow:hidden;}' +
+    '.np .np-area{position:absolute;min-width:2px;min-height:2px;background:#2f7fc4;border:1px solid #4aa3f0;' +
+    'box-sizing:border-box;}' +
+    '.np .np-area.np-off{background:#3b5368;border-color:#9fb2c3;}' +
+    '.np .np-zone-text{margin-left:256px;font-size:15px;line-height:20px;color:#9fb2c3;}';
 
 export default base + setup + page;

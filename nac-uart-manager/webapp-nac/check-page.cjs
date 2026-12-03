@@ -4,7 +4,8 @@
 // - no "</script" anywhere: the bridge app writes the page into the iframe in a <script>;
 // - at most 128 KiB.
 // Then writes dist/nac-page.json: the page's size and ID (as nacpage.json gives them) and a
-// hash of the sources, so the USB package builder can refuse a page older than its sources.
+// hash of the sources, so the USB package builder can refuse a page older than its sources
+// (tools/nac_page.py computes the same hash), and copies the page into nac_files.
 var fs = require('fs');
 var path = require('path');
 var crypto = require('crypto');
@@ -61,4 +62,10 @@ var info = {
     source_sha256: sourceHash()
 };
 fs.writeFileSync(path.join(dist, 'nac-page.json'), JSON.stringify(info, null, 2) + '\n');
+// The copy the manager installs and the USB package builder packs, with the other NAC files
+// (as tools/build_nac.py puts the programs there). tools/nac_page.py checks it matches.
+var installed = path.join(__dirname, '..', 'src', 'nac_manager', 'nac_files', 'Data', 'mnt-wt', 'custom', 'share',
+    'appserver', 'nac-page.js');
+fs.mkdirSync(path.dirname(installed), {recursive: true});
+fs.writeFileSync(installed, page);
 console.log('NAC page: ' + page.length + ' bytes, id ' + info.id + '; ES5, ASCII, </script and size checks passed.');

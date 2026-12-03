@@ -30,6 +30,9 @@ START = "/Data/mnt-wt/custom/start.d/60-appserver.sh"
 WWW = "/Data/mnt-wt/custom/www"
 BOOTLOADER = WWW + "/bootloader.js"
 BUNDLE = WWW + "/app-bundle.json"
+# The NAC settings page (webapp-nac; NAC_SETTINGS_PLAN.md): served on ?nacpage=1, and
+# GET nacpage.json says whether it is there.
+PAGE = "/Data/mnt-wt/custom/share/appserver/nac-page.js"
 PIDFILE = "/tmp/nac-appserver.pid"
 LOG = "/tmp/nac-custom/60-appserver.log"
 PORT = 18300
@@ -121,9 +124,10 @@ def stop_command() -> str:
 
 
 def remove_command(keep_copy: bool = False) -> str:
-    files = " ".join(shell_quote(f) for f in (BIN, URLPSA_BIN, START, START + ".bak"))
+    files = " ".join(shell_quote(f) for f in (BIN, URLPSA_BIN, START, START + ".bak", PAGE))
     www = "" if keep_copy else f"rm -rf {shell_quote(WWW)}; "
-    return f"rm -f {files}; {www}echo AS_REMOVED"
+    return (f"rm -f {files}; rmdir {shell_quote(PAGE.rsplit('/', 1)[0])} 2>/dev/null; "
+            f"{www}echo AS_REMOVED")
 
 
 @dataclass
