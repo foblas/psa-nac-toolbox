@@ -4,6 +4,7 @@
 # USB_UPDATE_PLAN.md in nac-uart-manager). Every 5 s it looks at the sticks
 # the NAC has mounted under /media for
 #   nac-update-<app>-<version>.tar.gz   install or update that app
+#   nac-release-<version>.tar.gz        update the installed apps as a release
 #   nac-remove-<app>.txt                remove that app
 #   nac-remove-all.txt                  remove every app but this updater
 # and writes what it did to nac-update-result.txt on the stick (and to
@@ -36,9 +37,11 @@ HANDLED=$STATE/nac-usbupdate.handled
 RES=$STATE/nac-usbupdate.result
 PIDFILE=$STATE/nac-usbupdate.pid
 MANAGER_PIDFILE=$STATE/nac-usbupdate-manager.pid
+RELEASE_PIDFILE=$STATE/nac-usbupdate-release.pid
 INBOX=$CUSTOM/.update-inbox
 RESULT_NAME=nac-update-result.txt
 ME=usbupdate
+RELEASE_APPS='aanav aawifi appserver topswipe usbupdate'
 
 # --- small helpers -----------------------------------------------------------
 
@@ -150,7 +153,7 @@ $exe
 
 # Start an app's start.d scripts, detached (a subshell that exits at once,
 # so they don't stay children of this loop), logged like start.sh does.
-start_services() {           # start_services FILES
+start_services() {           # start_services FILES [release]
     local rel n
     mkdir -p "$LOGDIR"
     while IFS= read -r rel; do
@@ -158,7 +161,12 @@ start_services() {           # start_services FILES
         start.d/*.sh)
             n=${rel##*/}
             n=${n%.sh}
-            ( sh "$CUSTOM/$rel" > "$LOGDIR/$n.log" 2>&1 < /dev/null & )
+            case "$2/$rel" in
+            release/start.d/65-aanav.sh|release/start.d/66-aawifi.sh)
+                # The wireless setup needs Android Auto's hook to be loaded first.
+                sh "$CUSTOM/$rel" > "$LOGDIR/$n.log" 2>&1 < /dev/null ;;
+            *) ( sh "$CUSTOM/$rel" > "$LOGDIR/$n.log" 2>&1 < /dev/null & ) ;;
+            esac
             echo "started $rel"
             ;;
         esac
@@ -242,6 +250,11 @@ unpack() {
             return
         fi
     done < "$WORK/$i.list"
+    if [ "$3" = release ] && { ! gzip -dc "$f" 2>/dev/null | tar -tvf - > "$WORK/$i.types" 2>/dev/null ||
+        grep -qv '^[-d]' "$WORK/$i.types"; }; then
+        say "$base: invalid file type in release package"
+        return
+    fi
     mkdir -p "$WORK/$i"
     if ! gzip -dc "$f" 2>/dev/null | tar -xf - -C "$WORK/$i" 2>/dev/null; then
         say "$base: the file is damaged, copy it again"
@@ -260,9 +273,56 @@ unpack() {
     echo "$i $app $base" >> "$WORK/pkgs"
 }
 
+# A release contains one package per bundled app, all stamped with its version.
+# Validate the whole bundle before any of its packages can be installed.
+unpack_release() {           # unpack_release ARCHIVE [all]
+    local f base ver app names i pkg
+    f=$1
+    base=${f##*/}
+    ver=${base#nac-release-}
+    ver=${ver%.tar.gz}
+    names=$(for app in $RELEASE_APPS; do printf 'nac-update-%s-%s.tar.gz\n' "$app" "$ver"; done)
+    if ! valid_version "$ver" || ! gzip -t "$f" 2>/dev/null ||
+        ! gzip -dc "$f" 2>/dev/null | tar -tf - > "$WORK/release.list" 2>/dev/null ||
+        [ "$(sort "$WORK/release.list")" != "$(printf 'RELEASE\n%s\n' "$names" | sort)" ] ||
+        ! gzip -dc "$f" 2>/dev/null | tar -tvf - > "$WORK/release.types" 2>/dev/null ||
+        grep -qv '^-' "$WORK/release.types"; then
+        say "$base: invalid NAC release archive"
+        return 1
+    fi
+    if ! mkdir "$WORK/release" ||
+        ! gzip -dc "$f" 2>/dev/null | tar -xf - -C "$WORK/release" 2>/dev/null ||
+        [ "$(firstline "$WORK/release/RELEASE")" != "$ver" ]; then
+        say "$base: invalid NAC release version or contents"
+        return 1
+    fi
+    i=0
+    for app in $RELEASE_APPS; do
+        i=$((i + 1))
+        pkg=nac-update-$app-$ver.tar.gz
+        unpack "$WORK/release/$pkg" "$i" release
+        if ! has_line "$i $app $pkg" "$WORK/pkgs" || [ "$(firstline "$WORK/$i/VERSION")" != "$ver" ]; then
+            say "$base: invalid package $pkg"
+            return 1
+        fi
+    done
+    say "NAC release $ver"
+    if [ "$2" != all ]; then
+        : > "$WORK/release.selected"
+        while read -r i app pkg; do
+            if [ "$app" = "$ME" ] || [ -d "$APPS/$app" ]; then
+                printf '%s %s %s\n' "$i" "$app" "$pkg" >> "$WORK/release.selected"
+            else
+                say "$app: skipped (not installed)"
+            fi
+        done < "$WORK/pkgs"
+        mv -f "$WORK/release.selected" "$WORK/pkgs"
+    fi
+}
+
 # --- installing --------------------------------------------------------------------
 
-install_pkg() {              # install_pkg DIR APP NAME
+install_pkg() {              # install_pkg DIR APP NAME [release]
     local dir app base ver rec old new d rel o dest ok
     dir=$1
     app=$2
@@ -348,7 +408,7 @@ install_pkg() {              # install_pkg DIR APP NAME
     fi
     sync
 
-    if [ "$app" != "$ME" ]; then
+    if [ "$app" != "$ME" ] && [ "$4" != release ]; then
         start_services "$new"
     fi
     if [ -z "$ok" ]; then
@@ -397,23 +457,33 @@ write_result() {             # write_result SOURCE [manager]
     [ -n "$rw" ] && mount -o remount,ro "$1" 2>/dev/null
 }
 
-handle_source() {            # handle_source DIR [manager]
-    local stick source f n i app base j a b self newself old_self
+collect_packages() {         # collect_packages DIR [manager]
+    local stick f release mode n i
     stick=$1
-    source=$2
-    : > "$RES"
-    if [ "$source" = manager ]; then
-        say "NAC manager package update, $(date '+%Y-%m-%d %H:%M:%S')"
-    else
-        echo "$stick|$(stick_id "$stick")" >> "$HANDLED"
-        say "NAC USB update, $(date '+%Y-%m-%d %H:%M:%S')"
+    release=
+    for f in "$stick"/nac-release-*.tar.gz; do
+        [ -f "$f" ] || continue
+        if [ -n "$release" ]; then
+            say "Copy one NAC release archive per stick"
+            return 1
+        fi
+        release=$f
+    done
+    if [ -n "$release" ]; then
+        for f in "$stick"/nac-update-*.tar.gz "$stick"/nac-remove-*.txt; do
+            [ -f "$f" ] || continue
+            say "Use the NAC release archive by itself, without individual updates or removal files"
+            return 1
+        done
+        mode=
+        [ -f "$stick/nac-release-install-all.txt" ] && mode=all
+        unpack_release "$release" "$mode" || return 1
+        : > "$WORK/release.start"
+        return
     fi
-    rm -rf "$WORK"
-    mkdir -p "$WORK" "$APPS"
-    : > "$WORK/pkgs"
 
     for f in "$stick"/nac-remove-*.txt; do
-        [ "$source" = manager ] && break
+        [ "$2" = manager ] && break
         [ -f "$f" ] || continue
         n=${f##*/}
         n=${n#nac-remove-}
@@ -433,6 +503,26 @@ handle_source() {            # handle_source DIR [manager]
         i=$((i + 1))
         unpack "$f" $i
     done
+    return 0
+}
+
+handle_source() {            # handle_source DIR [manager]
+    local stick source i app base j a b self newself old_self mode
+    stick=$1
+    source=$2
+    : > "$RES"
+    if [ "$source" = manager ]; then
+        say "NAC manager package update, $(date '+%Y-%m-%d %H:%M:%S')"
+    else
+        echo "$stick|$(stick_id "$stick")" >> "$HANDLED"
+        say "NAC USB update, $(date '+%Y-%m-%d %H:%M:%S')"
+    fi
+    rm -rf "$WORK"
+    mkdir -p "$WORK" "$APPS"
+    : > "$WORK/pkgs"
+    collect_packages "$stick" "$source" || : > "$WORK/pkgs"
+    mode=
+    [ -f "$WORK/release.start" ] && mode=release
 
     # one package per app; the updater's own last
     self=
@@ -445,10 +535,17 @@ handle_source() {            # handle_source DIR [manager]
             say "$base: two files for $app on the stick, neither installed"
         elif [ "$app" = "$ME" ]; then
             self="$i $base"
-        else
-            install_pkg "$WORK/$i" "$app" "$base"
+        elif install_pkg "$WORK/$i" "$app" "$base" "$mode" && [ "$mode" = release ]; then
+            cat "$APPS/$app/FILES" >> "$WORK/release.start"
+            if [ "$app" = aawifi ] && [ -f "$CUSTOM/start.d/65-aanav.sh" ]; then
+                echo start.d/65-aanav.sh >> "$WORK/release.start"
+            fi
         fi
     done < "$WORK/pkgs"
+    if [ "$mode" = release ]; then
+        sort -u "$WORK/release.start" > "$WORK/release.services"
+        start_services "$WORK/release.services" release
+    fi
 
     newself=
     if [ -n "$self" ]; then
@@ -467,7 +564,7 @@ handle_source() {            # handle_source DIR [manager]
     rm -f "$RES"
     if [ -n "$newself" ]; then
         echo "running the new updater"
-        rm -f "$MANAGER_PIDFILE"
+        rm -f "$MANAGER_PIDFILE" "$RELEASE_PIDFILE"
         exec sh "$SELF" $MODE
     fi
 }
@@ -494,7 +591,7 @@ round() {
         [ -d "$d" ] || continue
         has_line "$d|$(stick_id "$d")" "$HANDLED" && continue
         found=
-        for f in "$d"/nac-update-*.tar.gz "$d"/nac-remove-*.txt; do
+        for f in "$d"/nac-update-*.tar.gz "$d"/nac-release-*.tar.gz "$d"/nac-remove-*.txt; do
             [ -f "$f" ] && found=1
         done
         [ -n "$found" ] || continue
@@ -550,6 +647,7 @@ if [ -n "$MODE" ]; then
     exit 0
 fi
 echo $$ > "$MANAGER_PIDFILE"
+echo $$ > "$RELEASE_PIDFILE"
 while :; do
     round
     sleep "$INTERVAL"

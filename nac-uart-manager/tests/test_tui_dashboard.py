@@ -158,6 +158,57 @@ class _FakeNac:
         pass
 
 
+async def test_release_picker_previews_the_updates_before_confirmation(tmp_path, monkeypatch):
+    import io
+    import tarfile
+
+    from nac_manager import usbupdate as uu
+    from nac_manager.models import CommandResult
+    from nac_manager.tui import package_picker
+    from nac_manager.tui.app import NACManagerApp
+    from nac_manager.tui.tasks import ConfirmScreen
+    from textual.widgets import OptionList, TabbedContent
+
+    release = tmp_path / "nac-release-5.tar.gz"
+    with tarfile.open(release, "w:gz") as archive:
+        version = tarfile.TarInfo("RELEASE")
+        version.size = 2
+        archive.addfile(version, io.BytesIO(b"5\n"))
+        for app in uu.APPS:
+            archive.addfile(tarfile.TarInfo(f"nac-update-{app}-5.tar.gz"))
+    monkeypatch.setattr(package_picker, "PACKAGE_BUILD_DIR", tmp_path)
+
+    class Nac(_FakeNac):
+        def run(self, command, timeout=10.0):
+            return CommandResult(command, 0, "UU_RELEASE_READY\nUU_APP=topswipe 4\nUU_APP=usbupdate 5\n")
+
+    cfg = AppConfig()
+    cfg.journal.path = str(tmp_path / "j.db")
+    app = NACManagerApp(cfg)
+    async with app.run_test(size=(120, 35)) as pilot:
+        app.manager._runner = Nac(None)
+        app.query_one(TabbedContent).active = "tasks"
+        await pilot.pause()
+        tasks = app.query_one("TasksScreen")
+        await tasks._show_task(get_task("usbupdate_packages"))
+        await pilot.pause()
+        await pilot.click(f"#browse-tp-{tasks._form_gen}-source")
+        await pilot.pause()
+        listing = app.screen.query_one("#package-picker-list", OptionList)
+        assert release.name in [str(option.prompt) for option in listing.options]
+        listing.highlighted = next(i for i, option in enumerate(listing.options) if str(option.prompt) == release.name)
+        await pilot.press("enter")
+        await pilot.click("#btn-task-run")
+        for _ in range(50):
+            if isinstance(app.screen, ConfirmScreen):
+                break
+            await pilot.pause(0.02)
+        assert isinstance(app.screen, ConfirmScreen)
+        assert "Swipe volume: update 4 to 5" in app.screen._message
+        assert "Android Auto turns: skip (not installed)" in app.screen._message
+        await pilot.click("#confirm-no")
+
+
 async def test_settings_form_is_filled_from_the_nac(tmp_path):
     from nac_manager.tui.app import NACManagerApp
     from textual.widgets import Input, Static

@@ -23,7 +23,17 @@ def _fail(journal: JournalEntry, start: float, error: str) -> JournalEntry:
     return journal
 
 
-PACKAGE_PARAMS = [ActionParam("source", "Package file or folder on this PC", type="package_path")]
+PACKAGE_PARAMS = [
+    ActionParam("source", "Release, package or folder on this PC", type="package_path"),
+    ActionParam("install_all", "Install all apps in a release", type="bool", required=False, default=False),
+]
+APP_NAMES = {
+    "aanav": "Android Auto turns",
+    "aawifi": "Wireless Android Auto",
+    "appserver": "App service",
+    "topswipe": "Swipe volume",
+    "usbupdate": "USB updater",
+}
 
 
 def package_source_errors(values: dict[str, Any]) -> dict[str, str]:
@@ -32,6 +42,32 @@ def package_source_errors(values: dict[str, Any]) -> dict[str, str]:
     except (OSError, ValueError, RuntimeError) as exc:
         return {"source": str(exc)}
     return {}
+
+
+def review_package_release(values: dict[str, Any], runner: Any) -> str:
+    packages = uu.select_packages(values["source"])
+    if not packages[0].member:
+        return ""
+    result = runner.run(uu.status_command(), timeout=10.0)
+    if not result.success:
+        raise ValueError(f"Could not check installed apps: {result.stdout.strip()}")
+    status = uu.parse_status(result.stdout)
+    if not status.release_ready:
+        raise ValueError("Run 'USB updates: install' to start the updater with release support")
+    targets = uu.release_targets(packages, status.apps, values.get("install_all", False))
+    lines = [f"NAC release {packages[0].version}"]
+    for package in packages:
+        old = status.apps.get(package.app)
+        if package not in targets:
+            operation = "skip (not installed)"
+        elif old == package.version:
+            operation = f"already at {old}"
+        elif old:
+            operation = f"update {old} to {package.version}"
+        else:
+            operation = f"install {package.version}"
+        lines.append(f"  {APP_NAMES.get(package.app, package.app)}: {operation}")
+    return "\n".join(lines)
 
 
 @register
@@ -50,11 +86,17 @@ class UpdatePackages(Action):
 
     def plan(self, **kwargs: Any) -> ActionPlan:
         packages = uu.select_packages(kwargs.get("source", ""))
+        description = "Install or update versioned packages and retain existing app settings"
+        commands = [f"upload and check {package.name} over SSH" for package in packages]
+        if packages[0].member:
+            mode = "install all apps" if kwargs.get("install_all") else "update installed apps"
+            description = f"NAC release {packages[0].version} · {mode}"
+            commands = [f"{APP_NAMES.get(package.app, package.app)} {package.version}" for package in packages]
+        commands.append("submit the selected packages to the running updater and read its result")
         return ActionPlan(
-            nac_commands=[f"upload and check {package.path.name} over SSH" for package in packages] +
-                         ["submit the packages together to the running updater and read its result"],
+            nac_commands=commands,
             warnings=["Use packages from a source you trust. Updating an app can restart its service."],
-            description="Install or update versioned packages and retain existing app settings",
+            description=description,
         )
 
     def apply(self, journal: JournalEntry, **kwargs: Any) -> JournalEntry:
@@ -73,6 +115,10 @@ class UpdatePackages(Action):
         status = uu.parse_status(running.stdout)
         if not status.manager_ready:
             return _fail(journal, start, "Run 'USB updates: install' to start the updater with manager support")
+        release = packages[0].version if packages[0].member else ""
+        install_all = kwargs.get("install_all", False)
+        if release and not status.release_ready:
+            return _fail(journal, start, "Run 'USB updates: install' to start the updater with release support")
 
         job = f"job-{uuid4().hex}"
         stage = f"{uu.INBOX}/.{job}"
@@ -84,14 +130,23 @@ class UpdatePackages(Action):
             ready = self._runner.run(f"(umask 077; mkdir -p {shell_quote(uu.INBOX)} && mkdir {stage_q})")
             if not ready.success:
                 return _fail(journal, start, f"Could not prepare the package inbox: {ready.stdout.strip()}")
-            for package in packages:
-                remote_files.copy(self._runner, f"{stage}/{package.path.name}", package.read(), "600",
+            if release:
+                path = packages[0].path
+                remote_files.copy(self._runner, f"{stage}/{path.name}", path.read_bytes(), "600",
                                   uploader=self.uploader, binary=True)
+                if install_all:
+                    marker = self._runner.run(f"touch {shell_quote(f'{stage}/{uu.INSTALL_ALL}')}")
+                    if not marker.success:
+                        return _fail(journal, start, "Could not set the release to install all apps")
+            else:
+                for package in packages:
+                    remote_files.copy(self._runner, f"{stage}/{package.name}", package.read(), "600",
+                                      uploader=self.uploader, binary=True)
             publish = self._runner.run(f"mv {stage_q} {submitted_q}", timeout=10.0)
             if not publish.success:
                 return _fail(journal, start, f"Could not confirm submission of {job}: {publish.stdout.strip()}")
 
-            deadline = time.monotonic() + 60 + 15 * len(packages)
+            deadline = time.monotonic() + 60 + 25 * len(packages)
             while time.monotonic() < deadline:
                 result = self._runner.run(f"cat {result_q} 2>/dev/null", timeout=8.0)
                 if result.success and result.stdout.strip():
@@ -103,7 +158,11 @@ class UpdatePackages(Action):
 
             journal.after_state = {"updater result": result.stdout.strip()}
             lines = [line.strip() for line in result.stdout.splitlines()]
-            unconfirmed = [p.path.name for p in packages if not p.confirmed(lines)]
+            if release:
+                journal.after_state["release"] = release
+            unconfirmed = [p.name for p in packages if not p.confirmed(lines) and not (
+                release and not install_all and f"{p.app}: skipped (not installed)" in lines
+            )]
             if unconfirmed:
                 return _fail(journal, start, "Updater did not confirm: " + ", ".join(unconfirmed))
         except (OSError, ValueError, remote_files.CopyError) as exc:

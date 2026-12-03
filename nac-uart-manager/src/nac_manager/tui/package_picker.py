@@ -14,7 +14,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, OptionList, Static
 from textual.widgets.option_list import Option
 
-from nac_manager.usbupdate import PACKAGE_NAME, select_packages
+from nac_manager.usbupdate import PACKAGE_NAME, RELEASE_NAME, select_packages
 
 PACKAGE_BUILD_DIR = Path(__file__).resolve().parents[3] / "dist"
 
@@ -58,20 +58,25 @@ class PackagePicker(ModalScreen[Path | None]):
         super().__init__()
         self._directory: Path | None = _starting_directory(source)
         self._entries: list[tuple[Path, bool]] = []
+        self._location = Static(id="package-picker-location", markup=False)
+        self._listing = OptionList(id="package-picker-list")
+        self._message = Static(id="package-picker-message", markup=False)
+        self._up = Button("Up", id="package-picker-up")
+        self._use_folder = Button("Use this folder", id="package-picker-folder", variant="primary")
 
     def compose(self) -> ComposeResult:
         with Vertical(id="package-picker-box"):
             yield Static("Select NAC packages", id="package-picker-title")
-            yield Static(id="package-picker-location", markup=False)
-            yield OptionList(id="package-picker-list")
-            yield Static(id="package-picker-message", markup=False)
+            yield self._location
+            yield self._listing
+            yield self._message
             with Horizontal(id="package-picker-actions"):
-                yield Button("Up", id="package-picker-up")
-                yield Button("Use this folder", id="package-picker-folder", variant="primary")
+                yield self._up
+                yield self._use_folder
                 yield Button("Cancel", id="package-picker-cancel")
 
     def on_mount(self) -> None:
-        self.call_after_refresh(self._refresh_listing)
+        self._refresh_listing()
 
     def _refresh_listing(self) -> None:
         directory = self._directory
@@ -86,7 +91,7 @@ class PackagePicker(ModalScreen[Path | None]):
                         try:
                             if child.is_dir():
                                 entries.append((Path(child.path), True))
-                            elif PACKAGE_NAME.fullmatch(child.name) and child.is_file():
+                            elif (PACKAGE_NAME.fullmatch(child.name) or RELEASE_NAME.fullmatch(child.name)) and child.is_file():
                                 entries.append((Path(child.path), False))
                         except OSError:
                             continue
@@ -96,19 +101,20 @@ class PackagePicker(ModalScreen[Path | None]):
             message = "No update packages or subfolders here."
 
         self._entries = sorted(entries, key=lambda entry: (not entry[1], entry[0].name.casefold()))
-        self.query_one("#package-picker-location", Static).update(str(directory) if directory else "Drives")
-        self.query_one("#package-picker-message", Static).update(message)
-        listing = self.query_one("#package-picker-list", OptionList)
-        listing.clear_options().add_options(
+        self._location.update(str(directory) if directory else "Drives")
+        self._message.update(message)
+        self._listing.clear_options().add_options(
             Option(Text((path.name + ("/" if is_dir else "")) if path.name else str(path)))
             for path, is_dir in self._entries
         )
-        listing.highlighted = 0 if self._entries else None
-        listing.focus()
-        self.query_one("#package-picker-up", Button).disabled = directory is None or (
+        self._listing.highlighted = 0 if self._entries else None
+        self._up.disabled = directory is None or (
             directory.parent == directory and os.name != "nt"
         )
-        self.query_one("#package-picker-folder", Button).disabled = not any(not is_dir for _, is_dir in self._entries)
+        self._use_folder.disabled = not any(
+            not is_dir and PACKAGE_NAME.fullmatch(path.name) for path, is_dir in self._entries
+        )
+        self.call_after_refresh(self._listing.focus)
 
     def action_up(self) -> None:
         directory = self._directory
@@ -143,6 +149,6 @@ class PackagePicker(ModalScreen[Path | None]):
         try:
             select_packages(str(path))
         except (OSError, ValueError) as exc:
-            self.query_one("#package-picker-message", Static).update(str(exc))
+            self._message.update(str(exc))
             return
         self.dismiss(path)

@@ -20,7 +20,27 @@ don't need a laptop in the car or any cables.
 - **Only use files from a source you trust.** What's on the stick is
   installed with full control over the NAC.
 
-## Installing or updating an app
+## Updating the NAC with one release
+
+A `nac-release-<version>.tar.gz` archive contains the App service, Swipe
+volume, Android Auto turns, Wireless Android Auto, and the USB updater.
+The release updates apps already installed and keeps their settings.
+
+In **Tasks → Custom → NAC packages: install or update**, select the release
+with **Browse…**. Click **Run** to review each app's current and target
+version on the NAC, then confirm. Enable **Install all apps in a release**
+to include apps that are still missing.
+
+For USB, copy just the release archive to the top folder of the FAT32 stick.
+To install every app, also put an empty `nac-release-install-all.txt` file
+there. The results appear in `nac-update-result.txt`. Keep the NAC running
+until the update finishes, especially when it restarts Android Auto.
+
+An older updater needs a one-time upgrade. Run **USB updates: install** in
+the current manager, or install `nac-update-usbupdate-5.tar.gz` by itself
+on a USB stick. Use the release archive on the next plug-in.
+
+## Installing or updating an individual app
 
 1. **Download the file** for the app, for example
    `nac-update-appserver-13.tar.gz`. The number is the version.
@@ -54,8 +74,8 @@ whichever version is on the stick.
 ## Installing packages from the NAC UART Manager
 
 Connect the manager to the NAC over SSH and open **Tasks → Custom → NAC
-packages: install or update**. Click **Browse…** to select a
-`nac-update-*.tar.gz` archive or choose **Use this folder** for a folder
+packages: install or update**. Click **Browse…** to select a release or a
+`nac-update-*.tar.gz` archive. Choose **Use this folder** for a folder
 with one archive per app. Run **USB updates: install**
 first if the NAC is running an older updater. The Task reports each
 package's result and the NAC keeps it in `update.log`. Existing app
@@ -105,7 +125,7 @@ first.
 - **The stick was unplugged too soon.** Plug it in again and wait a full
   minute.
 - **The file isn't in the top folder of the stick,** or it isn't called
-  `nac-update-....tar.gz` or `nac-remove-....txt`. Some browsers unpack
+  `nac-release-....tar.gz`, `nac-update-....tar.gz` or `nac-remove-....txt`. Some browsers unpack
   `.tar.gz` files by themselves (Safari on a Mac does). If you see a folder
   instead of the file, download it again with unpacking turned off.
 - **The stick is write-protected.** The update may have happened, but the
@@ -116,7 +136,10 @@ first.
 
 ## For whoever makes the files
 
-The packages and remove files are made with
+Build the combined release with `python tools/make_usb_update.py --release 5`.
+Use a release number higher than previously distributed app versions. The
+builder stamps every included app with that number. Individual packages and
+remove files are made with
 `python tools/make_usb_update.py <app> <version>` and
 `python tools/make_usb_update.py --remove <app>` (or `all`), and land in
 `dist/`. How the updater works is in [USB_UPDATE_PLAN.md](USB_UPDATE_PLAN.md).

@@ -53,6 +53,20 @@ def test_package_is_plain_gzip_and_reproducible(tmp_path):
     assert gzip.decompress(a.read_bytes())  # gzip -t on the NAC checks the same
 
 
+def test_release_has_one_version_and_contains_every_app(tmp_path):
+    from nac_manager.usbupdate import select_packages
+
+    release = mk.build_release("5", tmp_path, mtime=1_700_000_000)
+    assert release.name == "nac-release-5.tar.gz"
+    assert members(release)["RELEASE"][1] == b"5\n"
+    packages = select_packages(str(release))
+    assert {package.app for package in packages} == set(mk.APPS)
+    for package in packages:
+        assert package.version == "5"
+        assert package.read() == mk.build_package(package.app, "5", tmp_path, mtime=1_700_000_000).read_bytes()
+    assert mk.build_release("5", tmp_path / "other", mtime=1_700_000_000).read_bytes() == release.read_bytes()
+
+
 def test_updater_package_holds_the_updater(tmp_path):
     m = members(mk.build_package("usbupdate", "2", tmp_path))
     assert m["start.d/40-usbupdate.sh"][1].startswith(b"#!/bin/sh\n")

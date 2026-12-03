@@ -29,8 +29,10 @@ APPS_DIR = CUSTOM + "/apps"
 UPDATE_LOG = CUSTOM + "/update.log"
 PIDFILE = "/tmp/nac-usbupdate.pid"
 MANAGER_PIDFILE = "/tmp/nac-usbupdate-manager.pid"
+RELEASE_PIDFILE = "/tmp/nac-usbupdate-release.pid"
 INBOX = CUSTOM + "/.update-inbox"
 RESULT_NAME = "nac-update-result.txt"
+INSTALL_ALL = "nac-release-install-all.txt"
 LOG = "/tmp/nac-custom/40-usbupdate.log"
 ME = "usbupdate"
 
@@ -60,6 +62,7 @@ APPS: dict[str, list[str]] = {
 # package on a stick counts as different and installs.
 MANAGER_VERSION = "manager"
 PACKAGE_NAME = re.compile(r"nac-update-([a-z0-9][a-z0-9-]*)-([0-9]+)\.tar\.gz")
+RELEASE_NAME = re.compile(r"nac-release-([0-9]+)\.tar\.gz")
 
 
 @dataclass(frozen=True)
@@ -67,11 +70,24 @@ class Package:
     path: Path
     app: str
     version: str
+    member: str = ""
+
+    @property
+    def name(self) -> str:
+        return self.member or self.path.name
 
     def read(self) -> bytes:
         """Check the archive without extracting it on the PC."""
-        data = self.path.read_bytes()
         try:
+            if self.member:
+                with tarfile.open(self.path, mode="r:gz") as release:
+                    member = release.getmember(self.member)
+                    if not member.isfile():
+                        raise ValueError(f"{self.name}: not a regular file in the release")
+                    with release.extractfile(member) as content:
+                        data = content.read()
+            else:
+                data = self.path.read_bytes()
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
                 members = {}
                 for member in archive:
@@ -79,23 +95,40 @@ class Package:
                     path = PurePosixPath(name)
                     if (not (member.isfile() or member.isdir()) or path.is_absolute()
                             or ".." in path.parts or "\r" in name or "\n" in name or name in members):
-                        raise ValueError(f"{self.path.name}: invalid archive entry {member.name!r}")
+                        raise ValueError(f"{self.name}: invalid archive entry {member.name!r}")
                     members[name] = member
                 for key, value in (("APP", self.app), ("VERSION", self.version)):
                     member = members.get(key)
                     if member is None or not member.isfile():
-                        raise ValueError(f"{self.path.name}: missing {key}")
+                        raise ValueError(f"{self.name}: missing {key}")
                     with archive.extractfile(member) as content:
                         if content.readline(256).rstrip(b"\r\n") != value.encode():
-                            raise ValueError(f"{self.path.name}: {key} doesn't match the filename")
-        except (tarfile.TarError, EOFError, OSError) as exc:
-            raise ValueError(f"{self.path.name}: invalid update archive: {exc}") from exc
+                            raise ValueError(f"{self.name}: {key} doesn't match the filename")
+        except (tarfile.TarError, EOFError, OSError, KeyError) as exc:
+            raise ValueError(f"{self.name}: invalid update archive: {exc}") from exc
         return data
 
     def confirmed(self, lines: list[str]) -> bool:
         installed = f"{self.app}: installed {self.version}"
         already = f"{self.app}: {self.version} is already installed"
         return any(line in (installed, already) or line.startswith(installed + " (was ") for line in lines)
+
+
+def release_packages(path: Path, version: str) -> list[Package]:
+    packages = [Package(path, app, version, f"nac-update-{app}-{version}.tar.gz") for app in sorted(APPS)]
+    names = {"RELEASE", *(package.name for package in packages)}
+    try:
+        with tarfile.open(path, mode="r:gz") as archive:
+            members = archive.getmembers()
+            if (len(members) != len(names) or {m.name for m in members} != names
+                    or not all(member.isfile() for member in members)):
+                raise ValueError(f"{path.name}: expected one package for each NAC app")
+            with archive.extractfile("RELEASE") as version_file:
+                if version_file.read(len(version) + 2) != f"{version}\n".encode():
+                    raise ValueError(f"{path.name}: RELEASE doesn't match the filename")
+    except (tarfile.TarError, EOFError, OSError) as exc:
+        raise ValueError(f"{path.name}: invalid release archive: {exc}") from exc
+    return packages
 
 
 def select_packages(source: str) -> list[Package]:
@@ -105,6 +138,8 @@ def select_packages(source: str) -> list[Package]:
     source = source.strip().removeprefix('"').removesuffix('"')
     path = Path(source).expanduser()
     if path.is_file():
+        if release := RELEASE_NAME.fullmatch(path.name):
+            return release_packages(path, release[1])
         files = [path]
     elif path.is_dir():
         files = sorted(p for p in path.glob("nac-update-*.tar.gz") if p.is_file())
@@ -116,12 +151,19 @@ def select_packages(source: str) -> list[Package]:
     for file in files:
         name = PACKAGE_NAME.fullmatch(file.name)
         if not name or name[1] == "all":
-            raise ValueError(f"Expected a nac-update-<app>-<version>.tar.gz package: {file.name}")
+            raise ValueError(f"Expected a NAC update package or release archive: {file.name}")
         app, version = name.groups()
         if app in packages:
             raise ValueError(f"Select one package for {app}: {packages[app].path.name} and {file.name}")
         packages[app] = Package(file, app, version)
     return list(packages.values())
+
+
+def release_targets(packages: list[Package], installed: dict[str, str], install_all: bool) -> list[Package]:
+    if install_all or not packages[0].member:
+        return packages
+    # The running updater is installed even if an older install did not write a record.
+    return [p for p in packages if p.app == ME or p.app in installed]
 
 
 def files_of(app: str) -> list[str]:
@@ -149,14 +191,16 @@ def forget_command(app: str) -> str:
 
 def status_command() -> str:
     """Prints UU_INSTALLED if the updater is there, UU_RUNNING=<pid> or
-    UU_STOPPED, UU_MANAGER_READY for an updater with an inbox, and UU_APP=<app>
-    <version> for each app record."""
+    UU_STOPPED, the inbox and release capabilities, and UU_APP=<app> <version>
+    for each app record."""
     p = shell_quote(PIDFILE)
     return (f"[ -f {shell_quote(SCRIPT)} ] && echo UU_INSTALLED; "
             f"pid=$(cat {p} 2>/dev/null); "
             'if [ -n "$pid" ] && grep -q 40-usbupdate /proc/$pid/cmdline 2>/dev/null; '
             f'then echo "UU_RUNNING=$pid"; [ "$pid" = "$(cat {shell_quote(MANAGER_PIDFILE)} 2>/dev/null)" ] '
-            '&& echo UU_MANAGER_READY; else echo UU_STOPPED; fi; '
+            '&& echo UU_MANAGER_READY; '
+            f'[ "$pid" = "$(cat {shell_quote(RELEASE_PIDFILE)} 2>/dev/null)" ] && echo UU_RELEASE_READY; '
+            'else echo UU_STOPPED; fi; '
             f"for d in {shell_quote(APPS_DIR)}/*; do [ -d \"$d\" ] && "
             'echo "UU_APP=${d##*/} $(head -n 1 "$d/VERSION" 2>/dev/null)"; done; true')
 
@@ -172,7 +216,7 @@ def stop_command() -> str:
     return (f"pid=$(cat {p} 2>/dev/null); "
             'if [ -n "$pid" ] && grep -q 40-usbupdate /proc/$pid/cmdline 2>/dev/null; '
             'then kill $pid; sleep 1; echo "UU_STOPPED_PID=$pid"; fi; '
-            f"rm -f {p} {shell_quote(MANAGER_PIDFILE)}")
+            f"rm -f {p} {shell_quote(MANAGER_PIDFILE)} {shell_quote(RELEASE_PIDFILE)}")
 
 
 def selftest_command() -> str:
@@ -190,6 +234,7 @@ class Status:
     running: str = ""
     apps: dict[str, str] = field(default_factory=dict)  # app -> recorded version ('' if none)
     manager_ready: bool = False
+    release_ready: bool = False
 
 
 def parse_status(output: str) -> Status:
@@ -202,6 +247,8 @@ def parse_status(output: str) -> Status:
             s.running = line.split("=", 1)[1]
         elif line == "UU_MANAGER_READY":
             s.manager_ready = True
+        elif line == "UU_RELEASE_READY":
+            s.release_ready = True
         elif line.startswith("UU_APP="):
             app, _, version = line[7:].partition(" ")
             s.apps[app] = version.strip()

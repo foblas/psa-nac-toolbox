@@ -166,15 +166,18 @@ def make_package(folder, app, version, *, internal_version=None):
 
 
 class PackageRunner:
-    def __init__(self, result="", ready=True):
+    def __init__(self, result="", ready=True, release=False):
         self.result = result
         self.ready = ready
+        self.release = release
         self.commands = []
 
     def run(self, command, timeout=10.0):
         self.commands.append(command)
         if command == uu.status_command():
             out = "UU_INSTALLED\nUU_RUNNING=77\n" + ("UU_MANAGER_READY\n" if self.ready else "")
+            if self.release:
+                out += "UU_RELEASE_READY\nUU_APP=topswipe 4\nUU_APP=usbupdate 5\n"
         elif uu.RESULT_NAME in command:
             out = self.result
         else:
@@ -249,6 +252,37 @@ def test_package_task_checks_updater_support_before_uploading(monkeypatch, tmp_p
     journal = action.apply(JournalEntry(action_name=action.id), source=str(path))
     assert journal.status == ActionStatus.FAILED and "USB updates: install" in journal.error
     assert not copied and runner.commands == [uu.status_command()]
+
+
+@pytest.mark.parametrize("install_all", [False, True])
+def test_release_task_reviews_installed_apps_and_sends_one_archive(monkeypatch, tmp_path, install_all):
+    from nac_manager.tasks import get_task
+
+    release = tmp_path / "nac-release-5.tar.gz"
+    with tarfile.open(release, "w:gz") as archive:
+        for app in uu.APPS:
+            package = make_package(tmp_path, app, "5")
+            archive.add(package, arcname=package.name)
+        version = tarfile.TarInfo("RELEASE")
+        version.size = 2
+        archive.addfile(version, io.BytesIO(b"5\n"))
+    lines = ["NAC release 5", "topswipe: installed 5 (was 4)", "usbupdate: 5 is already installed"]
+    for app in ("aanav", "aawifi", "appserver"):
+        lines.append(f"{app}: installed 5" if install_all else f"{app}: skipped (not installed)")
+    runner = PackageRunner("\n".join(lines), release=True)
+    action, copied = _action(monkeypatch, "usbupdate_packages", runner)
+    action.uploader = object()
+
+    values = {"source": str(release), "install_all": install_all}
+    task = get_task("usbupdate_packages")
+    review = task.review(values, runner)
+    assert "Swipe volume: update 4 to 5" in review and "USB updater: already at 5" in review
+    assert ("Android Auto turns: install 5" if install_all else "Android Auto turns: skip (not installed)") in review
+    journal = action.apply(JournalEntry(action_name=action.id), **task.steps[0].params(values))
+    assert journal.status == ActionStatus.VERIFIED, journal.error
+    assert journal.after_state["release"] == "5"
+    assert len(copied) == 1 and copied[0].endswith(release.name)
+    assert any(uu.INSTALL_ALL in command for command in runner.commands) == install_all
 
 
 # --- the other installs record their apps --------------------------------------------------

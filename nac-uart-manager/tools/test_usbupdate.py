@@ -555,6 +555,71 @@ def test_manager_inbox_installs_a_batch_once(r: Result) -> None:
     assert "media/STICK1/nac-update-result.txt" in r.files
 
 
+@case('''
+mkdir -p "$CUSTOM/apps/topswipe" "$CUSTOM/etc"
+echo 4 > "$CUSTOM/apps/topswipe/VERSION"
+echo custom > "$CUSTOM/etc/topswipe.conf"
+cp "$WS/releases/nac-release-5.tar.gz" "$C/pkgs/"
+plug nac-release-5.tar.gz
+run_once
+''')
+def test_release_from_usb_updates_installed_apps(r: Result) -> None:
+    has(r.stick_result(), "NAC release 5", "topswipe: installed 5 (was 4)", "usbupdate: installed 5",
+        "aanav: skipped (not installed)", "appserver: skipped (not installed)")
+    assert r.file("custom/etc/topswipe.conf") == "custom"
+    assert r.file("custom/apps/aanav/VERSION") is None
+    assert r.file("custom/apps/topswipe/VERSION") == "5"
+    assert r.file("custom/update.log").count("NAC release 5") == 1
+
+
+@case('''
+job=$CUSTOM/.update-inbox/job-release
+mkdir -p "$job"
+cp "$WS/releases/nac-release-5.tar.gz" "$job/"
+touch "$job/nac-release-install-all.txt"
+run_once; run_once
+''')
+def test_release_from_manager_can_install_all_apps(r: Result) -> None:
+    result = r.file("custom/.update-inbox/job-release/nac-update-result.txt")
+    has(result, "NAC manager package update", "NAC release 5")
+    from nac_manager.usbupdate import APPS
+    for app in APPS:
+        assert r.file(f"custom/apps/{app}/VERSION") == "5"
+        has(result, f"{app}: installed 5")
+    assert r.file("custom/release-start-order") == "aanav\naawifi"
+    assert r.file("custom/update.log").count("NAC release 5") == 1
+
+
+@case('''
+cp "$WS/releases/bad/nac-release-5.tar.gz" "$C/pkgs/"
+plug nac-release-5.tar.gz
+touch "$S/nac-release-install-all.txt"
+run_once
+''')
+def test_release_refuses_a_bad_inner_version_before_installing(r: Result) -> None:
+    has(r.stick_result(), "invalid package nac-update-topswipe-5.tar.gz")
+    assert not any(name.startswith("custom/apps/") for name in r.files)
+
+
+def synthetic_release(archive_bytes, *, broken=False):
+    """Use harmless start scripts and the real updater in a temporary CUSTOM tree."""
+    apps = {
+        "aanav": {"start.d/65-aanav.sh": 'test -f "$CUSTOM/bin/test-wireless" && echo aanav > "$CUSTOM/release-start-order"\n'},
+        "aawifi": {"bin/test-wireless": "wireless\n",
+                   "start.d/66-aawifi.sh": 'echo aawifi >> "$CUSTOM/release-start-order"\n'},
+        "appserver": {"bin/test-appserver": "appserver\n"},
+        "topswipe": {"etc/topswipe.conf": "default\n"},
+        "usbupdate": {"start.d/40-usbupdate.sh": updater_text()},
+    }
+    entries = [("RELEASE", b"5\n", 0o644)]
+    for app, files in apps.items():
+        version = b"4\n" if broken and app == "topswipe" else b"5\n"
+        package = [("APP", f"{app}\n".encode(), 0o644), ("VERSION", version, 0o644)]
+        package.extend((name, text.encode(), 0o644) for name, text in files.items())
+        entries.append((f"nac-update-{app}-5.tar.gz", archive_bytes(package, 0), 0o644))
+    return archive_bytes(entries, 0)
+
+
 # --- the real packages (tools/make_usb_update.py) ------------------------------------
 # Build machine only: their start.d scripts use the real /Data/mnt-wt/custom
 # paths, which don't exist there (on the NAC they could start the real service).
@@ -595,6 +660,8 @@ def workspace_tar() -> bytes:
         spec = importlib.util.spec_from_file_location("make_usb_update", ROOT / "tools" / "make_usb_update.py")
         mk = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mk)
+        add("releases/nac-release-5.tar.gz", synthetic_release(mk.archive_bytes))
+        add("releases/bad/nac-release-5.tar.gz", synthetic_release(mk.archive_bytes, broken=True))
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             for app, version in REAL.items():

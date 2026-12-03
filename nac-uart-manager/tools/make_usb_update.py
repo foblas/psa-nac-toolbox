@@ -1,6 +1,7 @@
 """Build the files for USB updates of the NAC apps (see USB_UPDATE_PLAN.md).
 
     python tools/make_usb_update.py appserver 13      -> dist/nac-update-appserver-13.tar.gz
+    python tools/make_usb_update.py --release 5     -> dist/nac-release-5.tar.gz
     python tools/make_usb_update.py --remove topswipe -> dist/nac-remove-topswipe.txt
     python tools/make_usb_update.py --remove all      -> dist/nac-remove-all.txt
     python tools/make_usb_update.py --list            the apps and their files
@@ -79,18 +80,7 @@ def file_data(rel: str) -> bytes:
     return data
 
 
-def build_package(app: str, version: str, out_dir: Path = DIST, mtime: float | None = None) -> Path:
-    check_name(app)
-    check_version(version)
-    mtime = int(time.time() if mtime is None else mtime)
-    entries: list[tuple[str, bytes, int]] = [
-        ("APP", f"{app}\n".encode(), 0o644),
-        ("VERSION", f"{version}\n".encode(), 0o644),
-    ]
-    for rel in APPS[app]:
-        mode = 0o644 if rel.startswith(("etc/", "share/")) else 0o755
-        entries.append((rel, file_data(rel), mode))
-
+def archive_bytes(entries: list[tuple[str, bytes, int]], mtime: int) -> bytes:
     tar_buf = io.BytesIO()
     with tarfile.open(fileobj=tar_buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
         for name, data, mode in entries:
@@ -102,11 +92,40 @@ def build_package(app: str, version: str, out_dir: Path = DIST, mtime: float | N
             info.uname = info.gname = "root"
             tar.addfile(info, io.BytesIO(data))
 
+    out = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=out, mtime=mtime, compresslevel=9) as gz:
+        gz.write(tar_buf.getvalue())
+    return out.getvalue()
+
+
+def package_bytes(app: str, version: str, mtime: int) -> bytes:
+    entries = [("APP", f"{app}\n".encode(), 0o644), ("VERSION", f"{version}\n".encode(), 0o644)]
+    for rel in APPS[app]:
+        mode = 0o644 if rel.startswith(("etc/", "share/")) else 0o755
+        entries.append((rel, file_data(rel), mode))
+    return archive_bytes(entries, mtime)
+
+
+def build_package(app: str, version: str, out_dir: Path = DIST, mtime: float | None = None) -> Path:
+    check_name(app)
+    check_version(version)
+    data = package_bytes(app, version, int(time.time() if mtime is None else mtime))
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"nac-update-{app}-{version}.tar.gz"
-    with open(out, "wb") as f, gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=mtime,
-                                             compresslevel=9) as gz:
-        gz.write(tar_buf.getvalue())
+    out.write_bytes(data)
+    return out
+
+
+def build_release(version: str, out_dir: Path = DIST, mtime: float | None = None) -> Path:
+    check_version(version)
+    stamp = int(time.time() if mtime is None else mtime)
+    entries = [("RELEASE", f"{version}\n".encode(), 0o644)]
+    entries.extend((f"nac-update-{app}-{version}.tar.gz", package_bytes(app, version, stamp), 0o644)
+                   for app in sorted(APPS))
+    data = archive_bytes(entries, stamp)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"nac-release-{version}.tar.gz"
+    out.write_bytes(data)
     return out
 
 
@@ -130,8 +149,10 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("app", nargs="?", help="the app to package")
     ap.add_argument("version", nargs="?", help="its version, a whole number")
-    ap.add_argument("--remove", metavar="APP", help="make the remove file for APP (or 'all')")
-    ap.add_argument("--list", action="store_true", help="list the apps and their files")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--remove", metavar="APP", help="make the remove file for APP (or 'all')")
+    mode.add_argument("--list", action="store_true", help="list the apps and their files")
+    mode.add_argument("--release", metavar="VERSION", help="build a release archive containing every app")
     ap.add_argument("--out", type=Path, default=DIST, help="output folder (default dist/)")
     args = ap.parse_args(argv)
     try:
@@ -142,9 +163,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.remove:
             print(build_remove(args.remove, args.out))
             return 0
-        if not args.app or not args.version:
-            ap.error("give an app and a version, --remove APP, or --list")
-        out = build_package(args.app, args.version, args.out)
+        if args.release is not None:
+            if args.app or args.version:
+                ap.error("--release takes a release version without an individual app")
+            out = build_release(args.release, args.out)
+        else:
+            if not args.app or not args.version:
+                ap.error("give an app and a version, --release VERSION, --remove APP, or --list")
+            out = build_package(args.app, args.version, args.out)
         print(f"{out} ({out.stat().st_size} bytes)")
         return 0
     except BuildError as e:

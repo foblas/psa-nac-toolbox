@@ -347,14 +347,37 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             steps = "\n".join(f"  {i}. {s.label}" for i, s in enumerate(task.active_steps(values), 1))
             message = (
                 f"[bold]{escape(task.name)}[/]  [{_DANGER_STYLE[danger]}](risk: {danger.value})[/]\n\n"
-                f"{escape(steps)}\n\nRun these steps on the NAC?"
+                f"{escape(steps)}"
             )
-            self.app.push_screen(
-                ConfirmScreen(message),
-                lambda ok: self._start(task, values) if ok else None,
-            )
+            if task.review and self.manager.runner is not None:
+                self._busy = True
+                event.button.disabled = True
+                status.update("Checking installed apps…")
+                self._review_task(task, self._form_gen, values, self.manager.runner, message)
+            else:
+                self._confirm(task, values, message)
         else:
             self._start(task, values)
+
+    @work(thread=True, exit_on_error=False, group="task-review")
+    def _review_task(self, task: Task, gen: int, values: dict[str, Any], runner: Any, message: str) -> None:
+        try:
+            review = task.review(values, runner) if task.review else ""
+        except Exception as exc:
+            self.app.call_from_thread(self._done, f"[red]{escape(str(exc))}[/]")
+            return
+        if review:
+            message += f"\n\n{escape(review)}"
+        self.app.call_from_thread(self._reviewed, task, gen, values, message)
+
+    def _reviewed(self, task: Task, gen: int, values: dict[str, Any], message: str) -> None:
+        self._done("")
+        if self._current is task and self._form_gen == gen:
+            self._confirm(task, values, message)
+
+    def _confirm(self, task: Task, values: dict[str, Any], message: str) -> None:
+        self.app.push_screen(ConfirmScreen(message + "\n\nRun these steps on the NAC?"),
+                             lambda ok: self._start(task, values) if ok else None)
 
     def _set_package_path(self, field: Input, path: Path | None) -> None:
         if path is not None and field.is_mounted:

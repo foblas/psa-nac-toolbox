@@ -27,7 +27,7 @@ from nac_manager.actions.appserver import REMOVE_PARAMS as APPSERVER_REMOVE_PARA
 from nac_manager.actions.appserver import ELM327_PARAMS, load_elm327_values
 from nac_manager.browser import check_url
 from nac_manager.actions.screenshot import DEFAULT_SCREENSHOT_DIR
-from nac_manager.actions.usbupdate import PACKAGE_PARAMS, package_source_errors
+from nac_manager.actions.usbupdate import PACKAGE_PARAMS, package_source_errors, review_package_release
 from nac_manager.models import DangerLevel, DeviceInfo
 from nac_manager.shell.command_runner import CommandRunner
 
@@ -64,6 +64,8 @@ class Task:
     # there (runner -> ({param name: value} or None, note for the form)).
     # The Tasks tab runs it when the task is opened and fills the form.
     load_values: Callable[[CommandRunner], tuple[Params | None, str]] | None = None
+    # Optional read-only check on the NAC before asking the user to confirm a run.
+    review: Callable[[Params, CommandRunner], str] | None = None
 
     def active_steps(self, values: Params) -> list[TaskStep]:
         return [s for s in self.steps if s.when(values)]
@@ -546,12 +548,14 @@ TASKS: list[Task] = [
         id="usbupdate_packages",
         name="NAC packages: install or update",
         category="Custom",
-        description=("Apply a local nac-update-*.tar.gz archive or a folder of archives over SSH. "
-                     "The NAC updater retains the app settings and reports the result for each package. "
+        description=("Apply a NAC release, an individual package or a folder of packages over SSH. "
+                     "A release updates installed apps by default and preserves their settings. "
                      "For older updaters, run USB updates: install first."),
         params=PACKAGE_PARAMS,
         validate=package_source_errors,
-        steps=[TaskStep("usbupdate_packages", "Upload and apply packages", params=lambda v: {"source": v["source"]})],
+        review=review_package_release,
+        steps=[TaskStep("usbupdate_packages", "Upload and apply packages",
+                        params=lambda v: {"source": v["source"], "install_all": v.get("install_all", False)})],
     ),
     Task(
         id="usbupdate_remove",
