@@ -867,32 +867,44 @@ static int run_daemon(int argc, char **argv)
 /* patch-spp IN OUT: a copy of libbt-spp.so.1.0 that serves Android Auto's
  * wireless UUID: the fixed SDP record of the (unused) "MIP" port gets the
  * UUID 4de17a00-52cb-11e6-bdf4-0800200c9a66, and port "PSA" becomes "MIP".
- * Only for the library it was made for (127044 bytes, the bytes it replaces
- * checked); 66-aawifi.sh checks the SHA-256 of both files too. */
+ * Only for the libraries it was made for (size known, the bytes it replaces
+ * checked); 66-aawifi.sh checks the SHA-256 of both files too.
+ *   42.01.72.32: 127044 bytes, record 0x19efe, name 0x1d3a8
+ *   44.07.05.22: 127140 bytes, record 0x19f1e, name 0x1d3c8 (same bytes
+ *                around both, 0x20 later) */
 static int run_patch_spp(int argc, char **argv)
 {
     static const unsigned char old_uuid[16] = {0x3d, 0x92, 0xd6, 0x40, 0xad, 0x7f, 0x11, 0xe0,
                                                0xb7, 0x80, 0x00, 0x02, 0xa5, 0xd5, 0xc5, 0x1b};
     static const unsigned char aa_uuid[16] = {0x4d, 0xe1, 0x7a, 0x00, 0x52, 0xcb, 0x11, 0xe6,
                                               0xbd, 0xf4, 0x08, 0x00, 0x20, 0x0c, 0x9a, 0x66};
-    enum { SIZE = 127044, UUID_AT = 0x19efe, NAME_AT = 0x1d3a8 };
+    static const struct { size_t size, uuid_at, name_at; } known[] = {
+        {127044, 0x19efe, 0x1d3a8}, /* 42.01.72.32 */
+        {127140, 0x19f1e, 0x1d3c8}, /* 44.07.05.22 */
+    };
+    enum { MAX_SIZE = 127140 };
     if (argc < 4) {
         fprintf(stderr, "usage: nac-aawifi patch-spp IN OUT\n");
         return 2;
     }
-    static unsigned char d[SIZE + 1];
+    static unsigned char d[MAX_SIZE + 1];
     FILE *f = fopen(argv[2], "rb");
     size_t n = f ? fread(d, 1, sizeof d, f) : 0;
     if (f)
         fclose(f);
-    if (n != SIZE || memcmp(d + UUID_AT, old_uuid, 16) || memcmp(d + NAME_AT, "PSA", 4)) {
-        fprintf(stderr, "patch-spp: %s isn't the library this patch is for\n", argv[2]);
+    size_t i;
+    for (i = 0; i < sizeof known / sizeof known[0]; i++)
+        if (n == known[i].size && !memcmp(d + known[i].uuid_at, old_uuid, 16) &&
+            !memcmp(d + known[i].name_at, "PSA", 4))
+            break;
+    if (i == sizeof known / sizeof known[0]) {
+        fprintf(stderr, "patch-spp: %s isn't a library this patch is for\n", argv[2]);
         return 1;
     }
-    memcpy(d + UUID_AT, aa_uuid, 16);
-    memcpy(d + NAME_AT, "MIP", 4);
+    memcpy(d + known[i].uuid_at, aa_uuid, 16);
+    memcpy(d + known[i].name_at, "MIP", 4);
     f = fopen(argv[3], "wb");
-    if (!f || fwrite(d, 1, SIZE, f) != SIZE || fclose(f) != 0) {
+    if (!f || fwrite(d, 1, n, f) != n || fclose(f) != 0) {
         fprintf(stderr, "patch-spp: can't write %s\n", argv[3]);
         return 1;
     }

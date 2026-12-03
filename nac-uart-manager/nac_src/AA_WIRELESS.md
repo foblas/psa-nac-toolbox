@@ -164,6 +164,12 @@ that port's pty. To try it: bind-mount the copy over
 `/usr/lib/libbt-spp.so.1.0` and restart `btsvc` (a reboot without the mount
 undoes it).
 
+**Firmware 44.07.05.22** has a different `libbt-spp.so.1.0` (127140 bytes,
+sha256 `8003855095e3a8af...`) with the same SDP record and port-name table,
+0x20 later: UUID at 0x19f1e, `PSA` at 0x1d3c8. `patch-spp` knows both; the
+patched 44.07 copy is sha256 `871a31db1679ae77...`. (Computed from the
+extract; not tried on a 44.07 NAC yet.)
+
 ### Bluetooth: tried on the bench, the phone connects (2026-12-01)
 
 1. The patched copy (sha256 `405630aee9d47b8c...`; the original is
