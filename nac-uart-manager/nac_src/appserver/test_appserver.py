@@ -1124,6 +1124,52 @@ def test_settings():
             signal.signal(signal.SIGHUP, signal.SIG_DFL)
 
 
+def test_nac_page():
+    with tempfile.TemporaryDirectory() as www:
+        custom = os.path.join(www, "custom")
+        os.makedirs(os.path.join(custom, "share", "appserver"))
+        page_path = os.path.join(custom, "share", "appserver", "nac-page.js")
+        p, port = start(www, "-s", "", "-A", "", "-M", "-C", custom)
+        try:
+            got = api(port, "nacpage.json")
+            check(got == {"ok": False, "error": "no NAC page"}, f"nacpage.json without a page: {got}")
+            ws = Ws(port, "/?nacpage=1")
+            msgs = ws.all()
+            check(len(msgs) == 1 and json.loads(msgs[0]).get("ok") is False and ws.close_code == 1000,
+                  f"?nacpage=1 without a page: {msgs} {ws.close_code}")
+
+            page = bytes(random.Random(7).choice(b"abcdefghij;() \n") for _ in range(20000))
+            with open(page_path, "wb") as f:
+                f.write(page)
+            pid = hashlib.sha256(page).hexdigest()[:32]
+            got = api(port, "nacpage.json")
+            check(got == {"ok": True, "data": {"title": "NAC", "api": 1, "size": len(page), "id": pid}},
+                  f"nacpage.json: {got}")
+
+            def fetch(query):
+                ws = Ws(port, "/?nacpage=1" + query)
+                msgs = ws.all()
+                meta = json.loads(msgs[0]) if msgs else {}
+                return meta, b"".join(m if isinstance(m, bytes) else m.encode() for m in msgs[1:]), msgs, ws
+
+            meta, data, msgs, ws = fetch("")
+            check(meta == {"ok": True, "id": "nac-page", "type": "js", "transfer": "chunks-v1",
+                           "totalBytes": len(page), "offset": 0, "bundleId": pid}, f"page metadata: {meta}")
+            check(data == page and all(len(m) <= 8192 for m in msgs[1:]) and len(msgs) == 4 and ws.close_code == 1000,
+                  f"the page in chunks of at most 8192: {[len(m) for m in msgs]} {ws.close_code}")
+            meta, data, _, _ = fetch(f"&offset=12345&bundleId={pid}")
+            check(meta.get("offset") == 12345 and data == page[12345:], f"page resumed at 12345: {meta}")
+            meta, data, _, _ = fetch("&offset=12345&bundleId=" + "0" * 32)
+            check(meta.get("offset") == 0 and data == page, f"another page's ID: from the start: {meta}")
+            meta, data, _, _ = fetch(f"&offset=999999&bundleId={pid}")
+            check(meta.get("offset") == 0 and data == page, f"offset past the end: from the start: {meta}")
+            meta, _, msgs, _ = fetch(f"&offset=x&bundleId={pid}")
+            check(meta.get("ok") is False and len(msgs) == 1, f"invalid offset refused: {msgs}")
+        finally:
+            p.terminate()
+            p.wait(5)
+
+
 def test_cluster_sender():
     with tempfile.TemporaryDirectory() as www:
         sock, conf, sink = (os.path.join(www, n) for n in ("aanav.sock", "aanav.conf", "sink"))
@@ -1249,6 +1295,7 @@ test_navigation()
 test_navturn()
 test_media()
 test_settings()
+test_nac_page()
 test_cluster_sender()
 if failures:
     print(f"{len(failures)} appserver test(s) failed")

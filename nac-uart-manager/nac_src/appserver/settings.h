@@ -47,8 +47,13 @@
 #define SETTINGS_CUSTOM "/Data/mnt-wt/custom"
 #define SETTINGS_API 1
 
+/* The NAC settings page, under the custom folder; nac-appserver serves it on
+ * ?nacpage=1 and says whether it is there in GET nacpage.json (appserver.c). */
+#define NAC_PAGE "share/appserver/nac-page.js"
+
 /* The folder with apps/, share/, etc/ and update.log (default SETTINGS_CUSTOM). */
 void settings_root(const char *custom);
+const char *settings_dir(void);
 
 /* 1 when the api=1 request is for settings.json, with its reply in *reply
  * (malloc'd; NULL: no memory); 0 when it is for another path. */

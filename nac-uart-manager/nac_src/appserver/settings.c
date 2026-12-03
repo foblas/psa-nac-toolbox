@@ -34,6 +34,8 @@ void settings_root(const char *custom)
         strcpy(root, custom);
 }
 
+const char *settings_dir(void) { return root; }
+
 /* ---- the reply, growing as needed --------------------------------------- */
 
 struct out { char *p; size_t n, size; };

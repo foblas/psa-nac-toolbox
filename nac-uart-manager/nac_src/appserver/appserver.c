@@ -23,7 +23,11 @@
  *       GET media.json: the source playing and Android Auto's track (media.h);
  *       GET mediaart.json its cover (base64 PNG).
  *       GET and POST settings.json: the custom apps' settings, for the NAC
- *       settings page (settings.h).
+ *       settings page (settings.h). GET nacpage.json: {"title","api","size",
+ *       "id"} when that page (NAC_PAGE under -C) is there, else an error.
+ *   /?nacpage=1[&offset=N&bundleId=ID]            the NAC settings page as
+ *       chunks-v1 (metadata with "id":"nac-page", then text messages), resumed
+ *       at N when ID matches; {"ok":false,...} when there is none.
  *   /ws                                          relayed to the bridge frame by
  *       frame (Telecoding; relay()); a 1011 close when it can't be reached.
  *   /?refresh=1                                   checks the bridge now;
@@ -189,10 +193,8 @@ static void say(const char *fmt, ...)
 /* --- files -------------------------------------------------------------------- */
 
 /* The whole file, or NULL when it is missing, empty or too big. */
-static char *load(const char *name, size_t *size)
+static char *load_path(const char *path, size_t *size)
 {
-    char path[512];
-    snprintf(path, sizeof path, "%s/%s", www, name);
     FILE *f = fopen(path, "rb");
     if (!f)
         return NULL;
@@ -208,6 +210,29 @@ static char *load(const char *name, size_t *size)
     }
     fclose(f);
     return data;
+}
+
+/* A file of the www folder */
+static char *load(const char *name, size_t *size)
+{
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", www, name);
+    return load_path(path, size);
+}
+
+/* The NAC settings page (CUSTOM/share/appserver/nac-page.js) and its ID (the
+ * first 32 hex digits of its SHA-256, like a bundle ID); NULL when there is none. */
+static char *load_page(size_t *size, char id[33])
+{
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", settings_dir(), NAC_PAGE);
+    char *page = load_path(path, size);
+    if (page) {
+        uint8_t digest[32];
+        sha256(page, *size, digest);
+        hex(digest, 16, id);
+    }
+    return page;
 }
 
 struct copy {
@@ -514,21 +539,92 @@ static void serve_bootloader(struct conn *c)
     free_copy(&copy);
 }
 
+/* &offset=N&bundleId=ID of a chunks-v1 request: 1 with both (valid), 0 without
+ * an offset, -1 when they aren't valid. */
+static int resume_of(const char *query, size_t *resume, char *id, size_t cap)
+{
+    char offset[24] = "";
+    *resume = 0;
+    if (!param(query, "offset", offset, sizeof offset))
+        return 0;
+    int valid = offset[0] != '\0' && param(query, "bundleId", id, cap);
+    for (const char *d = offset; valid && *d; d++) {
+        if (*d < '0' || *d > '9' || *resume > MAX_FILE)
+            valid = 0;
+        else
+            *resume = *resume * 10 + (size_t)(*d - '0');
+    }
+    return valid ? 1 : -1;
+}
+
+/* chunks-v1: the metadata, then the data from resume in text messages of at
+ * most CHUNK bytes; 1 when all was sent */
+static int send_chunks(struct conn *c, const char *resource, const char *data, size_t size, size_t resume,
+                       const char *id)
+{
+    char meta[256];
+    snprintf(meta, sizeof meta,
+             "{\"ok\":true,\"id\":\"%s\",\"type\":\"js\",\"transfer\":\"chunks-v1\","
+             "\"totalBytes\":%zu,\"offset\":%zu,\"bundleId\":\"%s\"}",
+             resource, size, resume, id);
+    int ok = ws_text(c->fd, meta) == 0;
+    for (size_t at = resume; ok && at < size; at += CHUNK) {
+        size_t n = size - at < CHUNK ? size - at : CHUNK;
+        ok = ws_send(c->fd, 0x1, data + at, n) == 0;
+    }
+    return ok;
+}
+
+/* ?nacpage=1[&offset=N&bundleId=ID]: the NAC settings page, always chunks-v1,
+ * resumed at N when ID is the page's. */
+static void serve_page(struct conn *c, const char *query)
+{
+    char id[40] = "", page_id[33];
+    size_t resume, size = 0;
+    if (resume_of(query, &resume, id, sizeof id) < 0) {
+        ws_text(c->fd, "{\"ok\":false,\"id\":\"nac-page\",\"error\":\"Invalid page resume request.\"}");
+        ws_close(c, 1000, NULL);
+        return;
+    }
+    char *page = load_page(&size, page_id);
+    if (!page) {
+        ws_text(c->fd, "{\"ok\":false,\"id\":\"nac-page\",\"error\":\"No NAC page.\"}");
+        ws_close(c, 1000, NULL);
+        return;
+    }
+    if (strcmp(id, page_id) != 0 || resume >= size)
+        resume = 0;
+    int ok = send_chunks(c, "nac-page", page, size, resume, page_id);
+    debug("NAC page %s: %zu bytes from %zu%s", page_id, size, resume, ok ? "" : ", send failed");
+    if (ok)
+        ws_close(c, 1000, NULL);
+    free(page);
+}
+
+/* GET nacpage.json: whether there is a NAC page, for the web app's NAC button */
+static char *page_reply(void)
+{
+    char id[33], *reply = malloc(256);
+    size_t size = 0;
+    char *page = load_page(&size, id);
+    if (reply && page)
+        snprintf(reply, 256, "{\"ok\":true,\"data\":{\"title\":\"NAC\",\"api\":%d,\"size\":%zu,\"id\":\"%s\"}}",
+                 SETTINGS_API, size, id);
+    else if (reply)
+        snprintf(reply, 256, "{\"ok\":false,\"error\":\"no NAC page\"}");
+    free(page);
+    return reply;
+}
+
 static void serve_bundle(struct conn *c, const char *query)
 {
-    char transfer[16] = "", offset[24] = "", id[40] = "";
+    char transfer[16] = "", id[40] = "";
     int chunks = param(query, "transfer", transfer, sizeof transfer) && strcmp(transfer, "chunks-v1") == 0;
     size_t resume = 0;
-    int has_offset = chunks && param(query, "offset", offset, sizeof offset);
-    if (has_offset) {
-        int valid = offset[0] != '\0' && param(query, "bundleId", id, sizeof id);
-        for (const char *d = offset; valid && *d; d++) {
-            if (*d < '0' || *d > '9' || resume > MAX_FILE)
-                valid = 0;
-            else
-                resume = resume * 10 + (size_t)(*d - '0');
-        }
-        if (!valid) {
+    int has_offset = 0;
+    if (chunks) {
+        has_offset = resume_of(query, &resume, id, sizeof id);
+        if (has_offset < 0) {
             ws_text(c->fd, "{\"ok\":false,\"error\":\"Invalid app resume request.\"}");
             ws_close(c, 1000, NULL);
             return;
@@ -544,16 +640,7 @@ static void serve_bundle(struct conn *c, const char *query)
         resume = 0;
     int ok = 0;
     if (chunks) {
-        char meta[256];
-        snprintf(meta, sizeof meta,
-                 "{\"ok\":true,\"id\":\"app-bundle\",\"type\":\"js\",\"transfer\":\"chunks-v1\","
-                 "\"totalBytes\":%zu,\"offset\":%zu,\"bundleId\":\"%s\"}",
-                 copy.bundle_size, resume, copy.id);
-        ok = ws_text(c->fd, meta) == 0;
-        for (size_t at = resume; ok && at < copy.bundle_size; at += CHUNK) {
-            size_t n = copy.bundle_size - at < CHUNK ? copy.bundle_size - at : CHUNK;
-            ok = ws_send(c->fd, 0x1, copy.bundle + at, n) == 0;
-        }
+        ok = send_chunks(c, "app-bundle", copy.bundle, copy.bundle_size, resume, copy.id);
     } else {
         ok = ws_send(c->fd, 0x1, copy.bundle, copy.bundle_size) == 0;
     }
@@ -752,6 +839,14 @@ static void api_call(struct conn *c, const char *path)
         ws_close(c, 1000, NULL);
         return;
     }
+    if (strstr(request, "\"nacpage.json\"") && strstr(request, "\"GET\"")) {
+        char *page = page_reply();
+        ws_text(c->fd, page ? page : "{\"ok\":false,\"error\":\"no memory\"}");
+        free(page);
+        free(request);
+        ws_close(c, 1000, NULL);
+        return;
+    }
     if (strstr(request, "settings.json")) {
         char *settings = NULL;
         if (settings_api(request, &settings)) {
@@ -858,7 +953,7 @@ static void relay(struct conn *c, const char *path, int is_api)
     ws_close(c, bridge_lost ? 1011 : 1000, bridge_lost ? "bridge connection lost" : NULL);
 }
 
-enum resource { BOOTLOADER, BUNDLE, API, DIAG, ELM327, PSADIAG, REFRESH, STATUS, UNKNOWN, UNSUPPORTED };
+enum resource { BOOTLOADER, BUNDLE, PAGE, API, DIAG, ELM327, PSADIAG, REFRESH, STATUS, UNKNOWN, UNSUPPORTED };
 
 /* One client owns the ELM327 at a time: /elm327 (F12) or /ws on the -D listener. */
 static pthread_mutex_t adapter_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1108,6 +1203,8 @@ static enum resource resource_of(const char *query)
         return REFRESH;
     if (param(query, "status", v, sizeof v) && strcmp(v, "1") == 0)
         return STATUS;
+    if (param(query, "nacpage", v, sizeof v) && strcmp(v, "1") == 0)
+        return PAGE;
     if (!param(query, "resource", v, sizeof v))
         return BOOTLOADER;
     return strcmp(v, "app-bundle") == 0 ? BUNDLE : UNKNOWN;
@@ -1176,6 +1273,9 @@ static void handle(struct conn *c)
         break;
     case BUNDLE:
         serve_bundle(c, query);
+        break;
+    case PAGE:
+        serve_page(c, query);
         break;
     case API:
         api_call(c, upstream);
