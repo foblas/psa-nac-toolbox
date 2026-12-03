@@ -15,6 +15,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "elm327_link.h"
 #include "settings.h"
 
 #define MAX_SETTINGS 48
@@ -664,6 +665,47 @@ static void put_settings(struct out *o, const struct desc *d, const char *conf)
     put(o, "]");
 }
 
+static void put_status(struct out *o, const char *key, const char *label, const char *value)
+{
+    put(o, "{\"key\":");
+    put_str(o, key);
+    put(o, ",\"type\":\"status\",\"label\":");
+    put_str(o, label);
+    put(o, ",\"value\":");
+    put_str(o, value);
+    put(o, "}");
+}
+
+/* ELM327 settings are changed through the manager. Never send the PIN itself
+ * over settings.json, which any page in the NAC's browser can read. */
+static void put_appserver_settings(struct out *o)
+{
+    char path[512], configured_port[64], port_text[16] = "Off";
+    char adapter[BT_ADDRESS_LEN] = "", pin[17] = "";
+    snprintf(path, sizeof path, "%s/etc/elm327.conf", root);
+    char *conf = read_file(path, MAX_CONF, NULL);
+    if (!conf && errno != ENOENT) {
+        put(o, ",\"settings\":null,\"problem\":");
+        put_str(o, strerror(errno));
+        return;
+    }
+    if (conf) {
+        long port;
+        if (conf_value(conf, "websocket", configured_port, sizeof configured_port) &&
+            parse_long(configured_port, &port) && port >= 1024 && port <= 65535)
+            snprintf(port_text, sizeof port_text, "%ld", port);
+        free(conf);
+        elm327_conf_read(path, adapter, pin);
+    }
+    put(o, ",\"settings\":[");
+    put_status(o, "WEBSOCKET", "ELM327 WebSocket port", port_text);
+    put(o, ",");
+    put_status(o, "ADAPTER", "ELM327 Bluetooth adapter", adapter[0] ? adapter : "Automatic");
+    put(o, ",");
+    put_status(o, "PIN", "ELM327 Bluetooth PIN", pin[0] ? "Custom PIN" : "Default PIN");
+    put(o, "]");
+}
+
 /* ---- programs ----------------------------------------------------------- */
 
 struct procs { char *exe[MAX_PROCS]; int n; };
@@ -831,8 +873,11 @@ static char *get_reply(void)
         put(&o, ",\"version\":");
         put_str(&o, version);
         put(&o, ",\"running\":%s", app_running(names[i], procs));
-        int have = read_desc(names[i], d);
-        if (have > 0) {
+        int appserver = !strcmp(names[i], "appserver");
+        int have = appserver ? 0 : read_desc(names[i], d);
+        if (appserver) {
+            put_appserver_settings(&o);
+        } else if (have > 0) {
             snprintf(conf_path, sizeof conf_path, "%s/%s", root, d->file);
             char *conf = read_file(conf_path, MAX_CONF, NULL);
             int conf_errno = errno;
@@ -1055,6 +1100,8 @@ static char *post_reply(const struct request *r)
     snprintf(path, sizeof path, "%s/apps/%s", root, r->app.s);
     if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode))
         return error_reply("unknown app %s", r->app.s);
+    if (!strcmp(r->app.s, "appserver"))
+        return error_reply("App service settings are read-only");
 
     struct desc *d = malloc(sizeof *d);
     if (!d)

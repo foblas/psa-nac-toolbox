@@ -118,6 +118,7 @@ class InstallAppServer(Action):
         journal.after_state = {
             "running": f"pid {status.running or '?'}, ws://127.0.0.1:{asv.PORT}",
             "program": f"{asv.BIN} ({'updated' if prog.changed else 'unchanged'})",
+            "NAC settings page": asv.PAGE,
             "first check": result or f"no result within {FIRST_CHECK_WAIT:.0f} s (see {asv.LOG})",
             "app copy": "present" if status.copy else
             "none yet: the service fetches it as soon as the NAC's start page names a bridge "

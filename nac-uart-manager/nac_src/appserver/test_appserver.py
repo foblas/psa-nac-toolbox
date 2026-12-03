@@ -1134,6 +1134,38 @@ echo "{name}-end" >> {ran}
 """
 
 
+def test_appservice_settings():
+    with tempfile.TemporaryDirectory() as www:
+        custom = os.path.join(www, "custom")
+        os.makedirs(os.path.join(custom, "apps", "appserver"))
+        os.makedirs(os.path.join(custom, "etc"))
+        path = os.path.join(custom, "etc", "elm327.conf")
+
+        def status(port):
+            reply = api(port, "settings.json")
+            rows = reply["data"]["apps"][0]["settings"]
+            check(all(row["type"] == "status" for row in rows), f"App service read-only rows: {rows}")
+            return {row["key"]: row["value"] for row in rows}
+
+        p, port = start(www, "-s", "", "-A", "", "-M", "-C", custom)
+        try:
+            check(status(port) == {"WEBSOCKET": "Off", "ADAPTER": "Automatic", "PIN": "Default PIN"},
+                  "missing ELM327 config shows defaults")
+            conf = "websocket=8765\naddress=02:00:00:00:00:01\npin=012345\n"
+            with open(path, "w") as f:
+                f.write(conf)
+            check(status(port) == {"WEBSOCKET": "8765", "ADAPTER": "02:00:00:00:00:01", "PIN": "Custom PIN"},
+                  "configured ELM327 settings are shown without the PIN")
+            got = api(port, "settings.json", {"app": "appserver", "key": "websocket", "value": 8766}, "POST")
+            check(got and not got.get("ok") and "read-only" in got.get("error", ""),
+                  f"App service writes are refused: {got}")
+            with open(path) as f:
+                check(f.read() == conf, "POST did not change ELM327 config")
+        finally:
+            p.terminate()
+            p.wait(5)
+
+
 def test_settings_restart():
     """apply=restart: the scripts run again, in order, detached; saves during a round queue one more."""
     with tempfile.TemporaryDirectory() as www:
@@ -1382,6 +1414,7 @@ test_navigation()
 test_navturn()
 test_media()
 test_settings()
+test_appservice_settings()
 test_settings_restart()
 test_nac_page()
 test_cluster_sender()

@@ -33,6 +33,8 @@
  *   "settings" is null for an app without a description; "problem" says why
  *   when one can't be read. A value in the file that isn't valid is shown as
  *   the default, with "invalid":"<what the file says>".
+ *   App service has read-only {"key":...,"type":"status","label":...,"value":...}
+ *   rows for ELM327. The PIN row reports whether a custom PIN is configured.
  *   "log" is the end of CUSTOM/update.log (what the USB sticks did).
  *
  * POST settings.json, data {"app":"topswipe","key":"STEP_PX","value":90}:

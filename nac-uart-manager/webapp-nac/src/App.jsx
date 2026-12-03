@@ -184,10 +184,12 @@ export default function App({bridge, onClose}) {
 }
 
 function AppDetail({app, values, texts, states, picker, onPick, onSet, onStep, onFlip, onTyped}) {
+    const editable = app.settings && app.settings.some(setting => setting.type !== 'status');
     const head = <div className="np-head">{versionText(app.version)}
         {app.running === true ? ' · running' : app.running === false ? ' · not running' : ''}
-        {app.settings && app.settings.length ? (app.apply === 'reload' ? ' · changes are used at once' :
-            app.apply === 'restart' ? ' · a change restarts the app' : ' · changes are used from the next start') : ''}</div>;
+        {editable ? (app.apply === 'reload' ? ' · changes are used at once' :
+            app.apply === 'restart' ? ' · a change restarts the app' : ' · changes are used from the next start') : ''}
+        {!editable && app.settings && app.settings.length ? ' · read-only' : ''}</div>;
     if (app.problem) {
         return <div>{head}<Notice title="The settings description can't be read">{app.problem}</Notice></div>;
     }
@@ -200,6 +202,9 @@ function AppDetail({app, values, texts, states, picker, onPick, onSet, onStep, o
     }
     const zone = zoneOf(app.app, values);
     return <div>{head}{zone ? <ZoneDrawing zone={zone} /> : null}{app.settings.map(setting => {
+        if (setting.type === 'status') {
+            return <Row key={setting.key} path={setting.key} label={setting.label}>{setting.value}</Row>;
+        }
         const id = app.app + '/' + setting.key;
         const value = values[setting.key];
         const range = setting.type === 'int' ? limits(app.app, setting, values) : {lo: 0, hi: 0};
@@ -213,9 +218,9 @@ function AppDetail({app, values, texts, states, picker, onPick, onSet, onStep, o
     })}</div>;
 }
 
-// The first app with settings, else the first one.
+// Prefer an app with editable settings.
 function firstApp(apps) {
-    const withSettings = apps.filter(app => app.settings && app.settings.length)[0];
+    const withSettings = apps.filter(app => app.settings && app.settings.some(setting => setting.type !== 'status'))[0];
     return (withSettings || apps[0]).app;
 }
 

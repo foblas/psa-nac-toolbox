@@ -41,6 +41,12 @@ don't need a laptop in the car or any cables.
 
 The new version runs straight away; you don't need to restart anything.
 
+To change an app's settings on the NAC screen, open **Connected Apps** and tap
+**NAC** on the bridge app's Home screen. Select the app to see its settings.
+The button requires the App service with the settings page and a bridge web
+app that supports it. Update the USB updater to version 4 before installing
+packages that include the settings page or an app's settings description.
+
 **Going back to an older version:** put the older file on the stick
 (`nac-update-appserver-12.tar.gz`) and plug it in. The NAC installs
 whichever version is on the stick.

@@ -135,7 +135,7 @@ class InstallTopswipe(Action):
 
 
 SETTING_PARAMS = [
-    ActionParam(s.key.lower(), f"{s.key}: {s.help}" if s.help else s.key,
+    ActionParam(s.key.lower(), f"{s.key}: {s.label}",
                 type="int" if isinstance(s.default, int) else "str", required=False, default=s.default)
     for s in ts.SETTINGS
 ]

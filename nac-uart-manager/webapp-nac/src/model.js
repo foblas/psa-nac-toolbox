@@ -24,10 +24,11 @@ export function put(map, key, value) {
 export function putIn(map, outer, inner, value) {
     return put(map, outer, put(map[outer] || {}, inner, value));
 }
-const KINDS = {bool: true, int: true, enum: true};
+const KINDS = {bool: true, int: true, enum: true, status: true};
 
 function validSetting(s) {
     if (!s || typeof s.key !== 'string' || !KINDS[s.type] || typeof s.label !== 'string') { return false; }
+    if (s.type === 'status') { return typeof s.value === 'string'; }
     if (s.type === 'bool') { return typeof s.value === 'boolean' && typeof s.default === 'boolean'; }
     if (s.type === 'int') {
         return isInt(s.min) && isInt(s.max) && s.min <= s.max && isInt(s.value) && isInt(s.default);

@@ -135,6 +135,28 @@ test('Lists the apps and opens the first with settings; the log has its own entr
     t.w.close();
 });
 
+test('Shows App service status without controls and still opens the first editable app', async () => {
+    const data = DATA();
+    data.apps[0].settings = [
+        {key: 'WEBSOCKET', type: 'status', label: 'ELM327 WebSocket port', value: '8765'},
+        {key: 'PIN', type: 'status', label: 'ELM327 Bluetooth PIN', value: 'Custom PIN'}
+    ];
+    const t = open(data);
+    try {
+        await until(() => t.row('ENABLED'), 'editable settings');
+        t.$$('.st-item').filter(e => /App service/.test(e.textContent))[0].click();
+        await until(() => t.row('WEBSOCKET'), 'App service status');
+        assert.match(t.$('.np-head').textContent, /read-only/);
+        assert.match(t.row('WEBSOCKET').textContent, /8765/);
+        assert.match(t.row('PIN').textContent, /Custom PIN/);
+        assert.equal(t.$('.st-main button, .st-main input'), null);
+        assert.deepEqual(t.server.requests.map(request => request.method), ['GET']);
+    } finally {
+        t.stop();
+        t.w.close();
+    }
+});
+
 test('A switch and a choice are saved at once; steps are saved once, after the last tap', async () => {
     const t = open(DATA());
     await until(() => t.row('ENABLED'), 'the settings');

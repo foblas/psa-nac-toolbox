@@ -9,14 +9,15 @@ On the NAC:
     /tmp/nac-topswipe.pid                          pid of the running program
     /tmp/nac-custom/70-topswipe.log                its log (after a boot)
 
-The settings, their defaults and limits match nac_src/topswipe/gesture.c;
-tests/test_topswipe.py checks the two stay in step.
+The manager and the NAC page use the settings description shipped with the
+app. tests/test_topswipe.py checks it against nac_src/topswipe/gesture.c.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
 
+from nac_manager import remote_files
 from nac_manager.shell.quoting import shell_quote
 
 BIN = "/Data/mnt-wt/custom/bin/nac-topswipe"
@@ -34,40 +35,63 @@ SCREEN_W, SCREEN_H = 1920, 720
 class Setting:
     key: str
     default: int | str
+    label: str
     lo: int = 0
     hi: int = 0
-    help: str = ""
     choices: tuple[str, ...] = ()  # for text settings
 
 
-# Same keys, defaults and ranges as nac_src/topswipe/gesture.c
-SETTINGS = [
-    Setting("ENABLED", 1, 0, 1, "0 = ignore all gestures (and don't start at boot)"),
-    Setting("ZONE_X0", 0, 0, SCREEN_W - 1, "area where a drag must start, screen pixels"),
-    Setting("ZONE_X1", 1700, 1, SCREEN_W, "right edge (exclusive): the clock is left alone"),
-    Setting("ZONE_Y0", 0, 0, SCREEN_H - 1, ""),
-    Setting("ZONE_Y1", 85, 1, SCREEN_H, "bottom edge (exclusive): the top bar"),
-    Setting("AXIS", "x", help="x = drag left/right, y = drag up/down", choices=("x", "y")),
-    Setting("INVERT", 0, 0, 1, "1 = swap the directions"),
-    Setting("STEP_PX", 80, 5, 1000, "movement per volume step"),
-    Setting("DEADZONE_PX", 20, 0, 500, "movement ignored before the first step"),
-    Setting("MAX_STEPS", 3, 1, 20, "cap per touch report (knob notches), so a fast flick can't jump too far"),
-]
+def _read_description() -> list[Setting]:
+    settings = []
+    for raw in remote_files.read(DESCRIPTION).decode("utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", "title=", "file=", "apply=")):
+            continue
+        key, kind, limits, default, label = line.split(maxsplit=4)
+        if len(label) < 2 or not (label.startswith('"') and label.endswith('"')):
+            raise ValueError(f"{DESCRIPTION}: {key} needs a quoted label")
+        label = label[1:-1]
+        if kind == "enum":
+            settings.append(Setting(key, default, label, choices=tuple(limits.split("|"))))
+        elif kind == "bool" and limits == "-":
+            settings.append(Setting(key, int(default), label, 0, 1))
+        elif kind == "int":
+            lo, hi = map(int, limits.split(".."))
+            settings.append(Setting(key, int(default), label, lo, hi))
+        else:
+            raise ValueError(f"{DESCRIPTION}: unsupported type or range for {key}")
+    return settings
+
+
+SETTINGS = _read_description()
 BY_KEY = {s.key: s for s in SETTINGS}
+
+# Extra context for people editing topswipe.conf by hand.
+CONF_COMMENTS = {
+    "ENABLED": "0 = ignore all gestures (and don't start at boot)",
+    "ZONE_X0": "area where a drag must start, screen pixels",
+    "ZONE_X1": "right edge (exclusive): the clock is left alone",
+    "ZONE_Y1": "bottom edge (exclusive): the top bar",
+    "AXIS": "x = drag left/right, y = drag up/down",
+    "INVERT": "1 = swap the directions",
+    "STEP_PX": "movement per volume step",
+    "DEADZONE_PX": "movement ignored before the first step",
+    "MAX_STEPS": "cap per touch report (knob notches), so a fast flick can't jump too far",
+}
 
 
 @dataclass
 class TopswipeSettings:
-    ENABLED: int = 1
-    ZONE_X0: int = 0
-    ZONE_X1: int = 1700
-    ZONE_Y0: int = 0
-    ZONE_Y1: int = 85
-    AXIS: str = "x"
-    INVERT: int = 0
-    STEP_PX: int = 80
-    DEADZONE_PX: int = 20
-    MAX_STEPS: int = 3
+    ENABLED: int = int(BY_KEY["ENABLED"].default)
+    ZONE_X0: int = int(BY_KEY["ZONE_X0"].default)
+    ZONE_X1: int = int(BY_KEY["ZONE_X1"].default)
+    ZONE_Y0: int = int(BY_KEY["ZONE_Y0"].default)
+    ZONE_Y1: int = int(BY_KEY["ZONE_Y1"].default)
+    AXIS: str = str(BY_KEY["AXIS"].default)
+    INVERT: int = int(BY_KEY["INVERT"].default)
+    STEP_PX: int = int(BY_KEY["STEP_PX"].default)
+    DEADZONE_PX: int = int(BY_KEY["DEADZONE_PX"].default)
+    MAX_STEPS: int = int(BY_KEY["MAX_STEPS"].default)
 
     def errors(self) -> dict[str, str]:
         """{key: problem} for values the program would reject."""
@@ -91,13 +115,13 @@ def render_conf(s: TopswipeSettings) -> bytes:
     """The settings file, with a comment per setting."""
     lines = [
         "# nac-topswipe settings: change the volume by dragging along the top bar.",
-        "# Screen pixels (1920x720). A drag must start inside the zone; taps do nothing.",
+        f"# Screen pixels ({SCREEN_W}x{SCREEN_H}). A drag must start inside the zone; taps do nothing.",
         "# Re-read without a restart: kill -HUP $(cat /tmp/nac-topswipe.pid)",
         "# Written by nac-uart-manager (Tasks > Swipe volume: settings); edits by hand are fine.",
         "",
     ]
     for f in fields(s):
-        help_ = BY_KEY[f.name].help
+        help_ = CONF_COMMENTS.get(f.name)
         line = f"{f.name}={getattr(s, f.name)}"
         lines.append(f"{line:<18} # {help_}" if help_ else line)
     return ("\n".join(lines) + "\n").encode()
