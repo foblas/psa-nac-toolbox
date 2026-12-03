@@ -222,16 +222,17 @@ async def test_tasks_groups_installed_apps_and_finds_advanced_actions(tmp_path):
         assert "reboot" in [option.id for option in listing.options]
 
 
-async def test_release_picker_previews_the_updates_before_confirmation(tmp_path, monkeypatch):
+async def test_release_picker_reviews_changes_and_shows_progress(tmp_path, monkeypatch):
     import io
     import tarfile
+    from threading import Event
 
     from nac_manager import usbupdate as uu
     from nac_manager.models import CommandResult
     from nac_manager.tui import package_picker
     from nac_manager.tui.app import NACManagerApp
     from nac_manager.tui.tasks import ConfirmScreen
-    from textual.widgets import Button, OptionList, TabbedContent
+    from textual.widgets import Button, OptionList, RichLog, Static, TabbedContent
 
     release = tmp_path / "nac-release-5.tar.gz"
     with tarfile.open(release, "w:gz") as archive:
@@ -241,10 +242,20 @@ async def test_release_picker_previews_the_updates_before_confirmation(tmp_path,
         for app in uu.APPS:
             archive.addfile(tarfile.TarInfo(f"nac-update-{app}-5.tar.gz"))
     monkeypatch.setattr(package_picker, "PACKAGE_BUILD_DIR", tmp_path)
+    installed = Event()
 
     class Nac(_FakeNac):
+        def upload(self, path, data):
+            return data == release.read_bytes()
+
         def run(self, command, timeout=10.0):
-            return CommandResult(command, 0, "UU_RELEASE_READY\nUU_APP=topswipe 4\nUU_APP=usbupdate 5\n")
+            if "COPY=written" in command:
+                return CommandResult(command, 0, "COPY=written")
+            if uu.RESULT_NAME in command:
+                result = "\n".join(("topswipe: installed 5", "usbupdate: 5 is already installed",
+                                    *(f"{app}: skipped (not installed)" for app in ("aanav", "aawifi", "appserver"))))
+                return CommandResult(command, 0, result if installed.is_set() else "")
+            return CommandResult(command, 0, "UU_MANAGER_READY\nUU_RELEASE_READY\nUU_APP=topswipe 4\nUU_APP=usbupdate 5\n")
 
     cfg = AppConfig()
     cfg.journal.path = str(tmp_path / "j.db")
@@ -272,7 +283,29 @@ async def test_release_picker_previews_the_updates_before_confirmation(tmp_path,
         assert "Android Auto turns: skip (not installed)" in app.screen._message
         await pilot.pause()
         assert str(app.screen.query_one("#confirm-yes", Button).label) == "Apply release"
-        await pilot.click("#confirm-no")
+        await pilot.click("#confirm-yes")
+        status = app.query_one("#task-run-status", Static)
+        log = app.query_one("#task-output", RichLog)
+        for _ in range(100):
+            if "check services… " in str(status.render()) or "Failed" in str(status.render()):
+                break
+            await pilot.pause(0.05)
+        assert "Waiting for the NAC to install updates and check services… " in str(status.render()), [
+            line.text for line in log.lines
+        ]
+        assert not app.query_one("#btn-task-stop", Button).display
+        installed.set()
+        for _ in range(100):
+            if "Done" in str(status.render()):
+                break
+            await pilot.pause(0.05)
+        assert "Done" in str(status.render())
+        output = "\n".join(line.text for line in log.lines)
+        assert "Uploading release 5 over SSH" in output
+        assert "SSH upload finished in" in output
+        assert "Verifying release 5 checksum" in output
+        assert "Checksum verification and staging finished in" in output
+        assert "topswipe: installed 5" in output
 
 
 async def test_settings_form_is_filled_from_the_nac(tmp_path):

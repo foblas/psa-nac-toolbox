@@ -99,8 +99,35 @@ class UpdatePackages(Action):
     def apply(self, journal: JournalEntry, **kwargs: Any) -> JournalEntry:
         start = time.time()
         journal.status = ActionStatus.RUNNING
+        status = kwargs.get("status")
+        log = kwargs.get("log")
+
+        def phase(message: str) -> None:
+            if status:
+                status(message)
+            if log:
+                log(message)
+
+        def upload(path: str, data: bytes, label: str) -> None:
+            phase(f"Uploading {label} over SSH ({len(data) / 1024:,.1f} KiB)…")
+            upload_start = time.monotonic()
+            verify_start = upload_start
+
+            def uploaded() -> None:
+                nonlocal verify_start
+                if log:
+                    log(f"SSH upload finished in {time.monotonic() - upload_start:.1f}s")
+                phase(f"Verifying {label} checksum…")
+                verify_start = time.monotonic()
+
+            remote_files.copy(self._runner, path, data, "600", uploader=self.uploader,
+                              binary=True, on_uploaded=uploaded)
+            if log:
+                log(f"Checksum verification and staging finished in {time.monotonic() - verify_start:.1f}s")
+
         if self.uploader is None:
             return _fail(journal, start, "Connect to the NAC over SSH to upload packages")
+        phase("Checking packages and updater…")
         try:
             packages = uu.select_packages(kwargs.get("source", ""))
         except (OSError, ValueError, RuntimeError) as exc:
@@ -109,12 +136,12 @@ class UpdatePackages(Action):
         running = self._runner.run(uu.status_command(), timeout=10.0)
         if not running.success:
             return _fail(journal, start, f"Could not check the updater on the NAC: {running.stdout.strip()}")
-        status = uu.parse_status(running.stdout)
-        if not status.manager_ready:
+        updater = uu.parse_status(running.stdout)
+        if not updater.manager_ready:
             return _fail(journal, start, "Set up the USB updater in Apps & updates before applying packages")
         release = packages[0].version if packages[0].member else ""
         install_all = kwargs.get("install_all", False)
-        if release and not status.release_ready:
+        if release and not updater.release_ready:
             return _fail(journal, start, "Set up the USB updater in Apps & updates before applying a release")
 
         job = f"job-{uuid4().hex}"
@@ -129,30 +156,37 @@ class UpdatePackages(Action):
                 return _fail(journal, start, f"Could not prepare the package inbox: {ready.stdout.strip()}")
             if release:
                 path = packages[0].path
-                remote_files.copy(self._runner, f"{stage}/{path.name}", path.read_bytes(), "600",
-                                  uploader=self.uploader, binary=True)
+                upload(f"{stage}/{path.name}", path.read_bytes(), f"release {release}")
                 if install_all:
                     marker = self._runner.run(f"touch {shell_quote(f'{stage}/{uu.INSTALL_ALL}')}")
                     if not marker.success:
                         return _fail(journal, start, "Could not set the release to install all apps")
             else:
-                for package in packages:
-                    remote_files.copy(self._runner, f"{stage}/{package.name}", package.read(), "600",
-                                      uploader=self.uploader, binary=True)
+                for index, package in enumerate(packages, 1):
+                    upload(f"{stage}/{package.name}", package.read(),
+                           f"package {index}/{len(packages)} ({package.app})")
+            phase("Submitting update to the NAC…")
             publish = self._runner.run(f"mv {stage_q} {submitted_q}", timeout=10.0)
             if not publish.success:
                 return _fail(journal, start, f"Could not confirm submission of {job}: {publish.stdout.strip()}")
 
-            deadline = time.monotonic() + 60 + 25 * len(packages)
+            waiting = "Waiting for the NAC to install updates and check services"
+            phase(f"{waiting}…")
+            submitted_at = time.monotonic()
+            deadline = submitted_at + 60 + 25 * len(packages)
             while time.monotonic() < deadline:
                 result = self._runner.run(f"cat {result_q} 2>/dev/null", timeout=8.0)
                 if result.success and result.stdout.strip():
                     complete = True
                     break
                 time.sleep(2)
+                if status:
+                    elapsed = int(time.monotonic() - submitted_at)
+                    status(f"{waiting}… {elapsed}s")
             if not complete:
                 return _fail(journal, start, f"No result for {job} yet. Check {uu.UPDATE_LOG} before retrying.")
 
+            phase("Checking update results…")
             journal.after_state = {"updater result": result.stdout.strip()}
             lines = [line.strip() for line in result.stdout.splitlines()]
             if release:

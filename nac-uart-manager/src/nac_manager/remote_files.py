@@ -15,6 +15,7 @@ already at the path is kept as <path>.bak.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -97,7 +98,7 @@ def is_binary(nac_path: str) -> bool:
 
 
 def copy(runner: Any, path: str, data: bytes, mode: str = "644", uploader: Any = None,
-         binary: bool = False) -> CopyResult:
+         binary: bool = False, *, on_uploaded: Callable[[], None] | None = None) -> CopyResult:
     """Put *data* at *path* on the NAC (see the module docstring).
 
     Text files can go over SSH or through the shell. A *binary* file (a built
@@ -117,6 +118,8 @@ def copy(runner: Any, path: str, data: bytes, mode: str = "644", uploader: Any =
             r = runner.run(cmd, timeout=20.0)
             if not r.success:
                 raise CopyError(f"writing {tmp} failed: {r.stdout}")
+    if on_uploaded is not None:
+        on_uploaded()
     r = runner.run(finish_command(path, data, mode, backup=not binary), timeout=20.0)
     if "COPY=" not in r.stdout:
         raise CopyError(f"{path}: copy didn't arrive intact ({r.stdout.strip() or 'no answer'})")

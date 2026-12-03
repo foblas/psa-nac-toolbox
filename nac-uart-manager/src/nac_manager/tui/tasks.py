@@ -670,13 +670,15 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             for i, step in enumerate(steps, 1):
                 self._write(f"[bold]{i}/{len(steps)} {escape(step.label)}…[/]")
                 params = step.params(values)
-                if get_action_class(step.action_id).interactive:
+                interactive = get_action_class(step.action_id).interactive
+                if interactive or step.action_id == UPDATE_TASK:
                     status = self.query_one("#task-run-status", Static)
                     params.update(
                         log=lambda m: self._write(escape(m)),
                         status=lambda m, s=status: self.app.call_from_thread(s.update, escape(m)),
-                        cancel=self._cancel,
                     )
+                if interactive:
+                    params["cancel"] = self._cancel
                 entry = self.manager.run_action(step.action_id, **params)
                 ok = entry.status in _OK_STATUSES
                 color = "green" if entry.status == ActionStatus.VERIFIED else ("yellow" if ok else "red")

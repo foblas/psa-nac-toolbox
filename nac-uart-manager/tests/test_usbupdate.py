@@ -104,8 +104,13 @@ def _action(monkeypatch, action_id, runner):
     import nac_manager.app  # noqa: F401  registers the actions
     from nac_manager.actions.registry import get_action_class
     copied: list[str] = []
-    monkeypatch.setattr(rf, "copy", lambda r, path, data, mode="644", uploader=None, binary=False:
-                        (copied.append(path), rf.CopyResult(path, "ssh", True))[1])
+    def copy(r, path, data, mode="644", uploader=None, binary=False, *, on_uploaded=None):
+        copied.append(path)
+        if on_uploaded is not None:
+            on_uploaded()
+        return rf.CopyResult(path, "ssh", True)
+
+    monkeypatch.setattr(rf, "copy", copy)
     action = get_action_class(action_id)(runner)
     return action, copied
 
