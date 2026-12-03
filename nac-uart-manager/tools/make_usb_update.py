@@ -80,7 +80,7 @@ def build_package(app: str, version: str, out_dir: Path = DIST, mtime: float | N
         ("VERSION", f"{version}\n".encode(), 0o644),
     ]
     for rel in APPS[app]:
-        mode = 0o644 if rel.startswith("etc/") else 0o755
+        mode = 0o644 if rel.startswith(("etc/", "share/")) else 0o755
         entries.append((rel, file_data(rel), mode))
 
     tar_buf = io.BytesIO()

@@ -18,7 +18,7 @@ assert spec.loader is not None
 spec.loader.exec_module(mk)
 
 ALLOWED_TOP = {"APP", "VERSION", "install.sh", "remove.sh"}
-ALLOWED_DIRS = ("bin/", "start.d/", "etc/")
+ALLOWED_DIRS = ("bin/", "start.d/", "etc/", "share/")
 
 
 def members(path: Path) -> dict[str, tuple[tarfile.TarInfo, bytes]]:

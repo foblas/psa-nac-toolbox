@@ -188,6 +188,7 @@ remove_app() {
             esac
         done < "$APPS/$app/FILES"
     fi
+    rmdir "$CUSTOM/share/$app" 2>/dev/null
     rm -rf "$APPS/$app"
     sync
     say "$app: removed$note"
@@ -211,9 +212,9 @@ remove_all() {
 allowed_path() {
     case $1 in
     APP|VERSION|install.sh|remove.sh) return 0 ;;
-    bin|bin/|start.d|start.d/|etc|etc/) return 0 ;;
+    bin|bin/|start.d|start.d/|etc|etc/|share|share/) return 0 ;;
     */../*|../*|*/..|..) return 1 ;;
-    bin/?*|start.d/?*|etc/?*) return 0 ;;
+    bin/?*|start.d/?*|etc/?*|share/?*) return 0 ;;
     esac
     return 1
 }
@@ -272,7 +273,7 @@ install_pkg() {              # install_pkg DIR APP NAME
 
     new=$WORK/$app.files
     : > "$new"
-    for d in bin start.d etc; do
+    for d in bin start.d etc share; do
         [ -d "$dir/$d" ] && ( cd "$dir" && find "$d" -type f )
     done | sort > "$new"
 
@@ -307,7 +308,10 @@ install_pkg() {              # install_pkg DIR APP NAME
         *)
             [ -e "$dest" ] && mv -f "$dest" "$dest.old"
             mv -f "$dir/$rel" "$dest"
-            chmod 755 "$dest"
+            case $rel in
+            share/*) chmod 644 "$dest" ;;    # data, e.g. a settings description
+            *) chmod 755 "$dest" ;;
+            esac
             ;;
         esac
     done < "$new"

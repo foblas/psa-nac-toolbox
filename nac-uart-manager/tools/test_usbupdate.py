@@ -146,6 +146,8 @@ TREES: dict[str, dict[str, str]] = {
     "a2": alpha(2, extra=True),
     "a3": alpha(3),
     "beta": {"APP": "beta\n", "VERSION": "1\n", "bin/tool": "beta\n"},
+    "s1": {"APP": "sigma\n", "VERSION": "1\n", "bin/sig": "sig 1\n", "share/sigma/settings": "title=Sigma 1\n"},
+    "s2": {"APP": "sigma\n", "VERSION": "2\n", "bin/sig": "sig 2\n", "share/sigma/settings": "title=Sigma 2\n"},
     "gfail": {"APP": "gamma\n", "VERSION": "1\n", "bin/g": "g\n", "install.sh": "#!/bin/sh\nexit 1\n"},
     "gok": {"APP": "gamma\n", "VERSION": "1\n", "bin/g": "g\n",
             "install.sh": '#!/bin/sh\necho "$APP $VERSION" > "$CUSTOM/gamma-marker"\n',
@@ -344,6 +346,23 @@ def test_version_missing_after_a_power_cut_installs_again(r: Result) -> None:
     assert r.file("custom/apps/alpha/VERSION") == "1"
 
 
+@case("mkpkg s1; mkpkg s2; plug nac-update-s1.tar.gz; run_once; plug nac-update-s2.tar.gz; run_once; "
+      "ls -l $CUSTOM/share/sigma/settings $CUSTOM/bin/sig >> $C/out.txt; "
+      "ls $CUSTOM/share/sigma >> $C/out.txt; cp $CUSTOM/share/sigma/settings $C/log/seen-settings; "
+      "touch $C/pkgs/nac-remove-sigma.txt; plug nac-remove-sigma.txt; run_once; "
+      "[ -d $CUSTOM/share/sigma ] && echo 'SHARE DIR LEFT' >> $C/out.txt")
+def test_share_files_update_as_data_and_go_with_the_app(r: Result) -> None:
+    # share/ (e.g. share/<app>/settings for the NAC settings page): replaced on
+    # update like a program, kept as .old, but not executable; removed with the app
+    has(r.out, "sigma: installed 2 (was 1)", "settings.old", "sigma: removed")
+    modes = {line.split()[-1].rsplit("/", 1)[-1]: line.split()[0] for line in r.out.splitlines()
+             if line.startswith("-r")}
+    assert modes.get("settings") == "-rw-r--r--" and modes.get("sig") == "-rwxr-xr-x", modes
+    assert r.file("log/seen-settings") == "title=Sigma 2"
+    assert "SHARE DIR LEFT" not in r.out
+    assert not any(k.startswith("custom/share/") for k in r.files)
+
+
 # --- removing ---------------------------------------------------------------------
 
 @case("mkpkg gok; plug nac-update-gok.tar.gz; run_once; cp $CUSTOM/gamma-marker $C/marker-seen; "
@@ -519,9 +538,11 @@ REAL = {"appserver": "1", "topswipe": "1", "usbupdate": "2"}
 @case("for f in $WS/real/*; do cp $f $C/pkgs/; done; plug $(cd $C/pkgs && ls); run_once", vm_only=True)
 def test_real_packages(r: Result) -> None:
     has(r.stick_result(), "appserver: installed 1", "topswipe: installed 1", "usbupdate: installed 2")
-    assert r.file("custom/apps/appserver/FILES").split() ==         ["bin/nac-appserver", "bin/nac-urlpsa", "start.d/60-appserver.sh"]
-    assert r.file("custom/apps/topswipe/FILES").split() ==         ["bin/nac-topswipe", "etc/topswipe.conf", "start.d/70-topswipe.sh"]
+    from nac_manager.usbupdate import APPS  # the packages hold exactly these files
+    for app in ("appserver", "topswipe"):
+        assert r.file(f"custom/apps/{app}/FILES").split() == sorted(APPS[app]), app
     assert r.file("custom/etc/topswipe.conf") is not None
+    assert r.file("custom/share/topswipe/settings") is not None  # shown as <big>: over 400 bytes
     has(r.out, "running the new updater")
 
 

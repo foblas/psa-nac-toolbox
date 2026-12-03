@@ -173,26 +173,45 @@ versioned by `api`.
 
 ## Settings described by the apps
 
-Each app ships a description of its settings, one line per setting:
+Each app ships a description of its settings in `share/<app>/settings`.
+The first one is Swipe volume's
+(`nac_files/Data/mnt-wt/custom/share/topswipe/settings`, shortened here):
 
 ```
-# share/topswipe/settings: what the NAC page shows for etc/topswipe.conf
-file=etc/topswipe.conf apply=hup:/tmp/nac-topswipe.pid
-ENABLED     bool               "Swipe volume on"
-AXIS        enum x|y           "Drag direction"
-INVERT      bool               "Swap the directions"
-ZONE_Y1     int 20..300        "Height of the area at the top (pixels)"
-STEP_PX     int 20..400        "Movement per volume step (pixels)"
+# Swipe volume: the settings the NAC settings page shows and may change.
+title=Swipe volume
+file=etc/topswipe.conf
+apply=hup /tmp/nac-topswipe.pid
+# KEY        TYPE  RANGE      DEFAULT  LABEL
+ENABLED      bool  -          1        "Swipe volume on"
+AXIS         enum  x|y        x        "Drag direction (x: left and right, y: up and down)"
+ZONE_Y1      int   1..720     85       "Swipe area: bottom edge (pixels)"
+STEP_PX      int   5..1000    80       "Movement per volume step (pixels)"
 ```
 
+- **The format:**
+  - `#` lines are comments.
+  - `name=value` lines describe the whole app: `title` (shown on the page),
+    `file` (the settings file, relative to `/Data/mnt-wt/custom`) and
+    `apply` (below).
+  - Every other line is one setting: key, type, range, default, and a label
+    in double quotes, separated by spaces.
+  - The types are `bool` (0 or 1, range `-`), `int` (range `LO..HI`,
+    inclusive) and `enum` (range `a|b|...`).
+  - The default is what the program uses when the key is missing from the
+    settings file.
+  - The ranges are the program's own. For Swipe volume,
+    `tests/test_topswipe.py` checks that the description agrees with the
+    manager's settings list, which another test checks against
+    `gesture.c`.
 - The page builds its controls from these, so a new app, or a new setting,
   needs no change to the page or to nac-appserver.
 - The files are lines rather than JSON so that nac-appserver can read them
   in C without a JSON parser. `settings.json` hands them to the page as
   JSON shaped like the bridge's `setup/schema.json` (sections with fields and
   options), so the bridge app's way of drawing a settings form carries over.
-- `apply=` says what makes a change take effect: `hup:<pidfile>`,
-  `restart:<start.d script>`, or `none` (read at the next start).
+- `apply=` says what makes a change take effect: `hup <pidfile>`,
+  `restart <start.d script>`, or `none` (read at the next start).
 - **Where it goes:** not in `etc/`, because the updater keeps existing `etc/`
   files (the user's settings) and would never update a description there.
   A new folder `share/<app>/` that updates like `bin/`. The updater's
@@ -243,6 +262,36 @@ On the existing `?api=1` socket, like `media.json`, as `{method, path, data}`:
      and their tests;
    - write `share/topswipe/settings`;
    - ship the updater first.
+
+   **Done (2026-12-03):**
+   - **The updater** (`40-usbupdate.sh`) accepts `share/` in a package
+     (`allowed_path`), lists its files with the others, installs them like
+     programs (replaced on update, the old copy kept as `.old`) but mode
+     644, and on removal deletes them and the empty `share/<app>/` folder.
+   - **The builder** packs `share/` files with mode 644. The app table
+     (`nac_manager/usbupdate.py`) gives Swipe volume
+     `share/topswipe/settings`.
+   - **The manager:** Swipe volume's install copies the description, and its
+     remove deletes it.
+   - **Tests:**
+     - a new updater case: a `share/` file installed, updated (with `.old`)
+       and removed, with its folder;
+     - the real-package case now takes its file lists from the app table;
+     - `tests/test_topswipe.py` checks the description against the
+       manager's settings list.
+     - Results: updater suite 35 of 35 on the build VM and 34 of 34 on the
+       NAC; pytest 275 passed (plus the known timing-dependent CAN tab
+       test).
+   - **Bench (2026-12-03):** a folder bind-mounted at `/media/TEST-0001`
+     stood in for a stick, holding usbupdate 4 and topswipe 3.
+     - First plug-in: updater 3 refused the Swipe volume package (`not a
+       NAC update file (share/topswipe/settings)`) and installed 4.
+     - Second: `topswipe: installed 3 (was 2)`, the description in
+       place (644, identical to the repo's), listed in
+       `apps/topswipe/FILES`, the service restarted.
+     - So the order matters as planned: the updater with `share/` goes out
+       before any package that uses it. The stand-in was unmounted and
+       removed afterwards.
 2. **nac-appserver:**
    - `nacpage.json`, the `?nacpage=1` transfer (the bundle code on another
      file), and `settings.json` GET and POST;

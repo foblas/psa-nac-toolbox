@@ -27,13 +27,17 @@ LOG = "/tmp/nac-custom/40-usbupdate.log"
 ME = "usbupdate"
 
 # Which files belong to which app, as paths under /Data/mnt-wt/custom (the
-# packages of tools/make_usb_update.py hold exactly these). Not apps:
+# packages of tools/make_usb_update.py hold exactly these). bin/ and start.d/
+# are installed executable, etc/ only where it is missing (the user's
+# settings), share/ as data that updates (e.g. share/<app>/settings, what the
+# NAC settings page shows: NAC_SETTINGS_PLAN.md). Not apps:
 # start.d/50-ssh.sh (SSH stays as the manager set it up) and the bench tools
 # nac-liveview and nac-vucspy (the manager copies those itself).
 APPS: dict[str, list[str]] = {
     "usbupdate": ["start.d/40-usbupdate.sh"],
     "appserver": ["bin/nac-appserver", "bin/nac-urlpsa", "start.d/60-appserver.sh"],
-    "topswipe": ["bin/nac-topswipe", "start.d/70-topswipe.sh", "etc/topswipe.conf"],
+    "topswipe": ["bin/nac-topswipe", "start.d/70-topswipe.sh", "etc/topswipe.conf",
+                 "share/topswipe/settings"],
     "aanav": ["bin/libnac-aanav.so", "bin/nac-aanavmon", "start.d/65-aanav.sh", "etc/aanav.conf"],
     # wireless Android Auto: its hook is loaded by start.d/65-aanav.sh, which belongs to
     # "aanav" (one app per file): a stick install needs the aanav package too

@@ -22,6 +22,8 @@ from nac_manager.shell.quoting import shell_quote
 BIN = "/Data/mnt-wt/custom/bin/nac-topswipe"
 START = "/Data/mnt-wt/custom/start.d/70-topswipe.sh"
 CONF = "/Data/mnt-wt/custom/etc/topswipe.conf"
+# What the NAC settings page shows for these settings (NAC_SETTINGS_PLAN.md)
+DESCRIPTION = "/Data/mnt-wt/custom/share/topswipe/settings"
 PIDFILE = "/tmp/nac-topswipe.pid"
 LOG = "/tmp/nac-custom/70-topswipe.log"
 
@@ -173,5 +175,6 @@ def stop_command() -> str:
 
 
 def remove_command(keep_settings: bool = True) -> str:
-    files = [BIN, START] + ([] if keep_settings else [CONF])
-    return f"rm -f {' '.join(shell_quote(f) for f in files)} {shell_quote(START)}.bak; echo TS_REMOVED"
+    files = [BIN, START, DESCRIPTION] + ([] if keep_settings else [CONF])
+    return (f"rm -f {' '.join(shell_quote(f) for f in files)} {shell_quote(START)}.bak; "
+            f"rmdir {shell_quote(DESCRIPTION.rsplit('/', 1)[0])} 2>/dev/null; echo TS_REMOVED")

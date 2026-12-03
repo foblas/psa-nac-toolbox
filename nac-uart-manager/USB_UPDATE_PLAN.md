@@ -65,7 +65,7 @@ programs become:
 |---|---|
 | `usbupdate` | `start.d/40-usbupdate.sh` (the updater itself) |
 | `appserver` | `bin/nac-appserver`, `bin/nac-urlpsa`, `start.d/60-appserver.sh` |
-| `topswipe` | `bin/nac-topswipe`, `start.d/70-topswipe.sh`, `etc/topswipe.conf` (default) |
+| `topswipe` | `bin/nac-topswipe`, `start.d/70-topswipe.sh`, `etc/topswipe.conf` (default), `share/topswipe/settings` (for the NAC settings page) |
 | `aanav` | `bin/libnac-aanav.so`, `bin/nac-aanavmon`, `start.d/65-aanav.sh`, `etc/aanav.conf` (default) |
 
 The bench tools (`nac-liveview`, `nac-vucspy`) aren't apps: the manager
@@ -306,7 +306,11 @@ covers everything after that.
    - **Details decided while writing it:**
      - only `APP`, `VERSION`, `install.sh`, `remove.sh`, `bin/`, `start.d/`
        and `etc/` may be in a package (checked with `tar -t` before
-       unpacking; no `..`);
+       unpacking; no `..`). `share/` was added on 2026-12-03 (updater
+       version 4): data files that update with the app, mode 644, e.g.
+       `share/<app>/settings` for the NAC settings page
+       (NAC_SETTINGS_PLAN.md). Older updaters refuse a package that has
+       it;
      - an app name is lower-case letters, digits and `-`, and can't be `all`;
      - services are started detached (a subshell that exits at once), so
        they don't stay children of the loop;

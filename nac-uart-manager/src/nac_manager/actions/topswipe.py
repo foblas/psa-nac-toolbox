@@ -65,6 +65,7 @@ class InstallTopswipe(Action):
                 "stop a running nac-topswipe",
                 f"copy {ts.BIN} (over SSH, SHA-256 checked)",
                 f"copy {ts.START}",
+                f"copy {ts.DESCRIPTION} (what the NAC settings page shows)",
                 f"write {ts.CONF} with the defaults, only if it doesn't exist",
                 f"start it: sh {ts.START}",
             ],
@@ -76,7 +77,8 @@ class InstallTopswipe(Action):
         start = time.time()
         journal.status = ActionStatus.RUNNING
         dirs = " ".join(shell_quote(d) for d in ("/Data/mnt-wt/custom/bin", "/Data/mnt-wt/custom/etc",
-                                                 "/Data/mnt-wt/custom/start.d"))
+                                                 "/Data/mnt-wt/custom/start.d",
+                                                 ts.DESCRIPTION.rsplit("/", 1)[0]))
         r = self._runner.run(f"{ts.stop_command()}; mkdir -p {dirs} && echo ok", timeout=15.0)
         if "ok" not in r.stdout:
             return _fail(journal, start, f"Could not prepare the folders: {r.stdout}")
@@ -87,6 +89,8 @@ class InstallTopswipe(Action):
                                      uploader=self.uploader, binary=True)
             script = remote_files.copy(self._runner, ts.START, remote_files.read(ts.START), "755",
                                        uploader=self.uploader)
+            remote_files.copy(self._runner, ts.DESCRIPTION, remote_files.read(ts.DESCRIPTION), "644",
+                              uploader=self.uploader)
             have_conf = "yes" in self._runner.run(f"[ -f {shell_quote(ts.CONF)} ] && echo yes",
                                                   timeout=5.0).stdout
             if not have_conf:
@@ -203,7 +207,7 @@ class RemoveTopswipe(Action):
         return []
 
     def plan(self, **kwargs: Any) -> ActionPlan:
-        files = [ts.BIN, ts.START] + ([] if kwargs.get("keep_settings", True) else [ts.CONF])
+        files = [ts.BIN, ts.START, ts.DESCRIPTION] + ([] if kwargs.get("keep_settings", True) else [ts.CONF])
         return ActionPlan(nac_commands=["stop nac-topswipe", f"rm {' '.join(files)}"],
                           description="Remove swipe volume")
 

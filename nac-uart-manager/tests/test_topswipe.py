@@ -38,6 +38,34 @@ def test_ranges_match_the_c_program():
     assert set(c_ranges) | {"AXIS"} == set(ts.BY_KEY)
 
 
+def test_settings_description_matches_the_program():
+    # share/topswipe/settings, what the NAC settings page shows (NAC_SETTINGS_PLAN.md):
+    # the same keys, defaults and ranges as the manager (and so as gesture.c)
+    text = rf.read("/Data/mnt-wt/custom/share/topswipe/settings").decode("ascii")
+    assert "\r" not in text
+    head = dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
+    assert head == {"title": "Swipe volume", "file": "etc/topswipe.conf",
+                    "apply": f"hup {ts.PIDFILE}"}
+    assert ts.CONF.endswith("/" + head["file"])
+    rows = {}
+    for line in text.splitlines():
+        if not line or line.startswith("#") or "=" in line:
+            continue
+        m = re.fullmatch(r'(\w+) +(bool|int|enum) +(\S+) +(\S+) +"([^"]+)"', line)
+        assert m, line
+        rows[m[1]] = m.groups()[1:]
+    assert list(rows) and set(rows) == set(ts.BY_KEY)
+    for key, (kind, spec, default, label) in rows.items():
+        s = ts.BY_KEY[key]
+        assert default == str(s.default), key
+        if kind == "bool":
+            assert spec == "-" and (s.lo, s.hi) == (0, 1), key
+        elif kind == "int":
+            assert spec == f"{s.lo}..{s.hi}", key
+        else:
+            assert tuple(spec.split("|")) == s.choices, key
+
+
 def test_repo_default_file_is_the_rendered_defaults():
     assert rf.read(ts.CONF) == ts.render_conf(ts.TopswipeSettings())
 

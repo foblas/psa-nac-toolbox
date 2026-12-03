@@ -1,0 +1,21 @@
+# Swipe volume: the settings the NAC settings page shows and may change.
+# Read by nac-appserver; format in nac-uart-manager/NAC_SETTINGS_PLAN.md
+# ("Settings described by the apps"). Keys, defaults and ranges are those of
+# nac_src/topswipe/gesture.c (tests/test_topswipe.py checks they agree).
+# Installed by nac-uart-manager or a USB stick from
+# src/nac_manager/nac_files/Data/mnt-wt/custom/share/topswipe/settings.
+# Must keep LF line endings.
+title=Swipe volume
+file=etc/topswipe.conf
+apply=hup /tmp/nac-topswipe.pid
+# KEY        TYPE  RANGE      DEFAULT  LABEL
+ENABLED      bool  -          1        "Swipe volume on"
+AXIS         enum  x|y        x        "Drag direction (x: left and right, y: up and down)"
+INVERT       bool  -          0        "Swap the directions"
+ZONE_X0      int   0..1919    0        "Swipe area: left edge (pixels)"
+ZONE_X1      int   1..1920    1700     "Swipe area: right edge (pixels)"
+ZONE_Y0      int   0..719     0        "Swipe area: top edge (pixels)"
+ZONE_Y1      int   1..720     85       "Swipe area: bottom edge (pixels)"
+STEP_PX      int   5..1000    80       "Movement per volume step (pixels)"
+DEADZONE_PX  int   0..500     20       "Movement ignored before the first step (pixels)"
+MAX_STEPS    int   1..20      3        "Most steps per touch report"
