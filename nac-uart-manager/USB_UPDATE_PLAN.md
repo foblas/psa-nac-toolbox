@@ -466,8 +466,9 @@ covers everything after that.
   the front over D-Bus (`sltShowPortalBrowserScreen`, see
   `nac_src/HMI_SLOTS.md`) and the web app it serves shows the result (and,
   if wanted, an Install button before anything is replaced).
-- The web app's Setup lists the installed apps and versions (from
-  `apps/`).
+- The installed apps and versions (from `apps/`) on the NAC's screen: part
+  of the NAC settings page, see [NAC_SETTINGS_PLAN.md](NAC_SETTINGS_PLAN.md)
+  (a page served by nac-appserver, opened from the bridge's web app).
 
 ## Open questions
 

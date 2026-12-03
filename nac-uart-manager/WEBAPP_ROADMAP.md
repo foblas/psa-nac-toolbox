@@ -593,7 +593,14 @@ Items 2–5 below record the C++ route that was built first and then replaced.
   to the new firmware for a single-step USB install. A littlefs image only for
   a clean install, since writing one erases `settings.json`.
 - **NAC extensions bundle** (IDEAS idea 18 item 2): NAC-only pages served by
-  the service, using what the core bundle exposes.
+  the service, using what the core bundle exposes. Planned differently
+  (2026-12-02) in [NAC_SETTINGS_PLAN.md](NAC_SETTINGS_PLAN.md): the first
+  NAC page, a settings page, is its own Preact SPA in this repo
+  (`webapp-nac/`, built like the core app with copies of its shared
+  components), not an extension of the core bundle. nac-appserver serves it
+  from `share/appserver/nac-page.js`, and the core app opens it in an
+  iframe from a button on Home. Back returns to the core app. The iframe
+  and Back were checked on the bench.
 - **Factory NACs without a bridge:** phases 3 to 6 already cover them; it needs
   testing in such a car.
 - **More room:** an 8 or 16 MiB flash chip, if the web app ever outgrows

@@ -1,0 +1,313 @@
+# A settings page for the NAC's apps, on the NAC
+
+A plan written on 2026-12-02, to be built in a later session. Goal: change
+the settings of the apps we put on the NAC (Swipe volume, the App service,
+and whatever comes next) on the NAC's own screen, without SSH, the manager
+or a PC. Related to [USB_UPDATE_PLAN.md](USB_UPDATE_PLAN.md): USB updates
+install the apps, this page sets them up, and it shows what the updater
+installed.
+
+## What the user does
+
+1. Open Connected Apps as usual. The bridge's web app starts.
+2. On its Home, tap **NAC** (a button in the header, next to "Reload app").
+   It is only there when the NAC has the App service (nac-appserver) with
+   this page.
+3. The NAC's page opens over the web app: the installed apps with their
+   versions and whether they run, and each app's settings as switches,
+   sliders and choices. A change takes effect at once.
+4. Tap **Back**: the bridge's web app is there again, as it was left.
+
+## What exists already
+
+- **The web app runs from a `data:` page.** `URL_PSA` is a `data:` bootstrap
+  (`nac_src/BROWSER_SECURITY_RESEARCH.md`), so the app's origin is `null`.
+  Loader v4 gets `bootloader.js` and the bundle over
+  `ws://127.0.0.1:18300` from nac-appserver, or from the bridge.
+- **nac-appserver accepts only `Origin: null`** and already answers requests
+  that never reach the bridge: `media.json`, `mediaart.json`,
+  `navigation.json`, `navturn.json`, `canframes.json` (requests like
+  `{"GET", "media.json"}` on the `?api=1` socket). Those keep working when
+  the bridge is offline, and the app's Home keeps Dashboard and Multimedia
+  usable then (WEBAPP_ROADMAP.md, Phase 5).
+- **The settings today:**
+  - `etc/topswipe.conf`: `KEY=value` lines with comments, re-read on
+    `kill -HUP` (no restart). Written by the manager's "Swipe volume:
+    settings" Task, or by hand.
+  - `etc/elm327.conf`: `websocket=<port>` (read by `60-appserver.sh` at start,
+    which also opens that port in the firewall), the paired adapter's address
+    (written by nac-appserver itself) and a PIN.
+- **What USB updates leave behind:** `apps/<app>/VERSION` and `FILES`, and
+  `update.log`.
+- **The bridge's web app** (bridge repo, `webapp/app/`) is a Preact 10 SPA:
+  - **Build:** webpack and Babel to one ES5 file (`dist/app.js`, about
+    233 KB of the 256 KiB limit). The settings are `target: ['web', 'es5']`,
+    `preset-env` for `ie: 9` with `loose`, JSX as `h()`, and terser with
+    `ecma: 5` and `ascii_only`.
+  - **Bundle checks:** `check-bundle.cjs` checks that the bundle is one file
+    that parses as ES5, has no `XMLHttpRequest`/`fetch` and no source map,
+    and fits the size limit.
+  - **Shared look:** a frame with a top bar and Back
+    (`components/ui.jsx`: `Frame`, `Row`, `Switch`, `Segments`, `Choice`,
+    `Stepper`, `Button`, ...), a tap-rail scroller (`Scroller.jsx`), and
+    the brand and ambience accent colours (`theme.js`, from
+    `Device.GetCarBrand()` and `Device.GetHMITheme()`).
+  - **Requests:** each goes on a short-lived `<endpoint>?api=1` socket as
+    `{method, path, data}`, answered by `{ok, data}` or `{ok, error}`
+    (`setup/socketBridge.js`).
+  - **Rules for the NAC's QtWebKit 5.5** (`webapp/NAC_DEVELOPMENT_NOTES.md`;
+    in this repo, with bench measurements: [nac_src/NAC_BROWSER.md](nac_src/NAC_BROWSER.md)):
+    - ES5, with no Promise, Map, Set or Symbol;
+    - `-webkit-` prefixes for transforms and animations;
+    - taps only, no swipe scrolling, so overflowing content gets tap
+      rails;
+    - 44 px controls;
+    - no text inputs where avoidable, because the virtual keyboard takes
+      the whole screen and stops the app's events.
+
+## Where the page lives: on the NAC, as its own Preact SPA
+
+The page belongs to the NAC, not to the bridge's web app:
+
+- **The bridge's web app doesn't grow.** It gets only a button and the few
+  lines that open the page (below), once.
+- **The page lives in this repo** and changes with the NAC's apps and
+  nac-appserver's API: `nac-uart-manager/webapp-nac/`, a Preact SPA built
+  the same way as the bridge's app (below).
+- **It is a separate file on the NAC:** `share/appserver/nac-page.js`,
+  shipped in the App service's USB package next to `bin/nac-appserver` (and
+  copied by the manager's App service install). nac-appserver reads it from
+  disk when asked, so a new page needs no new program. During development,
+  copying the file over and tapping NAC again shows the change.
+- **The page and the program can't drift apart unnoticed:** a stick or the
+  manager installs both together, and the page checks nac-appserver's API
+  version first (`nacpage.json`, below). If they don't match, the page shows
+  "update the App service" instead of controls that might not work.
+- **It works on NACs without a bridge** (a factory NAC with the App
+  service), as long as the web app came from nac-appserver's local copy.
+
+## The page: `webapp-nac/`
+
+- **Same toolchain and checks as the bridge's app:** Preact 10, webpack,
+  Babel with the same ES5 settings, terser `ecma: 5`, `ascii_only`. A
+  `check-page.cjs` runs the same checks as `check-bundle.cjs`, plus two more:
+  - the text `</script` must not appear, because the page is written into
+    the iframe inside a `<script>` element;
+  - a lower size limit, 128 KiB to start with.
+  The output is one file, `dist/nac-page.js`, with its CSS inside, like
+  `app.js`.
+- **The same look:** copies of the bridge app's `components/ui.jsx`,
+  `Scroller.jsx`, `theme.js` and the base styles, in `webapp-nac/src/shared/`,
+  each with the bridge commit it was copied from. `npm run check-shared`
+  compares them with a bridge checkout, if one is given, and lists what
+  differs. Copies rather than imports, so this repo builds without the bridge
+  checkout and the bridge can change its components without breaking the
+  page.
+- **The theme:** an iframe doesn't get the native objects (`Device`, `HMI`,
+  `System`, `Car`: measured, see `nac_src/NAC_BROWSER.md`), so the web app
+  passes its current palette when it opens the page (the `nac-open` message,
+  below) and again when the driver changes the ambience
+  (`{"type":"nac-theme","theme":...}`). Without one, the page uses the
+  default blue.
+- **Requests:** a copy of `socketBridge.js` pointed at
+  `ws://127.0.0.1:18300`: the same `{method, path, data}` requests, to
+  nac-appserver only.
+- **Layout:** laid out for the documented 1280×620 app area (WHD). On the
+  bench the page measured 1280×720, with the browser's back arrow and menu
+  over the bottom-left corner (about x 15–160, y 620–700), so nothing goes
+  in that corner. The shared
+  `Frame`'s top bar holds Back. Apps are on the left, the chosen app's
+  settings on the right (the bridge app's sidebar layout for screens 900 px
+  and wider). No text fields: switches, segments, choices and steppers only.
+- **Build and tests:** `npm run build` and `npm test` (jsdom, like the
+  bridge's app tests), run on the PC. Node is needed only to build the page;
+  the Python and C parts of this repo don't depend on it.
+- **The package builder** (`tools/make_usb_update.py`) adds
+  `share/appserver/nac-page.js` to the appserver package from
+  `webapp-nac/dist/`. It refuses a page that is missing or older than its
+  sources: `npm run build` writes the sources' hash next to the page, like
+  `nac_src/manifest.json` does for the programs.
+
+**Not** a page loaded from `http://127.0.0.1:...`: that would need an HTTP
+server in nac-appserver, its WebSocket requests would carry a real origin
+(refused today), and an `http://` page gets the browser's `System.*` objects,
+which the research notes show are dangerous. The page stays in the web app's
+`null`-origin world.
+
+## Opening it and going back
+
+In the bridge's web app (bridge repo, a small change done once):
+
+1. **Is there a NAC page?** When Home opens, ask nac-appserver
+   `GET nacpage.json`. If there's no answer or an error, show no button (a
+   stock NAC, or an older nac-appserver). An answer,
+   `{"ok":true,"data":{"title":"NAC","api":1,"size":...,"id":...}}`, shows
+   the button. `id` is the first 32 hex digits of the page file's SHA-256,
+   like the bundle's `bundleId`.
+2. **Open:**
+   - Fetch the page the way the loader fetches the app bundle: a
+     `?nacpage=1` socket, `chunks-v1` metadata, then text messages of at
+     most 8192 bytes, with resume by `offset` and `id`. nac-appserver reuses
+     its bundle code for this, reading `share/appserver/nac-page.js` instead
+     of `www/app-bundle.json`.
+   - Create a full-screen `<iframe>` over the app.
+   - Write into it a minimal document: the viewport meta tag, then the page
+     in a `<script>` element (`iframe.contentDocument.open/write/close`;
+     `srcdoc` works too).
+   - Post `{"type":"nac-open","theme":<palette>}` to it, and
+     `{"type":"nac-theme","theme":<palette>}` whenever the ambience changes
+     (`themeSet`) while it is open.
+   - The iframe stays in the `null` origin, so its own requests to
+     nac-appserver are accepted like the app's. Both checked on the bench,
+     see below.
+3. **Back:** the page's Back button sends
+   `parent.postMessage("nac-close", "*")`, and the app removes the iframe.
+   The app was never unloaded, so it is exactly as it was. If the page has
+   no parent (opened some other way), Back does `location.reload()`, which
+   runs the loader and brings the app back.
+
+The page talks only to nac-appserver; it needs nothing from the bridge. The
+bridge's side is about 60 lines (button, fetch, iframe, two messages). The
+open and close messages and the `nacpage.json` reply are a small contract,
+versioned by `api`.
+
+## Settings described by the apps
+
+Each app ships a description of its settings, one line per setting:
+
+```
+# share/topswipe/settings: what the NAC page shows for etc/topswipe.conf
+file=etc/topswipe.conf apply=hup:/tmp/nac-topswipe.pid
+ENABLED     bool               "Swipe volume on"
+AXIS        enum x|y           "Drag direction"
+INVERT      bool               "Swap the directions"
+ZONE_Y1     int 20..300        "Height of the area at the top (pixels)"
+STEP_PX     int 20..400        "Movement per volume step (pixels)"
+```
+
+- The page builds its controls from these, so a new app, or a new setting,
+  needs no change to the page or to nac-appserver.
+- The files are lines rather than JSON so that nac-appserver can read them
+  in C without a JSON parser. `settings.json` hands them to the page as
+  JSON shaped like the bridge's `setup/schema.json` (sections with fields and
+  options), so the bridge app's way of drawing a settings form carries over.
+- `apply=` says what makes a change take effect: `hup:<pidfile>`,
+  `restart:<start.d script>`, or `none` (read at the next start).
+- **Where it goes:** not in `etc/`, because the updater keeps existing `etc/`
+  files (the user's settings) and would never update a description there.
+  A new folder `share/<app>/` that updates like `bin/`. The updater's
+  `allowed_path` and the package builder need `share/` added, and the
+  updater must be updated before the first package with `share/` goes out
+  (an older updater refuses it as "not a NAC update file").
+
+## The API in nac-appserver
+
+On the existing `?api=1` socket, like `media.json`, as `{method, path, data}`:
+
+- **`GET nacpage.json`:** `{"title":"NAC","api":1,"size":...,"id":...}` if
+  `share/appserver/nac-page.js` exists, otherwise an error (no button).
+- **`GET settings.json`:** for each app in `apps/`: its name, version,
+  whether its programs run (as the updater checks: `/proc/<pid>/exe`), and,
+  if it has a description, each setting with its type, range, label and
+  current value. Plus the last lines of `update.log`.
+- **`POST settings.json`, `data: {"app": ..., "key": ..., "value": ...}`:**
+  - the key must be in the app's description, and the value must fit its
+    type and range; anything else → `{"ok":false,"error":...}` and nothing
+    written;
+  - rewrite only that key's line in the `.conf` file, keeping comments and
+    the other lines (append the key if it's missing), written to a
+    temporary file and renamed, as the updater and the manager do;
+  - apply it (`apply=`), then answer with the value now in the file.
+- The request needs a small strict JSON reader for these three strings. The
+  existing handlers only look for substrings (`strstr`), which is enough for
+  a GET, not for values that get written.
+
+## Safety
+
+- **Who can change settings:** any page in the NAC's browser can open
+  `ws://127.0.0.1:18300`, as it can today for the other requests. So a
+  request can only set a described key to a value in its range: no paths,
+  no free text, no commands.
+- **Settings that open the NAC up** (the ELM327 websocket port opens a
+  firewall port; Bluetooth PINs) are shown but read-only on the page at
+  first, and stay with the manager. They can be added later with a
+  confirmation on the screen.
+- **Nothing new on the network:** no new port. The page is reached only from
+  the NAC's own browser.
+
+## Steps
+
+1. **`share/`:**
+   - add it to the updater (`allowed_path`), the package builder
+     (`make_usb_update.py`, the APPS table in `nac_manager/usbupdate.py`)
+     and their tests;
+   - write `share/topswipe/settings`;
+   - ship the updater first.
+2. **nac-appserver:**
+   - `nacpage.json`, the `?nacpage=1` transfer (the bundle code on another
+     file), and `settings.json` GET and POST;
+   - tests in `test_appserver.py`, on the build VM: reading descriptions
+     and values, refusing an undescribed key and out-of-range values, the
+     line rewritten with its comments kept, HUP sent, the page transferred
+     and resumed.
+3. **`webapp-nac/`:**
+   - the toolchain and checks copied from the bridge's `webapp/app/`;
+   - the shared components copied in, with `check-shared`;
+   - the page: the app list, controls built from the descriptions, Back,
+     and the "update the App service" notice;
+   - for Swipe volume, a drawing of the screen with the zone on it;
+   - jsdom tests against a fake nac-appserver;
+   - `share/appserver/nac-page.js` added to the appserver package.
+4. **The bridge's web app:** the NAC button, the transfer, the iframe and the
+   two messages (bridge repo).
+5. **Bench:** open, change Swipe volume's settings and try them on the
+   screen, Back, the bridge offline, a NAC page missing (no button).
+6. **The App service's own settings** and the manager: the manager's "Swipe
+   volume: settings" Task reads the same description, so the two can't
+   drift apart. USB_UPDATES.md: "settings are on the NAC's screen".
+
+## Checked on the bench NAC (2026-12-02)
+
+A test page loaded into Connected Apps over D-Bus
+(`conn.brw.IWebPageWindow.load`, a `data:text/html;base64,...` page, like
+`URL_PSA`), reporting each step to a throwaway BusyBox `httpd` CGI on
+`127.0.0.1:18399` (loopback is open in the NAC's firewall). Everything the
+plan needs works:
+
+- The main page's origin is `null`.
+- An iframe created by the page and filled with
+  `contentDocument.open/write/close` runs its script. Its `location.href` is
+  the parent's `data:` URL, its origin `null`, and it sees its parent.
+  `srcdoc` is supported too.
+- From inside the iframe, `ws://127.0.0.1:18300/?api=1` opens and
+  nac-appserver answers `media.json` (`{"ok":true,...}`, then close 1000).
+  So the page's own requests are accepted like the app's, with no change to
+  nac-appserver's origin check.
+- `parent.postMessage("nac-close", "*")` from the iframe reaches the parent
+  (`e.origin` is `"null"`), and the parent removes the iframe: Back works
+  as planned, without reloading the app.
+- **Screen space** (measured again 2026-12-03, see
+  [nac_src/NAC_BROWSER.md](nac_src/NAC_BROWSER.md)): the page is 1280×720
+  at a pixel ratio of 1, at x 320 to 1600 of the 1920×720 screen, not the
+  documented 1280×620. The browser's own back arrow and menu are drawn over
+  the bottom-left corner (about x 15–160, y 620–700 of the page), so the
+  page keeps that corner free.
+- **Native objects:** the start page has `Device`, `HMI`, `System` and
+  `Car`; an iframe it creates has none of them (2026-12-03).
+- **The web app's Home is full:** four tiles in a 2×2 grid fill the page. A
+  "NAC" button in the header next to "Reload app" fits without changing the
+  grid.
+- The browser was put back afterwards (its URL saved before and loaded
+  again; the test `httpd` stopped and its files removed).
+
+## Open questions
+
+- Where the bridge's web app puts the entry: a header button next to
+  "Reload app" (fits as is), or a fifth tile (needs a new Home layout). Not
+  in Setup: Setup is disabled while the bridge is offline.
+- Does the browser keep up with two Preact apps in memory at once (the
+  bridge's app under the iframe, and the page)? Check on the bench with the
+  Dashboard's live updates running.
+- Should the page also offer "restart this app" and "remove this app"?
+  Remove is what `nac-remove-<app>.txt` does; on the screen it would need a
+  confirmation.
