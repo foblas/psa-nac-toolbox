@@ -51,6 +51,16 @@ packages that include the settings page or an app's settings description.
 (`nac-update-appserver-12.tar.gz`) and plug it in. The NAC installs
 whichever version is on the stick.
 
+## Installing packages from the NAC UART Manager
+
+Connect the manager to the NAC over SSH and open **Tasks → Custom → NAC
+packages: install or update**. Click **Browse…** to select a
+`nac-update-*.tar.gz` archive or choose **Use this folder** for a folder
+with one archive per app. Run **USB updates: install**
+first if the NAC is running an older updater. The Task reports each
+package's result and the NAC keeps it in `update.log`. Existing app
+settings are kept, just as when the packages are installed from a stick.
+
 ## Removing an app
 
 1. Download the remove file for the app, for example

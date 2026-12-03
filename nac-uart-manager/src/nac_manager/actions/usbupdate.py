@@ -1,13 +1,14 @@
-"""USB updates: install and remove the updater. See nac_manager.usbupdate."""
+"""Install the updater and submit versioned NAC packages from the manager."""
 
 from __future__ import annotations
 
 import time
 from typing import Any
+from uuid import uuid4
 
 from nac_manager import remote_files
 from nac_manager import usbupdate as uu
-from nac_manager.actions.base import Action, ActionPlan
+from nac_manager.actions.base import Action, ActionParam, ActionPlan
 from nac_manager.actions.registry import register
 from nac_manager.models import ActionStatus, DangerLevel, JournalEntry, Reversibility
 from nac_manager.permanent_ssh import parse_status as parse_pssh_status
@@ -20,6 +21,101 @@ def _fail(journal: JournalEntry, start: float, error: str) -> JournalEntry:
     journal.error = error
     journal.duration = time.time() - start
     return journal
+
+
+PACKAGE_PARAMS = [ActionParam("source", "Package file or folder on this PC", type="package_path")]
+
+
+def package_source_errors(values: dict[str, Any]) -> dict[str, str]:
+    try:
+        uu.select_packages(values.get("source", ""))
+    except (OSError, ValueError, RuntimeError) as exc:
+        return {"source": str(exc)}
+    return {}
+
+
+@register
+class UpdatePackages(Action):
+    id = "usbupdate_packages"
+    name = "Install or update NAC packages"
+    description = "Send versioned update packages over SSH and apply them using the NAC updater"
+    category = "custom"
+    danger = DangerLevel.MEDIUM
+    reversibility = Reversibility.PARTIAL
+    needs_console = False
+    params = PACKAGE_PARAMS
+
+    def check(self, **kwargs: Any) -> list[str]:
+        return list(package_source_errors(kwargs).values())
+
+    def plan(self, **kwargs: Any) -> ActionPlan:
+        packages = uu.select_packages(kwargs.get("source", ""))
+        return ActionPlan(
+            nac_commands=[f"upload and check {package.path.name} over SSH" for package in packages] +
+                         ["submit the packages together to the running updater and read its result"],
+            warnings=["Use packages from a source you trust. Updating an app can restart its service."],
+            description="Install or update versioned packages and retain existing app settings",
+        )
+
+    def apply(self, journal: JournalEntry, **kwargs: Any) -> JournalEntry:
+        start = time.time()
+        journal.status = ActionStatus.RUNNING
+        if self.uploader is None:
+            return _fail(journal, start, "Connect to the NAC over SSH to upload packages")
+        try:
+            packages = uu.select_packages(kwargs.get("source", ""))
+        except (OSError, ValueError, RuntimeError) as exc:
+            return _fail(journal, start, str(exc))
+
+        running = self._runner.run(uu.status_command(), timeout=10.0)
+        if not running.success:
+            return _fail(journal, start, f"Could not check the updater on the NAC: {running.stdout.strip()}")
+        status = uu.parse_status(running.stdout)
+        if not status.manager_ready:
+            return _fail(journal, start, "Run 'USB updates: install' to start the updater with manager support")
+
+        job = f"job-{uuid4().hex}"
+        stage = f"{uu.INBOX}/.{job}"
+        submitted = f"{uu.INBOX}/{job}"
+        stage_q, submitted_q = shell_quote(stage), shell_quote(submitted)
+        result_q = shell_quote(f"{submitted}/{uu.RESULT_NAME}")
+        complete = False
+        try:
+            ready = self._runner.run(f"(umask 077; mkdir -p {shell_quote(uu.INBOX)} && mkdir {stage_q})")
+            if not ready.success:
+                return _fail(journal, start, f"Could not prepare the package inbox: {ready.stdout.strip()}")
+            for package in packages:
+                remote_files.copy(self._runner, f"{stage}/{package.path.name}", package.read(), "600",
+                                  uploader=self.uploader, binary=True)
+            publish = self._runner.run(f"mv {stage_q} {submitted_q}", timeout=10.0)
+            if not publish.success:
+                return _fail(journal, start, f"Could not confirm submission of {job}: {publish.stdout.strip()}")
+
+            deadline = time.monotonic() + 60 + 15 * len(packages)
+            while time.monotonic() < deadline:
+                result = self._runner.run(f"cat {result_q} 2>/dev/null", timeout=8.0)
+                if result.success and result.stdout.strip():
+                    complete = True
+                    break
+                time.sleep(2)
+            if not complete:
+                return _fail(journal, start, f"No result for {job} yet. Check {uu.UPDATE_LOG} before retrying.")
+
+            journal.after_state = {"updater result": result.stdout.strip()}
+            lines = [line.strip() for line in result.stdout.splitlines()]
+            unconfirmed = [p.path.name for p in packages if not p.confirmed(lines)]
+            if unconfirmed:
+                return _fail(journal, start, "Updater did not confirm: " + ", ".join(unconfirmed))
+        except (OSError, ValueError, remote_files.CopyError) as exc:
+            return _fail(journal, start, str(exc))
+        finally:
+            # A submitted job may still be in use after a timeout or disconnect.
+            cleanup = submitted_q if complete else stage_q
+            self._runner.run(f"rm -rf {cleanup}", timeout=10.0)
+
+        journal.status = ActionStatus.VERIFIED
+        journal.duration = time.time() - start
+        return journal
 
 
 @register

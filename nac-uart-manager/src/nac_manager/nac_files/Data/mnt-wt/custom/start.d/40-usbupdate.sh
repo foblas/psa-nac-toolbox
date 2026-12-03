@@ -9,6 +9,7 @@
 # and writes what it did to nac-update-result.txt on the stick (and to
 # /Data/mnt-wt/custom/update.log). A stick is handled once per plug-in, also
 # when it is plugged in again before the next round.
+# NAC UART Manager submits the same packages through an inbox under CUSTOM.
 #
 #   40-usbupdate.sh             the loop
 #   40-usbupdate.sh --once      one round, then exit
@@ -34,6 +35,9 @@ LOG=$CUSTOM/update.log
 HANDLED=$STATE/nac-usbupdate.handled
 RES=$STATE/nac-usbupdate.result
 PIDFILE=$STATE/nac-usbupdate.pid
+MANAGER_PIDFILE=$STATE/nac-usbupdate-manager.pid
+INBOX=$CUSTOM/.update-inbox
+RESULT_NAME=nac-update-result.txt
 ME=usbupdate
 
 # --- small helpers -----------------------------------------------------------
@@ -374,12 +378,17 @@ check_new_self() {          # check_new_self OLDVERSION
 
 # --- one stick -----------------------------------------------------------------------
 
-write_result() {             # write_result STICK
+write_result() {             # write_result SOURCE [manager]
     cat "$RES" >> "$LOG"
     echo >> "$LOG"
+    if [ "$2" = manager ]; then
+        # Publish only a complete result, even if STATE is on a different filesystem.
+        cp "$RES" "$1/$RESULT_NAME.tmp" && mv -f "$1/$RESULT_NAME.tmp" "$1/$RESULT_NAME"
+        return
+    fi
     rw=
     mount -o remount,rw "$1" 2>/dev/null && rw=1
-    if cp "$RES" "$1/nac-update-result.txt" 2>/dev/null; then
+    if cp "$RES" "$1/$RESULT_NAME" 2>/dev/null; then
         echo "result written to $1"
     else
         echo "couldn't write the result to $1"
@@ -388,17 +397,23 @@ write_result() {             # write_result STICK
     [ -n "$rw" ] && mount -o remount,ro "$1" 2>/dev/null
 }
 
-handle_stick() {             # handle_stick DIR
-    local stick f n i app base j a b self newself old_self
+handle_source() {            # handle_source DIR [manager]
+    local stick source f n i app base j a b self newself old_self
     stick=$1
-    echo "$stick|$(stick_id "$stick")" >> "$HANDLED"
+    source=$2
     : > "$RES"
-    say "NAC USB update, $(date '+%Y-%m-%d %H:%M:%S')"
+    if [ "$source" = manager ]; then
+        say "NAC manager package update, $(date '+%Y-%m-%d %H:%M:%S')"
+    else
+        echo "$stick|$(stick_id "$stick")" >> "$HANDLED"
+        say "NAC USB update, $(date '+%Y-%m-%d %H:%M:%S')"
+    fi
     rm -rf "$WORK"
     mkdir -p "$WORK" "$APPS"
     : > "$WORK/pkgs"
 
     for f in "$stick"/nac-remove-*.txt; do
+        [ "$source" = manager ] && break
         [ -f "$f" ] || continue
         n=${f##*/}
         n=${n#nac-remove-}
@@ -447,11 +462,12 @@ handle_stick() {             # handle_stick DIR
         fi
     fi
 
-    write_result "$stick"
+    write_result "$stick" "$source"
     rm -rf "$WORK"
     rm -f "$RES"
     if [ -n "$newself" ]; then
         echo "running the new updater"
+        rm -f "$MANAGER_PIDFILE"
         exec sh "$SELF" $MODE
     fi
 }
@@ -484,7 +500,12 @@ round() {
         [ -n "$found" ] || continue
         echo "stick $d"
         sleep "$SETTLE"
-        [ -d "$d" ] && handle_stick "$d"
+        [ -d "$d" ] && handle_source "$d"
+    done
+    for d in "$INBOX"/job-*; do
+        [ -d "$d" ] && [ ! -f "$d/.started" ] || continue
+        : > "$d/.started" || continue
+        handle_source "$d" manager
     done
 }
 
@@ -528,6 +549,7 @@ if [ -n "$MODE" ]; then
     round
     exit 0
 fi
+echo $$ > "$MANAGER_PIDFILE"
 while :; do
     round
     sleep "$INTERVAL"

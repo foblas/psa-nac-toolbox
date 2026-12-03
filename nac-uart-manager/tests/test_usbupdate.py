@@ -4,9 +4,11 @@ The updater script itself is tested under BusyBox by tools/test_usbupdate.py."""
 
 from __future__ import annotations
 
+import io
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -67,8 +69,9 @@ def test_every_app_file_is_in_the_repo():
 
 
 def test_parse_status():
-    s = uu.parse_status("UU_INSTALLED\nUU_RUNNING=77\nUU_APP=appserver manager\nUU_APP=topswipe 3\nUU_APP=x \n")
-    assert s.installed and s.running == "77"
+    s = uu.parse_status("UU_INSTALLED\nUU_RUNNING=77\nUU_MANAGER_READY\n"
+                        "UU_APP=appserver manager\nUU_APP=topswipe 3\nUU_APP=x \n")
+    assert s.installed and s.running == "77" and s.manager_ready
     assert s.apps == {"appserver": "manager", "topswipe": "3", "x": ""}
     assert uu.parse_status("UU_STOPPED\n") == uu.Status()
 
@@ -149,6 +152,103 @@ def test_tasks_are_wired():
         values, errors = coerce_values(task, {})
         assert not errors
         assert task.plans(values, None)[0][1].nac_commands  # type: ignore[arg-type]
+
+
+def make_package(folder, app, version, *, internal_version=None):
+    path = folder / f"nac-update-{app}-{version}.tar.gz"
+    with tarfile.open(path, "w:gz") as archive:
+        for name, value in [("APP", app), ("VERSION", internal_version or version)]:
+            data = (value + "\n").encode()
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    return path
+
+
+class PackageRunner:
+    def __init__(self, result="", ready=True):
+        self.result = result
+        self.ready = ready
+        self.commands = []
+
+    def run(self, command, timeout=10.0):
+        self.commands.append(command)
+        if command == uu.status_command():
+            out = "UU_INSTALLED\nUU_RUNNING=77\n" + ("UU_MANAGER_READY\n" if self.ready else "")
+        elif uu.RESULT_NAME in command:
+            out = self.result
+        else:
+            out = ""
+        return CommandResult(command, 0, out)
+
+
+def test_package_task_sends_one_batch_and_checks_the_updater_result(monkeypatch, tmp_path):
+    from nac_manager.tasks import coerce_values, get_task
+
+    first = make_package(tmp_path, "aanav", "1")
+    second = make_package(tmp_path, "appserver", "3")
+    (tmp_path / "nac-remove-aanav.txt").touch()
+    runner = PackageRunner("aanav: 1 is already installed\nappserver: installed 3 (was 2)\n")
+    action, copied = _action(monkeypatch, "usbupdate_packages", runner)
+    action.uploader = object()
+
+    task = get_task("usbupdate_packages")
+    assert task.category == "Custom" and not task.needs_console()
+    values, errors = coerce_values(task, {"source": str(tmp_path)})
+    assert not errors
+    step, plan = task.plans(values, runner)[0]
+    assert all(any(name in command for command in plan.nac_commands) for name in (first.name, second.name))
+    journal = action.apply(JournalEntry(action_name=step.action_id), **step.params(values))
+    assert journal.status == ActionStatus.VERIFIED, journal.error
+    assert journal.after_state["updater result"] == runner.result.strip()
+    staged = Path(copied[0]).parent.as_posix()
+    assert staged.startswith(uu.INBOX + "/.job-")
+    assert copied == [f"{staged}/{p.name}" for p in (first, second)]
+    submitted = staged.replace("/.job-", "/job-")
+    assert runner.commands[-3:] == [f"mv {staged} {submitted}",
+                                    f"cat {submitted}/{uu.RESULT_NAME} 2>/dev/null", f"rm -rf {submitted}"]
+
+
+def test_package_task_requires_one_version_per_app(tmp_path):
+    from nac_manager.tasks import coerce_values, get_task
+
+    first = make_package(tmp_path, "appserver", "2")
+    second = make_package(tmp_path, "appserver", "3")
+    task = get_task("usbupdate_packages")
+    assert coerce_values(task, {"source": f'"{second}"'})[1] == {}
+    errors = coerce_values(task, {"source": str(tmp_path)})[1]
+    assert first.name in errors["source"] and second.name in errors["source"]
+
+
+def test_package_task_keeps_an_invalid_archive_out_of_the_inbox(monkeypatch, tmp_path):
+    path = make_package(tmp_path, "appserver", "3", internal_version="2")
+    runner = PackageRunner()
+    action, copied = _action(monkeypatch, "usbupdate_packages", runner)
+    action.uploader = object()
+    journal = action.apply(JournalEntry(action_name=action.id), source=str(path))
+    assert journal.status == ActionStatus.FAILED and "VERSION doesn't match" in journal.error
+    assert not copied and not any(command.startswith("mv ") for command in runner.commands)
+    assert runner.commands[-1].startswith(f"rm -rf {uu.INBOX}/.job-")
+
+
+def test_package_task_reports_an_updater_refusal(monkeypatch, tmp_path):
+    path = make_package(tmp_path, "appserver", "3")
+    runner = PackageRunner("appserver: bin/nac-appserver belongs to other, not installed\n")
+    action, _ = _action(monkeypatch, "usbupdate_packages", runner)
+    action.uploader = object()
+    journal = action.apply(JournalEntry(action_name=action.id), source=str(path))
+    assert journal.status == ActionStatus.FAILED and path.name in journal.error
+    assert journal.after_state["updater result"] == runner.result.strip()
+
+
+def test_package_task_checks_updater_support_before_uploading(monkeypatch, tmp_path):
+    path = make_package(tmp_path, "aanav", "1")
+    runner = PackageRunner(ready=False)
+    action, copied = _action(monkeypatch, "usbupdate_packages", runner)
+    action.uploader = object()
+    journal = action.apply(JournalEntry(action_name=action.id), source=str(path))
+    assert journal.status == ActionStatus.FAILED and "USB updates: install" in journal.error
+    assert not copied and runner.commands == [uu.status_command()]
 
 
 # --- the other installs record their apps --------------------------------------------------

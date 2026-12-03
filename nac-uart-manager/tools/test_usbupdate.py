@@ -528,6 +528,33 @@ def test_no_stick(r: Result) -> None:
     assert r.file("custom/update.log") is None
 
 
+@case('''
+mkpkg a1; plug nac-update-a1.tar.gz; run_once
+echo custom > "$CUSTOM/etc/alpha.conf"
+mkpkg a2 nac-update-alpha-2.tar.gz
+mkpkg s1 nac-update-sigma-1.tar.gz
+inbox=$CUSTOM/.update-inbox
+mkdir -p "$inbox/.job-test"
+cp "$C/pkgs/nac-update-alpha-2.tar.gz" "$C/pkgs/nac-update-sigma-1.tar.gz" "$inbox/.job-test/"
+touch "$inbox/.job-test/nac-remove-alpha.txt"
+run_once
+echo "before publish: $(cat "$CUSTOM/apps/alpha/VERSION")" >> "$C/out.txt"
+mv "$inbox/.job-test" "$inbox/job-test"
+run_once; run_once
+''')
+def test_manager_inbox_installs_a_batch_once(r: Result) -> None:
+    has(r.out, "before publish: 1")
+    assert r.file("custom/apps/alpha/VERSION") == "2"
+    assert r.file("custom/apps/sigma/VERSION") == "1"
+    assert r.file("custom/etc/alpha.conf") == "custom"
+    assert r.file("custom/bin/tool.old") == "alpha 1"
+    result = r.file("custom/.update-inbox/job-test/nac-update-result.txt")
+    has(result, "NAC manager package update", "alpha: installed 2 (was 1)", "sigma: installed 1")
+    assert "removed" not in result
+    assert r.file("custom/update.log").count("NAC manager package update") == 1
+    assert "media/STICK1/nac-update-result.txt" in r.files
+
+
 # --- the real packages (tools/make_usb_update.py) ------------------------------------
 # Build machine only: their start.d scripts use the real /Data/mnt-wt/custom
 # paths, which don't exist there (on the NAC they could start the real service).

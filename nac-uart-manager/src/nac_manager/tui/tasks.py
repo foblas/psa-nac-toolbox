@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from typing import Any
 
 from rich.markup import escape
@@ -18,6 +19,7 @@ from nac_manager.actions.registry import get_action_class
 from nac_manager.app import NACManager
 from nac_manager.models import ActionStatus, DangerLevel
 from nac_manager.tasks import TASKS, Task, coerce_values, context_defaults, get_task
+from nac_manager.tui.package_picker import PackagePicker
 from nac_manager.tui.worker_errors import WorkerErrorMixin
 
 _DANGER_STYLE = {
@@ -74,6 +76,9 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
     #task-detail { height: 2fr; scrollbar-size-vertical: 1; }
     #task-title { text-style: bold; color: $accent; }
     #task-desc { margin-bottom: 1; }
+    .package-source-label { margin-bottom: 0; }
+    .package-browse { width: auto; min-width: 11; margin-left: 1; }
+    .package-path-error { height: auto; color: $error; }
     /* Form row styles live in the app CSS: app rules beat DEFAULT_CSS */
     #task-plan { margin-bottom: 1; }
     #task-buttons { height: auto; }
@@ -180,8 +185,17 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             label.styles.width = width
             field.param_name = p.name  # type: ignore[attr-defined]
             saved[p.name] = value
-            rows.append(Horizontal(label, field, Static("", classes="form-error", id=f"te-{wid}"),
-                                   classes="form-row"))
+            if p.type == "package_path":
+                browse = Button("Browse…", id=f"browse-{wid}", classes="package-browse")
+                rows.append(Horizontal(label, classes="form-row package-source-label"))
+                rows.append(Horizontal(field, browse, classes="form-row"))
+                error = Static("", classes="package-path-error", id=f"te-{wid}")
+                error.styles.margin = (0, 0, 1, 1)
+                error.display = False
+                rows.append(error)
+            else:
+                rows.append(Horizontal(label, field, Static("", classes="form-error", id=f"te-{wid}"),
+                                       classes="form-row"))
         form = self.query_one("#task-form", Vertical)
         await form.remove_children()
         if rows:
@@ -268,7 +282,10 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         values, errors = coerce_values(task, self._raw[task.id])
         for p in task.params:
             for err in self.query(f"#te-tp-{self._form_gen}-{p.name}"):
-                err.update(escape(errors.get(p.name, "")))
+                error = errors.get(p.name, "")
+                err.update(escape(error))
+                if p.type == "package_path":
+                    err.display = bool(error)
 
         plan_widget = self.query_one("#task-plan", Static)
         run_btn = self.query_one("#btn-task-run", Button)
@@ -301,6 +318,11 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
     # --- Running -------------------------------------------------------------------
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
+        button_id = event.button.id or ""
+        if button_id.startswith("browse-tp-"):
+            field = self.query_one(f"#{button_id.removeprefix('browse-')}", Input)
+            self.app.push_screen(PackagePicker(field.value), lambda path: self._set_package_path(field, path))
+            return
         if event.button.id == "btn-task-stop":
             self._cancel.set()
             event.button.disabled = True
@@ -333,6 +355,10 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             )
         else:
             self._start(task, values)
+
+    def _set_package_path(self, field: Input, path: Path | None) -> None:
+        if path is not None and field.is_mounted:
+            field.value = str(path)
 
     def _start(self, task: Task, values: dict[str, Any]) -> None:
         self._busy = True

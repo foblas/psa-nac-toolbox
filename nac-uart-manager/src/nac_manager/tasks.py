@@ -27,6 +27,7 @@ from nac_manager.actions.appserver import REMOVE_PARAMS as APPSERVER_REMOVE_PARA
 from nac_manager.actions.appserver import ELM327_PARAMS, load_elm327_values
 from nac_manager.browser import check_url
 from nac_manager.actions.screenshot import DEFAULT_SCREENSHOT_DIR
+from nac_manager.actions.usbupdate import PACKAGE_PARAMS, package_source_errors
 from nac_manager.models import DangerLevel, DeviceInfo
 from nac_manager.shell.command_runner import CommandRunner
 
@@ -540,6 +541,17 @@ TASKS: list[Task] = [
             "programs on the NAC. See USB_UPDATE_PLAN.md."
         ),
         steps=[TaskStep("usbupdate_install", "Install and start the updater")],
+    ),
+    Task(
+        id="usbupdate_packages",
+        name="NAC packages: install or update",
+        category="Custom",
+        description=("Apply a local nac-update-*.tar.gz archive or a folder of archives over SSH. "
+                     "The NAC updater retains the app settings and reports the result for each package. "
+                     "For older updaters, run USB updates: install first."),
+        params=PACKAGE_PARAMS,
+        validate=package_source_errors,
+        steps=[TaskStep("usbupdate_packages", "Upload and apply packages", params=lambda v: {"source": v["source"]})],
     ),
     Task(
         id="usbupdate_remove",

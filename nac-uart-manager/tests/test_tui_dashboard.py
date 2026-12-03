@@ -79,6 +79,62 @@ async def test_task_form_labels_are_shown_in_full(tmp_path):
         assert "[bridge] host in config.toml" in text
 
 
+async def test_package_task_browses_for_a_file_or_folder(tmp_path, monkeypatch):
+    from nac_manager.tui import package_picker
+    from nac_manager.tui.app import NACManagerApp
+    from textual.widgets import Button, Input, OptionList, Static, TabbedContent
+
+    dist = tmp_path / "dist"
+    release = dist / "NAC settings"
+    release.mkdir(parents=True)
+    turns = release / "nac-update-aanav-1.tar.gz"
+    appservice = release / "nac-update-appserver-3.tar.gz"
+    for path in (turns, appservice, release / "nac-remove-aanav.txt"):
+        path.touch()
+    monkeypatch.setattr(package_picker, "PACKAGE_BUILD_DIR", dist)
+
+    cfg = AppConfig()
+    cfg.journal.path = str(tmp_path / "j.db")
+    app = NACManagerApp(cfg)
+    async with app.run_test(size=(80, 30)) as pilot:
+        app.query_one(TabbedContent).active = "tasks"
+        await pilot.pause()
+        tasks = app.query_one("TasksScreen")
+        await tasks._show_task(get_task("usbupdate_packages"))
+        await pilot.pause()
+        field_id = f"tp-{tasks._form_gen}-source"
+        browse = f"#browse-{field_id}"
+        field = app.query_one(f"#{field_id}", Input)
+
+        await pilot.click(browse)
+        await pilot.pause()
+        picker = app.screen
+        assert isinstance(picker, package_picker.PackagePicker)
+        listing = picker.query_one("#package-picker-list", OptionList)
+        assert str(listing.get_option_at_index(0).prompt) == "NAC settings/"
+        await pilot.press("enter")
+        assert [str(option.prompt) for option in listing.options] == [turns.name, appservice.name]
+        await pilot.press("enter")
+        assert field.value == str(turns)
+        assert not app.query_one("#btn-task-run", Button).disabled
+        plan = app.query_one("#task-plan", Static)
+        assert turns.name in str(plan.render()) and appservice.name not in str(plan.render())
+
+        await pilot.click(browse)
+        await pilot.pause()
+        assert await pilot.click("#package-picker-up")
+        assert str(app.screen.query_one("#package-picker-location", Static).render()) == str(dist)
+        await pilot.press("enter")
+        await pilot.click("#package-picker-folder")
+        assert field.value == str(release)
+        assert turns.name in str(plan.render()) and appservice.name in str(plan.render())
+
+        await pilot.click(browse)
+        await pilot.pause()
+        await pilot.press("escape")
+        assert field.value == str(release)
+
+
 class _FakeNac:
     """Stands in for the HybridRunner: SSH up, a topswipe.conf on the NAC."""
     channel = "ssh"
