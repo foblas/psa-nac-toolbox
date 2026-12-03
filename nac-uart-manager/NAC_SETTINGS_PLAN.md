@@ -482,6 +482,38 @@ On the existing `?api=1` socket, like `media.json`, as `{method, path, data}`:
        service's package and install, but not yet installed on the bench.)
 4. **The bridge's web app:** the NAC button, the transfer, the iframe and the
    two messages (bridge repo).
+
+   **Written (2026-12-03), in the bridge repo's working tree; not yet
+   committed there (its rules leave commits to the developer).** See its
+   `webapp/app/AGENTS.md`.
+   - **Where:** a **NAC** button in Home's top bar, before "Reload app". It
+     fits at 800×363 too (the title keeps 592 px).
+   - **When:** only in an app loaded from nac-appserver
+     (`ws://127.0.0.1:18300`; `platform.nacPage`). Home asks
+     `GET nacpage.json` each time it opens, and shows the button for a
+     valid answer (`api` 1, a 32-hex `id`, a size up to 128 KiB). The button
+     stays while the bridge is offline: nac-appserver answers this itself.
+   - **The transfer** (`src/nac/nacPage.js`): `?nacpage=1`, chunks-v1 checks
+     like the bootloader's (printable ASCII, chunks up to 8192 bytes, the
+     announced total), resumed up to twice with `offset` and `bundleId`,
+     15 s timeout. A failure shows in Home's status line, and the button
+     stays.
+   - **The iframe** (`src/nac/NacFrame.jsx`): full screen
+     (`position:fixed`), written with `open/write/close`; a page containing
+     `</script` is refused. Then it posts `nac-open` with the palette, and
+     `nac-theme` on each ambience change. The palette comes from the app's
+     root theme, so there are no new native calls.
+   - **One app at a time:** while the page is open, the bridge app renders
+     only the iframe, so Home and its timers are gone. Back brings Home
+     back, which asks `nacpage.json` again. This settles the open question
+     about two Preact apps in memory (left to the bench to confirm).
+   - **Tests:** four new tests in the bridge app's `app.test.cjs`, run in
+     jsdom with scripts on, so the written page runs: open and theme, Back,
+     resume after a cut at 8192 bytes, no button (no page, an older service,
+     loaded from the bridge), and a failed load. Also the info and document
+     checks. All 129 pass.
+   - **Seen in a PC browser:** the real built NAC page opened from the
+     button over the bridge app, and its Back brought Home back.
 5. **Bench:** open, change Swipe volume's settings and try them on the
    screen, Back, the bridge offline, a NAC page missing (no button).
 6. **The App service's own settings** and the manager: the manager's "Swipe
@@ -524,12 +556,10 @@ plan needs works:
 
 ## Open questions
 
-- Where the bridge's web app puts the entry: a header button next to
-  "Reload app" (fits as is), or a fifth tile (needs a new Home layout). Not
-  in Setup: Setup is disabled while the bridge is offline.
-- Does the browser keep up with two Preact apps in memory at once (the
-  bridge's app under the iframe, and the page)? Check on the bench with the
-  Dashboard's live updates running.
+- ~~Where the bridge's web app puts the entry~~: a header button next to
+  "Reload app" (step 4).
+- ~~Two Preact apps in memory at once~~: the bridge app renders only the
+  iframe while the page is open (step 4). Check the memory on the bench.
 - Should the page also offer "restart this app" and "remove this app"?
   Remove is what `nac-remove-<app>.txt` does; on the screen it would need a
   confirmation.
