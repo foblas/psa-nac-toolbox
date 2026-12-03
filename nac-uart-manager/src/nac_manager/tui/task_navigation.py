@@ -1,0 +1,68 @@
+"""User-facing organization and descriptions for the Tasks tab."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from nac_manager.usbupdate import APP_NAMES
+
+UPDATE_TASK = "usbupdate_packages"
+APP_GROUPS = {
+    "topswipe": ("topswipe_install", "topswipe_settings", "topswipe_remove"),
+    "aanav": ("aanav_install", "aanav_settings", "aanav_remove"),
+    "aawifi": ("aawifi_install", "aawifi_settings", "aawifi_remove"),
+    "appserver": ("appserver_install", "appserver_elm327", "appserver_remove"),
+    "usbupdate": ("usbupdate_install", "usbupdate_remove"),
+}
+TASK_APP = {task: app for app, tasks in APP_GROUPS.items() for task in tasks}
+SECTIONS = (
+    ("Connect", ("enable_ssh",)),
+    ("Apps & updates", (UPDATE_TASK, *(f"app-{app}" for app in APP_GROUPS))),
+    ("Screen & diagnostics", ("live_view", "screenshot", "ping", "diagnostics", "backup")),
+    ("Advanced", ("remove_ssh", "browser_open_url", "browser_reload", "browser_restart", "read_file", "chmod", "reboot")),
+)
+
+
+@dataclass(frozen=True)
+class TaskText:
+    title: str
+    summary: str
+    button: str
+
+
+TEXT = {
+    "enable_ssh": TaskText("Set up SSH access", "Enable SSH through the UART. Choose whether it should survive a reboot.", "Enable SSH"),
+    UPDATE_TASK: TaskText("Update NAC apps", "Choose a release to update your installed apps while keeping their settings.", "Review changes"),
+    "live_view": TaskText("View and control the screen", "Open the NAC screen in your browser and interact with it remotely.", "Start live view"),
+    "screenshot": TaskText("Take a screenshot", "Save an image of the NAC display to this PC.", "Take screenshot"),
+    "ping": TaskText("Check network reachability", "Check whether the PC and NAC can reach each other.", "Check network"),
+    "diagnostics": TaskText("Collect diagnostics", "Read device and connection information for troubleshooting.", "Collect diagnostics"),
+    "backup": TaskText("Back up firmware", "Copy the selected firmware partitions to your PC or a USB stick.", "Start backup"),
+    "topswipe_install": TaskText("Install Swipe volume", "Install the app that changes volume with a swipe.", "Install app"),
+    "topswipe_settings": TaskText("Configure Swipe volume", "Choose where and how a swipe changes volume.", "Save settings"),
+    "topswipe_remove": TaskText("Remove Swipe volume", "Stop and remove the swipe-volume app.", "Remove app"),
+    "aanav_install": TaskText("Install Android Auto turns", "Enable the NAC to receive turn directions from Android Auto.", "Install app"),
+    "aanav_settings": TaskText("Configure Android Auto turns", "Choose which directions and turn images the NAC should use.", "Save settings"),
+    "aanav_remove": TaskText("Remove Android Auto turns", "Remove the turn-by-turn add-on from the NAC.", "Remove app"),
+    "aawifi_install": TaskText("Install Wireless Android Auto", "Install support for Android Auto over Wi-Fi.", "Install app"),
+    "aawifi_settings": TaskText("Configure Wireless Android Auto", "Turn wireless mode on or off and change its connection settings.", "Save settings"),
+    "aawifi_remove": TaskText("Remove Wireless Android Auto", "Remove wireless Android Auto support from the NAC.", "Remove app"),
+    "appserver_install": TaskText("Install App service", "Serve the bridge web app and NAC settings directly from the NAC.", "Install service"),
+    "appserver_elm327": TaskText("Configure ELM327 access", "Set up the App service connection for PyPSADiag.", "Apply settings"),
+    "appserver_remove": TaskText("Remove App service", "Remove the local service. Connected Apps can load from the bridge again.", "Remove service"),
+    "usbupdate_install": TaskText("Set up the USB updater", "Install or upgrade the updater that applies packages from USB or this manager.", "Set up updater"),
+    "usbupdate_remove": TaskText("Remove the USB updater", "Turn off package installation from USB and the manager.", "Remove updater"),
+    "remove_ssh": TaskText("Remove permanent SSH", "Remove the SSH service and its boot configuration.", "Remove SSH"),
+    "browser_open_url": TaskText("Open a URL on the NAC", "Show a local or web address in Connected Apps.", "Open URL"),
+    "browser_reload": TaskText("Reload the NAC browser", "Reload the page currently open in Connected Apps.", "Reload page"),
+    "browser_restart": TaskText("Restart the NAC browser", "Restart Connected Apps and its browser engine.", "Restart browser"),
+    "read_file": TaskText("Read a text file", "Show the contents of a file stored on the NAC.", "Read file"),
+    "chmod": TaskText("Change file permissions", "Change who can read, write, or execute a file on the NAC.", "Apply permissions"),
+    "reboot": TaskText("Reboot the NAC", "Restart the NAC. SSH may take a few minutes to return.", "Reboot NAC"),
+}
+
+
+def search_text(task_id: str, original_name: str) -> str:
+    copy = TEXT.get(task_id)
+    app = APP_NAMES.get(TASK_APP.get(task_id, ""), "")
+    return f"{original_name} {copy.title if copy else ''} {app}".casefold()

@@ -250,7 +250,7 @@ def test_package_task_checks_updater_support_before_uploading(monkeypatch, tmp_p
     action, copied = _action(monkeypatch, "usbupdate_packages", runner)
     action.uploader = object()
     journal = action.apply(JournalEntry(action_name=action.id), source=str(path))
-    assert journal.status == ActionStatus.FAILED and "USB updates: install" in journal.error
+    assert journal.status == ActionStatus.FAILED and "Set up the USB updater" in journal.error
     assert not copied and runner.commands == [uu.status_command()]
 
 

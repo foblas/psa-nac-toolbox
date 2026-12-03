@@ -12,14 +12,17 @@ from textual import work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Checkbox, Input, Label, OptionList, RichLog, Static
+from textual.widgets import Button, Checkbox, Collapsible, Input, Label, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
+from nac_manager import usbupdate as uu
 from nac_manager.actions.registry import get_action_class
+from nac_manager.actions.usbupdate import describe_package_release
 from nac_manager.app import NACManager
 from nac_manager.models import ActionStatus, DangerLevel
 from nac_manager.tasks import TASKS, Task, coerce_values, context_defaults, get_task
 from nac_manager.tui.package_picker import PackagePicker
+from nac_manager.tui.task_navigation import APP_GROUPS, SECTIONS, TASK_APP, TEXT, UPDATE_TASK, TaskText, search_text
 from nac_manager.tui.worker_errors import WorkerErrorMixin
 
 _DANGER_STYLE = {
@@ -36,29 +39,28 @@ _OK_STATUSES = (ActionStatus.VERIFIED, ActionStatus.PARTIALLY_APPLIED)
 
 
 class ConfirmScreen(ModalScreen[bool]):
+    AUTO_FOCUS = "#confirm-no"
     DEFAULT_CSS = """
     ConfirmScreen { align: center middle; }
     #confirm-box {
-        width: 80; height: auto; padding: 1 2;
+        width: 80; max-width: 100%; height: auto; padding: 1 2;
         border: thick $warning; background: $surface;
     }
     #confirm-buttons { height: auto; margin-top: 1; }
     #confirm-buttons Button { margin-right: 2; }
     """
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, action: str = "Run") -> None:
         super().__init__()
         self._message = message
+        self._action = action
 
     def compose(self) -> ComposeResult:
         with Vertical(id="confirm-box"):
             yield Static(self._message)
             with Horizontal(id="confirm-buttons"):
-                yield Button("Run", id="confirm-yes", variant="warning")
+                yield Button(self._action, id="confirm-yes", variant="warning")
                 yield Button("Cancel", id="confirm-no")
-
-    def on_mount(self) -> None:
-        self.query_one("#confirm-no", Button).focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(event.button.id == "confirm-yes")
@@ -71,25 +73,42 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
     DEFAULT_CSS = """
     TasksScreen { height: 1fr; }
     #task-list-col { width: 34; height: 1fr; border-right: solid $primary-darken-2; }
+    #task-search { height: 3; }
+    #task-advanced { height: 2; }
     #task-list { height: 1fr; border: none; }
     #task-main { width: 1fr; height: 1fr; padding: 0 1; }
     #task-detail { height: 2fr; scrollbar-size-vertical: 1; }
     #task-title { text-style: bold; color: $accent; }
     #task-desc { margin-bottom: 1; }
+    #task-context { height: auto; color: $text-muted; margin-bottom: 1; }
+    #task-preview { height: auto; margin-bottom: 1; }
+    #task-app-actions { height: auto; }
+    #task-app-actions Button { width: auto; min-width: 9; margin-right: 1; }
+    #btn-task-back, #btn-task-updater { display: none; width: auto; min-width: 12; margin-bottom: 1; }
     .package-source-label { margin-bottom: 0; }
     .package-browse { width: auto; min-width: 11; margin-left: 1; }
     .package-path-error { height: auto; color: $error; }
     /* Form row styles live in the app CSS: app rules beat DEFAULT_CSS */
     #task-plan { margin-bottom: 1; }
     #task-buttons { height: auto; }
+    #task-buttons Button { width: auto; min-width: 8; }
+    #btn-task-stop { display: none; }
     #task-run-status { padding: 1 2; width: 1fr; }
-    #task-output { height: 1fr; min-height: 6; border: solid $primary-darken-2; }
+    #task-output { display: none; height: 1fr; min-height: 6; border: solid $primary-darken-2; }
     """
 
     def __init__(self, manager: NACManager) -> None:
         super().__init__()
         self.manager = manager
         self._current: Task | None = None
+        self._overview: str | None = None
+        self._nav_id: str | None = None
+        self._search = ""
+        self._advanced = False
+        self._inventory: uu.Status | None = None
+        self._inventory_runner: Any = None
+        self._inventory_generation = 0
+        self._inventory_loading = False
         self._raw: dict[str, dict[str, Any]] = {}  # task id -> form values
         self._busy = False
         self._cancel = threading.Event()
@@ -103,24 +122,26 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
     def compose(self) -> ComposeResult:
         with Vertical(id="task-list-col"):
             yield Static("Tasks", classes="section-title")
-            options: list[Option] = []
-            category = None
-            for t in TASKS:
-                if t.category != category:
-                    category = t.category
-                    options.append(Option(Text(category, style="bold"), disabled=True))
-                options.append(Option(self._prompt(t), id=t.id))
-            yield OptionList(*options, id="task-list")
+            yield Input(placeholder="Search tasks", id="task-search")
+            options = self._options()
+            listing = OptionList(*options, id="task-list")
+            listing.highlighted = next(i for i, option in enumerate(options) if option.id == UPDATE_TASK)
+            yield listing
+            yield Checkbox("Show advanced", id="task-advanced")
         with Vertical(id="task-main"):
             with VerticalScroll(id="task-detail"):
                 yield Static("Select a task", id="task-title")
                 yield Static("", id="task-desc")
+                yield Static("", id="task-context")
+                yield Button("Back to app", id="btn-task-back")
+                yield Button("Set up updater", id="btn-task-updater")
                 yield Static("", id="task-values-source")
                 yield Vertical(id="task-form")
-                yield Static("Plan", classes="section-title")
-                yield Static("", id="task-plan")
+                yield Static("", id="task-preview")
+                yield Collapsible(Static("", id="task-description-full"), Static("", id="task-plan"),
+                                  title="Technical details", id="task-technical")
             with Horizontal(id="task-buttons"):
-                yield Button("Run", id="btn-task-run", variant="primary", disabled=True)
+                yield Button("Review changes", id="btn-task-run", variant="primary", disabled=True)
                 yield Button("Stop", id="btn-task-stop", variant="error", disabled=True)
                 yield Static("", id="task-run-status")
             yield RichLog(id="task-output", wrap=True, markup=True, max_lines=2000)
@@ -128,41 +149,213 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
     def _unavailable(self, task: Task) -> str:
         return task.unavailable(self.manager.task_state())
 
-    def _prompt(self, task: Task) -> Text | str:
-        if self._unavailable(task):
-            return Text(f"  {task.name} (n/a)", style="dim")
-        return f"  {task.name}"
+    @staticmethod
+    def _copy(task: Task) -> TaskText:
+        return TEXT.get(task.id, TaskText(task.name, task.description, task.name))
+
+    def _prompt(self, entry_id: str) -> Text:
+        if entry_id.startswith("app-"):
+            app = entry_id.removeprefix("app-")
+            prompt = Text(f"  {uu.APP_NAMES[app]}")
+            version = self._inventory.apps.get(app) if self._inventory else None
+            if version == uu.MANAGER_VERSION:
+                prompt.append(" · manager", style="dim")
+            elif version:
+                prompt.append(f" · v{version}", style="dim")
+            return prompt
+        task = get_task(entry_id)
+        title = self._copy(task).title
+        return Text(f"  {title} (n/a)", style="dim") if self._unavailable(task) else Text(f"  {title}")
+
+    def _options(self) -> list[Option]:
+        if self._search:
+            words = self._search.casefold().split()
+            matches = []
+            for task in TASKS:
+                description = search_text(task.id, task.name)
+                if all(word in description for word in words):
+                    matches.append(Option(self._prompt(task.id), id=task.id))
+            return matches or [Option("No matching tasks", disabled=True)]
+        options = []
+        for title, entries in SECTIONS:
+            if title == "Advanced" and not self._advanced:
+                continue
+            options.append(Option(Text(title, style="bold"), disabled=True))
+            options.extend(Option(self._prompt(entry), id=entry) for entry in entries)
+        return options
+
+    def _refresh_prompts(self) -> None:
+        listing = self.query_one("#task-list", OptionList)
+        for option in listing.options:
+            if option.id is not None:
+                listing.replace_option_prompt(option.id, self._prompt(option.id))
+
+    async def _rebuild_navigation(self) -> None:
+        options = self._options()
+        listing = self.query_one("#task-list", OptionList)
+        selected = next((i for i, item in enumerate(options) if item.id and item.id == self._nav_id), None)
+        if selected is None and not self._search:
+            selected = next((i for i, item in enumerate(options) if item.id == UPDATE_TASK), None)
+        if selected is None:
+            selected = next((i for i, item in enumerate(options) if item.id), None)
+        listing.clear_options().add_options(options)
+        listing.highlighted = selected
+        if selected is None:
+            self._nav_id = None
+            await self._show_overview(None)
 
     def refresh_availability(self) -> None:
         """The NAC's state changed (e.g. permanent SSH): update the list and form."""
-        option_list = self.query_one("#task-list", OptionList)
-        for t in TASKS:
-            option_list.replace_option_prompt(t.id, self._prompt(t))
+        self._refresh_prompts()
+        self._request_inventory()
         task = self._current
         if task and task.load_values and not self._loaded.get(task.id):
             self._start_loading(task)  # e.g. just connected: try again
+        self._update_context()
         self._update_plan()
 
     def on_mount(self) -> None:
-        option_list = self.query_one("#task-list", OptionList)
-        first = next(i for i, o in enumerate(option_list.options) if not o.disabled)
-        option_list.highlighted = first
+        self.call_after_refresh(self._initialize)
+
+    async def _initialize(self) -> None:
+        if self._current is None and self._overview is None and not self._search:
+            self._nav_id = UPDATE_TASK
+            await self._show_task(get_task(UPDATE_TASK))
+        self._request_inventory()
+
+    def _request_inventory(self, *, refresh: bool = False) -> None:
+        runner = self.manager.runner if self.manager.connected else None
+        if runner is self._inventory_runner and not refresh:
+            return
+        if runner is not self._inventory_runner:
+            self._inventory = None
+        self._inventory_runner = runner
+        self._inventory_generation += 1
+        self._inventory_loading = runner is not None
+        self._refresh_prompts()
+        self._update_context()
+        if runner is not None:
+            self._read_inventory(runner, self._inventory_generation)
+
+    @work(thread=True, exit_on_error=False, group="task-inventory")
+    def _read_inventory(self, runner: Any, generation: int) -> None:
+        try:
+            result = runner.run(uu.status_command(), timeout=8.0)
+            inventory = uu.parse_status(result.stdout) if result.success else None
+        except (OSError, RuntimeError):
+            inventory = None
+        self.app.call_from_thread(self._apply_inventory, generation, inventory)
+
+    def _apply_inventory(self, generation: int, inventory: uu.Status | None) -> None:
+        if generation != self._inventory_generation:
+            return
+        self._inventory_loading = False
+        self._inventory = inventory
+        self._refresh_prompts()
+        self._update_context()
+        self._update_plan()
+
+    def _update_context(self) -> None:
+        upgrade = False
+        message = ""
+        if self._overview:
+            if self._inventory is None:
+                message = self._inventory_message()
+            elif self._overview == uu.ME and self._inventory.release_ready:
+                message = self._app_version(self._overview) + " · ready for release bundles"
+            else:
+                message = self._app_version(self._overview)
+        elif self._current and self._current.id == UPDATE_TASK:
+            if not self.manager.connected or self.manager.channel != "ssh":
+                message = "Connect over SSH from the Dashboard to apply updates."
+            elif self._inventory is None:
+                message = self._inventory_message()
+            elif not self._inventory.release_ready:
+                message = "Set up the USB updater once to apply release bundles."
+                upgrade = True
+            else:
+                message = "Updater ready for releases"
+        elif self._current and self._current.id == "enable_ssh":
+            message = (f"Connected over {self.manager.channel.upper()}" if self.manager.connected
+                       else "Connect the UART from the Dashboard to set up SSH.")
+        context = self.query_one("#task-context", Static)
+        context.update(escape(message))
+        context.display = bool(message)
+        self.query_one("#btn-task-updater", Button).display = upgrade
+
+    def _inventory_message(self) -> str:
+        if not self.manager.connected:
+            return "Connect on the Dashboard to see installed versions."
+        return "Checking installed versions…" if self._inventory_loading else "Installed versions are unavailable."
+
+    def _app_version(self, app: str) -> str:
+        assert self._inventory is not None
+        version = self._inventory.apps.get(app)
+        if version == uu.MANAGER_VERSION:
+            return "Installed by the manager"
+        return f"Installed version {version}" if version else "No installed version recorded"
 
     # --- Selecting a task and building its form ------------------------------
 
     async def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
-        if event.option.id:
-            await self._show_task(get_task(event.option.id))
+        entry = event.option.id
+        if not entry or event.option_index != event.option_list.highlighted or entry == self._nav_id:
+            return
+        if event.option_list.get_option_at_index(event.option_index).id != entry:
+            return
+        self._nav_id = entry
+        if entry.startswith("app-"):
+            await self._show_overview(entry.removeprefix("app-"))
+        else:
+            await self._show_task(get_task(entry))
+
+    async def _show_overview(self, app: str | None) -> None:
+        self._current = None
+        self._overview = app
+        self._form_gen += 1
+        self.query_one("#task-title", Static).update(escape(uu.APP_NAMES[app]) if app else "No matching tasks")
+        for selector in ("#task-desc", "#task-values-source", "#task-preview"):
+            self.query_one(selector, Static).update("")
+        self.query_one("#btn-task-back", Button).display = False
+        self.query_one("#btn-task-run", Button).display = False
+        self.query_one("#task-technical", Collapsible).display = False
+        form = self.query_one("#task-form", Vertical)
+        await form.remove_children()
+        if app:
+            actions = []
+            for task_id in APP_GROUPS[app]:
+                task = get_task(task_id)
+                suffix = task_id.rsplit("_", 1)[1]
+                label = {"install": "Install", "settings": "Settings", "elm327": "ELM327 settings",
+                         "remove": "Remove"}[suffix]
+                actions.append(Button(label, id=f"open-task-{task_id}", disabled=bool(self._unavailable(task))))
+            await form.mount(Horizontal(*actions, id="task-app-actions"))
+        self._update_context()
 
     async def _show_task(self, task: Task) -> None:
         self._current = task
+        self._overview = None
         self._form_gen += 1
         danger = task.danger()
+        copy = self._copy(task)
         badge = "read-only" if task.read_only else f"risk: {danger.value}"
         self.query_one("#task-title", Static).update(
-            f"{escape(task.name)}  [{_DANGER_STYLE[danger]}]({badge})[/]"
+            f"{escape(copy.title)}  [{_DANGER_STYLE[danger]}]({badge})[/]"
         )
-        self.query_one("#task-desc", Static).update(escape(task.description))
+        self.query_one("#task-desc", Static).update(escape(copy.summary))
+        self.query_one("#task-description-full", Static).update(escape(task.description))
+        technical = self.query_one("#task-technical", Collapsible)
+        technical.display = True
+        technical.collapsed = True
+        run = self.query_one("#btn-task-run", Button)
+        run.label = copy.button
+        run.display = True
+        back = self.query_one("#btn-task-back", Button)
+        back_to_update = task.id == "usbupdate_install" and self._nav_id == UPDATE_TASK
+        app = TASK_APP.get(task.id)
+        back.display = back_to_update or (app is not None and self._nav_id == f"app-{app}")
+        back.label = "Back to update" if back_to_update else "Back to app"
+        self._update_context()
 
         saved = self._raw.setdefault(task.id, {})
         ctx = context_defaults(self.manager.device_info)
@@ -200,8 +393,6 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         await form.remove_children()
         if rows:
             await form.mount_all(rows)
-        else:
-            await form.mount(Static("[dim]No parameters.[/]"))
         self.query_one("#task-values-source", Static).update("")
         if task.load_values:
             self._start_loading(task)
@@ -255,10 +446,18 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         source.update(f"[{style}]Values: {escape(note)}[/]")
         self._update_plan()
 
-    def on_input_changed(self, event: Input.Changed) -> None:
+    async def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "task-search":
+            self._search = event.value.strip()
+            await self._rebuild_navigation()
+            return
         self._field_changed(event.input, event.value)
 
-    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+    async def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        if event.checkbox.id == "task-advanced":
+            self._advanced = event.value
+            await self._rebuild_navigation()
+            return
         self._field_changed(event.checkbox, event.value)
 
     def _field_changed(self, widget: Any, value: Any) -> None:
@@ -268,7 +467,9 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         if value != widget.value:
             return  # A queued event can arrive after values from the NAC replace its value.
         raw = self._raw[self._current.id]
-        if self._current.load_values and str(raw.get(name)) != str(value):
+        if raw.get(name) == value:
+            return
+        if self._current.load_values:
             self._edited[self._current.id] = True
         raw[name] = value
         self._update_plan()
@@ -285,23 +486,32 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
                 error = errors.get(p.name, "")
                 err.update(escape(error))
                 if p.type == "package_path":
-                    err.display = bool(error)
+                    err.display = bool(error) and error != "required"
 
         plan_widget = self.query_one("#task-plan", Static)
+        preview_widget = self.query_one("#task-preview", Static)
         run_btn = self.query_one("#btn-task-run", Button)
         blocked = self._unavailable(task)
         if blocked:
-            plan_widget.update(f"[yellow]Not available: {escape(blocked)}[/]")
+            message = f"[yellow]Not available: {escape(blocked)}[/]"
+            preview_widget.update(message)
+            plan_widget.update(message)
+            preview_widget.display = True
             run_btn.disabled = True
             return
         if errors:
-            plan_widget.update("[yellow]Fill in the highlighted fields to see the plan.[/]")
+            plan_widget.update("[yellow]Complete the highlighted fields to see the technical details.[/]")
+            preview_widget.display = False
             run_btn.disabled = True
             return
         try:
             plans = task.plans(values, self.manager.runner)  # type: ignore[arg-type]
+            preview = self._preview(task, values, plans)
         except Exception as e:  # a plan must never take the UI down
-            plan_widget.update(f"[red]Cannot build plan: {escape(str(e))}[/]")
+            message = f"[red]Cannot prepare the task: {escape(str(e))}[/]"
+            preview_widget.update(message)
+            plan_widget.update(message)
+            preview_widget.display = True
             run_btn.disabled = True
             return
 
@@ -311,14 +521,45 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             lines += [f"   [dim]NAC $[/] {escape(c)}" for c in plan.nac_commands]
             lines += [f"   [dim]PC  >[/] {escape(c)}" for c in plan.host_commands]
             lines += [f"   [dim]undo:[/] {escape(c)}" for c in plan.undo_commands]
-            lines += [f"   [yellow]! {escape(w)}[/]" for w in plan.warnings]
         plan_widget.update("\n".join(lines) or "[dim]Nothing to do.[/]")
+        preview_widget.update(preview)
+        preview_widget.display = bool(preview)
         run_btn.disabled = self._busy
+
+    def _preview(self, task: Task, values: dict[str, Any], plans) -> str:
+        lines = []
+        if task.id == UPDATE_TASK:
+            packages = uu.select_packages(values["source"])
+            if packages[0].member and self._inventory is not None:
+                lines.append(escape(describe_package_release(packages, self._inventory.apps,
+                                                             values.get("install_all", False))))
+            elif packages[0].member:
+                lines.append(f"[bold]NAC release {escape(packages[0].version)}[/]")
+                lines.extend(escape(uu.APP_NAMES[p.app]) for p in packages)
+            else:
+                lines.append("[bold]Selected packages[/]")
+                lines.extend(escape(p.name) for p in packages)
+        elif len(plans) > 1:
+            lines.extend(f"{i}. {escape(step.label)}" for i, (step, _) in enumerate(plans, 1))
+        lines.extend(f"[yellow]{escape(warning)}[/]" for _, plan in plans for warning in plan.warnings)
+        return "\n".join(lines)
 
     # --- Running -------------------------------------------------------------------
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
+    async def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = event.button.id or ""
+        if button_id.startswith("open-task-"):
+            await self._show_task(get_task(button_id.removeprefix("open-task-")))
+            return
+        if button_id == "btn-task-updater":
+            await self._show_task(get_task("usbupdate_install"))
+            return
+        if button_id == "btn-task-back":
+            if self._nav_id == UPDATE_TASK:
+                await self._show_task(get_task(UPDATE_TASK))
+            elif self._nav_id and self._nav_id.startswith("app-"):
+                await self._show_overview(self._nav_id.removeprefix("app-"))
+            return
         if button_id.startswith("browse-tp-"):
             field = self.query_one(f"#{button_id.removeprefix('browse-')}", Input)
             self.app.push_screen(PackagePicker(field.value), lambda path: self._set_package_path(field, path))
@@ -336,6 +577,9 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         if blocked:
             status.update(f"[yellow]{escape(blocked)}[/]")
             return
+        if task.id == UPDATE_TASK and (not self.manager.connected or self.manager.channel != "ssh"):
+            status.update("[yellow]Connect over SSH from the Dashboard first.[/]")
+            return
         if task.needs_console() and not self.manager.connected:
             status.update("[red]Not connected. Connect on the Dashboard first.[/]")
             return
@@ -346,7 +590,7 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         if danger in _NEEDS_CONFIRM:
             steps = "\n".join(f"  {i}. {s.label}" for i, s in enumerate(task.active_steps(values), 1))
             message = (
-                f"[bold]{escape(task.name)}[/]  [{_DANGER_STYLE[danger]}](risk: {danger.value})[/]\n\n"
+                f"[bold]{escape(self._copy(task).title)}[/]  [{_DANGER_STYLE[danger]}](risk: {danger.value})[/]\n\n"
                 f"{escape(steps)}"
             )
             if task.review and self.manager.runner is not None:
@@ -376,27 +620,43 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             self._confirm(task, values, message)
 
     def _confirm(self, task: Task, values: dict[str, Any], message: str) -> None:
-        self.app.push_screen(ConfirmScreen(message + "\n\nRun these steps on the NAC?"),
+        label = self._copy(task).button
+        if task.id == UPDATE_TASK:
+            source = Path(values["source"].strip('"')).name
+            label = "Apply release" if uu.RELEASE_NAME.fullmatch(source) else "Apply packages"
+            message += "\n\nApplying the update may restart services on the NAC."
+        self.app.push_screen(ConfirmScreen(message, label),
                              lambda ok: self._start(task, values) if ok else None)
 
     def _set_package_path(self, field: Input, path: Path | None) -> None:
         if path is not None and field.is_mounted:
             field.value = str(path)
+            self._field_changed(field, field.value)
 
     def _start(self, task: Task, values: dict[str, Any]) -> None:
         self._busy = True
         self._cancel = threading.Event()
         self.query_one("#btn-task-run", Button).disabled = True
-        self.query_one("#btn-task-stop", Button).disabled = not any(
-            get_action_class(s.action_id).interactive for s in task.active_steps(values))
-        self.query_one("#task-run-status", Static).update(f"Running {escape(task.name)}…")
+        interactive = any(get_action_class(s.action_id).interactive for s in task.active_steps(values))
+        stop = self.query_one("#btn-task-stop", Button)
+        stop.disabled = not interactive
+        stop.display = interactive
+        self.query_one("#task-output", RichLog).display = True
+        self.query_one("#task-run-status", Static).update(f"Running {escape(self._copy(task).title)}…")
         self._run_task(task, values)
 
     def _done(self, message: str) -> None:
         self._busy = False
-        self.query_one("#btn-task-stop", Button).disabled = True
+        stop = self.query_one("#btn-task-stop", Button)
+        stop.disabled = True
+        stop.display = False
         self.query_one("#task-run-status", Static).update(message)
         self._update_plan()  # re-enables Run if the form is valid
+
+    def _finish_run(self, task: Task, message: str) -> None:
+        self._done(message)
+        if task.id == UPDATE_TASK or task.id in TASK_APP:
+            self._request_inventory(refresh=True)
 
     def _write(self, text: str) -> None:
         self.app.call_from_thread(self.query_one("#task-output", RichLog).write, text)
@@ -405,7 +665,7 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
     def _run_task(self, task: Task, values: dict[str, Any]) -> None:
         result = "[red]Failed[/]"
         try:
-            self._write(f"[bold reverse] {escape(task.name)} [/]")
+            self._write(f"[bold reverse] {escape(self._copy(task).title)} [/]")
             steps = task.active_steps(values)
             for i, step in enumerate(steps, 1):
                 self._write(f"[bold]{i}/{len(steps)} {escape(step.label)}…[/]")
@@ -438,7 +698,7 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
                 self._edited.pop(task.id, None)  # the NAC has the form's values now
         finally:
             self._write("")
-            self.app.call_from_thread(self._done, result)
+            self.app.call_from_thread(self._finish_run, task, result)
 
     def _write_state(self, state: dict[str, Any] | None) -> None:
         for key, value in (state or {}).items():

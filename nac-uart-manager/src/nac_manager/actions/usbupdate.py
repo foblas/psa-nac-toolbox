@@ -27,13 +27,6 @@ PACKAGE_PARAMS = [
     ActionParam("source", "Release, package or folder on this PC", type="package_path"),
     ActionParam("install_all", "Install all apps in a release", type="bool", required=False, default=False),
 ]
-APP_NAMES = {
-    "aanav": "Android Auto turns",
-    "aawifi": "Wireless Android Auto",
-    "appserver": "App service",
-    "topswipe": "Swipe volume",
-    "usbupdate": "USB updater",
-}
 
 
 def package_source_errors(values: dict[str, Any]) -> dict[str, str]:
@@ -53,11 +46,15 @@ def review_package_release(values: dict[str, Any], runner: Any) -> str:
         raise ValueError(f"Could not check installed apps: {result.stdout.strip()}")
     status = uu.parse_status(result.stdout)
     if not status.release_ready:
-        raise ValueError("Run 'USB updates: install' to start the updater with release support")
-    targets = uu.release_targets(packages, status.apps, values.get("install_all", False))
+        raise ValueError("Set up the USB updater in Apps & updates before applying a release")
+    return describe_package_release(packages, status.apps, values.get("install_all", False))
+
+
+def describe_package_release(packages: list[uu.Package], installed: dict[str, str], install_all: bool) -> str:
+    targets = uu.release_targets(packages, installed, install_all)
     lines = [f"NAC release {packages[0].version}"]
     for package in packages:
-        old = status.apps.get(package.app)
+        old = installed.get(package.app)
         if package not in targets:
             operation = "skip (not installed)"
         elif old == package.version:
@@ -66,7 +63,7 @@ def review_package_release(values: dict[str, Any], runner: Any) -> str:
             operation = f"update {old} to {package.version}"
         else:
             operation = f"install {package.version}"
-        lines.append(f"  {APP_NAMES.get(package.app, package.app)}: {operation}")
+        lines.append(f"  {uu.APP_NAMES.get(package.app, package.app)}: {operation}")
     return "\n".join(lines)
 
 
@@ -91,7 +88,7 @@ class UpdatePackages(Action):
         if packages[0].member:
             mode = "install all apps" if kwargs.get("install_all") else "update installed apps"
             description = f"NAC release {packages[0].version} · {mode}"
-            commands = [f"{APP_NAMES.get(package.app, package.app)} {package.version}" for package in packages]
+            commands = [f"{uu.APP_NAMES.get(package.app, package.app)} {package.version}" for package in packages]
         commands.append("submit the selected packages to the running updater and read its result")
         return ActionPlan(
             nac_commands=commands,
@@ -114,11 +111,11 @@ class UpdatePackages(Action):
             return _fail(journal, start, f"Could not check the updater on the NAC: {running.stdout.strip()}")
         status = uu.parse_status(running.stdout)
         if not status.manager_ready:
-            return _fail(journal, start, "Run 'USB updates: install' to start the updater with manager support")
+            return _fail(journal, start, "Set up the USB updater in Apps & updates before applying packages")
         release = packages[0].version if packages[0].member else ""
         install_all = kwargs.get("install_all", False)
         if release and not status.release_ready:
-            return _fail(journal, start, "Run 'USB updates: install' to start the updater with release support")
+            return _fail(journal, start, "Set up the USB updater in Apps & updates before applying a release")
 
         job = f"job-{uuid4().hex}"
         stage = f"{uu.INBOX}/.{job}"

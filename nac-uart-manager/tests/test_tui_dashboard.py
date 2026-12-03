@@ -158,6 +158,70 @@ class _FakeNac:
         pass
 
 
+async def test_tasks_groups_installed_apps_and_finds_advanced_actions(tmp_path):
+    from nac_manager import usbupdate as uu
+    from nac_manager.models import CommandResult
+    from nac_manager.tui.app import NACManagerApp
+    from textual.widgets import Button, Collapsible, Input, OptionList, Static, TabbedContent
+
+    class Nac(_FakeNac):
+        def run(self, command, timeout=10.0):
+            if command == uu.status_command():
+                return CommandResult(command, 0, "UU_MANAGER_READY\nUU_APP=topswipe 5\nUU_APP=usbupdate 4\n")
+            return super().run(command, timeout)
+
+    cfg = AppConfig()
+    cfg.journal.path = str(tmp_path / "j.db")
+    app = NACManagerApp(cfg)
+    async with app.run_test(size=(120, 35)) as pilot:
+        app.query_one(TabbedContent).active = "tasks"
+        app.manager._runner = Nac("STEP_PX=80\n")
+        app._on_state_change()
+        listing = app.query_one("#task-list", OptionList)
+        title = app.query_one("#task-title", Static)
+        context = app.query_one("#task-context", Static)
+        for _ in range(50):
+            if "Update NAC apps" in str(title.render()) and "v5" in str(listing.get_option("app-topswipe").prompt):
+                break
+            await pilot.pause(0.02)
+        assert "Update NAC apps" in str(title.render())
+        assert "v5" in str(listing.get_option("app-topswipe").prompt)
+        assert "reboot" not in [option.id for option in listing.options]
+        assert app.query_one("#btn-task-updater", Button).display
+        await pilot.pause()
+        assert await pilot.click("#btn-task-updater")
+        assert "Set up the USB updater" in str(title.render())
+        assert await pilot.click("#btn-task-back")
+        assert "Update NAC apps" in str(title.render())
+
+        listing.highlighted = listing.get_option_index("app-topswipe")
+        await pilot.pause()
+        assert str(title.render()) == "Swipe volume"
+        assert str(context.render()) == "Installed version 5"
+        actions = app.query_one("#task-app-actions").query(Button)
+        assert [str(button.label) for button in actions] == ["Install", "Settings", "Remove"]
+        assert await pilot.click("#open-task-topswipe_settings")
+        assert "Configure Swipe volume" in str(title.render())
+        assert str(app.query_one("#btn-task-run", Button).label) == "Save settings"
+        assert app.query_one("#task-technical", Collapsible).collapsed
+        assert await pilot.click("#btn-task-back")
+        assert str(title.render()) == "Swipe volume"
+
+        search = app.query_one("#task-search", Input)
+        search.value = "reboot"
+        await pilot.pause()
+        assert "reboot" in [option.id for option in listing.options]
+        search.value = "this task does not exist"
+        await pilot.pause()
+        assert str(title.render()) == "No matching tasks"
+        assert not app.query_one("#btn-task-run", Button).display
+        search.value = ""
+        await pilot.pause()
+        assert "Update NAC apps" in str(title.render())
+        assert await pilot.click("#task-advanced")
+        assert "reboot" in [option.id for option in listing.options]
+
+
 async def test_release_picker_previews_the_updates_before_confirmation(tmp_path, monkeypatch):
     import io
     import tarfile
@@ -167,7 +231,7 @@ async def test_release_picker_previews_the_updates_before_confirmation(tmp_path,
     from nac_manager.tui import package_picker
     from nac_manager.tui.app import NACManagerApp
     from nac_manager.tui.tasks import ConfirmScreen
-    from textual.widgets import OptionList, TabbedContent
+    from textual.widgets import Button, OptionList, TabbedContent
 
     release = tmp_path / "nac-release-5.tar.gz"
     with tarfile.open(release, "w:gz") as archive:
@@ -200,12 +264,14 @@ async def test_release_picker_previews_the_updates_before_confirmation(tmp_path,
         await pilot.press("enter")
         await pilot.click("#btn-task-run")
         for _ in range(50):
-            if isinstance(app.screen, ConfirmScreen):
+            if isinstance(app.screen, ConfirmScreen) and app.screen.query("#confirm-no"):
                 break
             await pilot.pause(0.02)
         assert isinstance(app.screen, ConfirmScreen)
         assert "Swipe volume: update 4 to 5" in app.screen._message
         assert "Android Auto turns: skip (not installed)" in app.screen._message
+        await pilot.pause()
+        assert str(app.screen.query_one("#confirm-yes", Button).label) == "Apply release"
         await pilot.click("#confirm-no")
 
 

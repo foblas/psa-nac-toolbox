@@ -17,14 +17,18 @@ A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC he
 - **CLI Mode** — `--no-tui` for scripted use: `nac-manager action list`, `nac-manager action run`, etc.
 - **Monitor** (F9) — live CPU per core, memory, swap, CPU temperature, network rates, filesystems and a sortable, filterable process list (CPU %, memory, threads, state); samples every 2 s over SSH, every 5 s or more over the UART
 - **ELM327** (F12, over SSH) — scan for and pair adapters, send read-only diagnostic commands, and read zones from a PyPSADiag KWP HAB profile. [Setup and commands](nac_src/BLUETOOTH_SPP.md#nac-adapter-management-and-bench-client)
-- **Live view & remote touch** (over SSH) — the NAC's screen in your browser, updated as it changes; clicks and drags on it are touches on the NAC, a right-click is a three-finger tap (the home menu), and a button saves the picture as PNG (Tasks → Live view & remote touch, or `nac-liveview`)
-- **Swipe volume** — drag along the top bar of the NAC's screen to change the volume; a small C program on the NAC (`nac_src/topswipe`), configurable through `/Data/mnt-wt/custom/etc/topswipe.conf` (Tasks → Custom → Swipe volume)
-- **App service** — serves the bridge's web app from the NAC itself on `ws://127.0.0.1:18300`, so Connected Apps starts without waiting for the bridge's Wi-Fi; a small C program on the NAC (`nac_src/appserver`), used by the bridge app's loader v4 (Tasks → Custom → App service; see `WEBAPP_ROADMAP.md`)
-- **Android Auto turn-by-turn** — the phone's next turn and the distance to it while Android Auto navigates, for the web app (nac-appserver's `navigation.json`); a small hook loaded into the NAC's Android Auto service (`nac_src/aanav`), switched on and off through `/Data/mnt-wt/custom/etc/aanav.conf` (Tasks → Custom → Android Auto turn-by-turn; see [nac_src/ANDROID_AUTO.md](nac_src/ANDROID_AUTO.md))
-- **USB updates** — install, update and remove the NAC's apps from a FAT32 USB stick, without SSH or a PC in the car (Tasks → Custom → USB updates: install; for users: [USB_UPDATES.md](USB_UPDATES.md), how it works: [USB_UPDATE_PLAN.md](USB_UPDATE_PLAN.md))
+- **Live view & remote touch** (over SSH) — the NAC's screen in your browser, updated as it changes; clicks and drags on it are touches on the NAC, a right-click is a three-finger tap (the home menu), and a button saves the picture as PNG (Tasks → Screen & diagnostics → View and control the screen, or `nac-liveview`)
+- **Swipe volume** — drag along the top bar of the NAC's screen to change the volume; a small C program on the NAC (`nac_src/topswipe`), configurable through `/Data/mnt-wt/custom/etc/topswipe.conf` (Tasks → Apps & updates → Swipe volume)
+- **App service** — serves the bridge's web app from the NAC itself on `ws://127.0.0.1:18300`, so Connected Apps starts without waiting for the bridge's Wi-Fi; a small C program on the NAC (`nac_src/appserver`), used by the bridge app's loader v4 (Tasks → Apps & updates → App service; see `WEBAPP_ROADMAP.md`)
+- **Android Auto turn-by-turn** — the phone's next turn and the distance to it while Android Auto navigates, for the web app (nac-appserver's `navigation.json`); a small hook loaded into the NAC's Android Auto service (`nac_src/aanav`), switched on and off through `/Data/mnt-wt/custom/etc/aanav.conf` (Tasks → Apps & updates → Android Auto turns; see [nac_src/ANDROID_AUTO.md](nac_src/ANDROID_AUTO.md))
+- **App updates** — apply a release bundle from the manager or from a FAT32 USB stick (Tasks → Apps & updates → Update NAC apps). See [USB_UPDATES.md](USB_UPDATES.md).
 - **Programs for the NAC** — C sources in `nac_src/`, cross-compiled on a Linux build machine by `tools/build_nac.py` (see [nac_src/BUILD.md](nac_src/BUILD.md))
 - **Screenshot** (over SSH) — save what a NAC display shows as PNG (Tasks → Take a screenshot, or `nac-screenshot`)
 - **Firmware backup** (over SSH) — raw NAND, UBI volumes and eMMC partitions, each SHA-256 verified end to end, resumable (Tasks → Back up firmware, or `nac-backup`)
+
+In **Tasks**, use **Search tasks** to find any action, including advanced ones.
+Choose an app under **Apps & updates** to see its installed version and controls.
+**Technical details** shows the commands for the selected task.
 
 ## Commands over SSH, UART as fallback
 
@@ -47,7 +51,7 @@ quickly). The Dashboard shows which way commands go ("Commands via SSH ..." / "C
 
 ## Permanent SSH (starts at every boot)
 
-Tasks → Enable SSH access with **Keep after reboot** puts Dropbear in `/Data/mnt-wt/ssh` (the
+Tasks → Connect → Set up SSH access with **Keep after reboot** puts Dropbear in `/Data/mnt-wt/ssh` (the
 NAC's writable flash) instead of `/tmp/ssh`, and starts it at every boot:
 
 - `/tmp/ssh` is linked to `/Data/mnt-wt/ssh`, so the bundled dropbearmulti (built with
@@ -61,8 +65,8 @@ NAC's writable flash) instead of `/tmp/ssh`, and starts it at every boot:
   `start.d/*.sh` in the background (logs in `/tmp/nac-custom/`). Custom services can add their
   own scripts there. `touch /Data/mnt-wt/custom/disabled` skips them all at the next boot.
 - The Dashboard shows whether permanent SSH is installed (port, address, boot hook), and
-  Enable SSH access is unavailable while it is: remove it first to change it.
-- Tasks → Remove permanent SSH stops Dropbear, closes the port and deletes the files; the boot
+  Set up SSH access is unavailable while it is: remove it first to change it.
+- Tasks → Advanced → Remove permanent SSH stops Dropbear, closes the port and deletes the files; the boot
   hook stays unless that option is ticked.
 
 The scripts are in the repo at the paths they get on the NAC, under
@@ -80,7 +84,7 @@ longer lines and leaves the shell waiting); the runner refuses longer ones.
 
 ## SSH tools
 
-Both need Dropbear running on the NAC (Tasks → Enable SSH access); they don't need the UART connection.
+Both need Dropbear running on the NAC (Tasks → Connect → Set up SSH access); they don't need the UART connection.
 
 ```bash
 python -m nac_manager.screenshot                  # main display -> screenshots/

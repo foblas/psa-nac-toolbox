@@ -22,6 +22,17 @@ def test_every_step_references_a_registered_action():
             get_action_class(step.action_id)
 
 
+def test_every_task_has_a_navigation_entry():
+    from nac_manager.tui.task_navigation import APP_GROUPS, SECTIONS, TEXT
+
+    entries = [entry for _, group in SECTIONS for entry in group]
+    assert {entry for entry in entries if entry.startswith("app-")} == {f"app-{app}" for app in APP_GROUPS}
+    tasks = [entry for entry in entries if not entry.startswith("app-")]
+    tasks.extend(task for group in APP_GROUPS.values() for task in group)
+    assert sorted(tasks) == sorted(task.id for task in TASKS)
+    assert set(tasks) == TEXT.keys()
+
+
 def test_read_only_tasks_only_use_read_only_actions():
     for task in TASKS:
         if task.read_only:

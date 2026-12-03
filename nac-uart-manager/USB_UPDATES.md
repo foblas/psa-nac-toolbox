@@ -8,8 +8,8 @@ don't need a laptop in the car or any cables.
 ## Before you start
 
 - **The USB updater must already be on your NAC.** Whoever set up your NAC
-  installs it once with the NAC UART Manager (Tasks → Custom → USB updates:
-  install). If it isn't there, the NAC ignores the stick and you won't get a
+  installs it once with the NAC UART Manager (Tasks → Apps & updates → USB
+  updater → Install). If it isn't there, the NAC ignores the stick and you won't get a
   result file (see "Nothing happened" below).
 - **You need a USB stick formatted FAT32.** Sticks of 32 GB or less usually
   come formatted that way. Bigger sticks usually come as exFAT, and the NAC
@@ -26,9 +26,9 @@ A `nac-release-<version>.tar.gz` archive contains the App service, Swipe
 volume, Android Auto turns, Wireless Android Auto, and the USB updater.
 The release updates apps already installed and keeps their settings.
 
-In **Tasks → Custom → NAC packages: install or update**, select the release
-with **Browse…**. Click **Run** to review each app's current and target
-version on the NAC, then confirm. Enable **Install all apps in a release**
+In **Tasks → Apps & updates → Update NAC apps**, select the release
+with **Browse…**. Click **Review changes** to check each app's current and target
+version on the NAC, then click **Apply release**. Enable **Install all apps in a release**
 to include apps that are still missing.
 
 For USB, copy just the release archive to the top folder of the FAT32 stick.
@@ -36,9 +36,10 @@ To install every app, also put an empty `nac-release-install-all.txt` file
 there. The results appear in `nac-update-result.txt`. Keep the NAC running
 until the update finishes, especially when it restarts Android Auto.
 
-An older updater needs a one-time upgrade. Run **USB updates: install** in
-the current manager, or install `nac-update-usbupdate-5.tar.gz` by itself
-on a USB stick. Use the release archive on the next plug-in.
+An older updater needs a one-time upgrade. In the manager, click **Set up
+updater** in the update task or open **Apps & updates → USB updater → Install**.
+For USB, install `nac-update-usbupdate-5.tar.gz` by itself and use the
+release archive on the next plug-in.
 
 ## Installing or updating an individual app
 
@@ -73,10 +74,10 @@ whichever version is on the stick.
 
 ## Installing packages from the NAC UART Manager
 
-Connect the manager to the NAC over SSH and open **Tasks → Custom → NAC
-packages: install or update**. Click **Browse…** to select a release or a
+Connect the manager to the NAC over SSH and open **Tasks → Apps & updates →
+Update NAC apps**. Click **Browse…** to select a release or a
 `nac-update-*.tar.gz` archive. Choose **Use this folder** for a folder
-with one archive per app. Run **USB updates: install**
+with one archive per app. Run **Set up the USB updater**
 first if the NAC is running an older updater. The Task reports each
 package's result and the NAC keeps it in `update.log`. Existing app
 settings are kept, just as when the packages are installed from a stick.

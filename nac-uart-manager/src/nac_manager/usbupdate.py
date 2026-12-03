@@ -57,6 +57,13 @@ APPS: dict[str, list[str]] = {
     "aawifi": ["bin/libnac-aawifi.so", "bin/nac-aawifi", "bin/aawifi-helper.sh", "start.d/66-aawifi.sh",
                "etc/aawifi.conf", "share/aawifi/settings"],
 }
+APP_NAMES = {
+    "aanav": "Android Auto turns",
+    "aawifi": "Wireless Android Auto",
+    "appserver": "App service",
+    "topswipe": "Swipe volume",
+    "usbupdate": "USB updater",
+}
 
 # The version recorded for an app the manager installed: not a number, so any
 # package on a stick counts as different and installs.
