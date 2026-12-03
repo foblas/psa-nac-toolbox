@@ -147,7 +147,7 @@ In the bridge's web app (bridge repo, a small change done once):
 2. **Open:**
    - Fetch the page the way the loader fetches the app bundle: a
      `?nacpage=1` socket, `chunks-v1` metadata, then text messages of at
-     most 8192 bytes, with resume by `offset` and `id`. nac-appserver reuses
+     most 8192 bytes, with resume by `offset` and `bundleId`. nac-appserver reuses
      its bundle code for this, reading `share/appserver/nac-page.js` instead
      of `www/app-bundle.json`.
    - Create a full-screen `<iframe>` over the app.
@@ -300,8 +300,40 @@ On the existing `?api=1` socket, like `media.json`, as `{method, path, data}`:
      line rewritten with its comments kept, HUP sent, the page transferred
      and resumed.
 
-   **`settings.json` done (2026-12-03), not committed or built yet;
-   `nacpage.json` and the transfer still to do:**
+   **`nacpage.json` and the page transfer done (2026-12-03, `8ba22ac`):**
+   - **`GET nacpage.json`:** `{"ok":true,"data":{"title":"NAC","api":1,
+     "size":N,"id":ID}}` when `share/appserver/nac-page.js` (under `-C`)
+     is there, otherwise `{"ok":false,"error":"no NAC page"}`.
+   - **`?nacpage=1[&offset=N&bundleId=ID]`:** always chunks-v1. The
+     metadata has `"id":"nac-page"` and the same fields as the bundle's
+     (`totalBytes`, `offset`, `bundleId`), so the bridge app can reuse its
+     chunk receiver as it is. The resume parameter is called `bundleId`
+     here too. Without a page: one `{"ok":false,...}` message, then close.
+     The bundle and the page share the transfer code (`send_chunks`).
+   - **Tests:** `test_nac_page` (no page, metadata, chunks of at most
+     8192, resume, a wrong ID or an offset past the end starting over, an
+     invalid offset refused). `make test` passes on the build VM.
+   - **Bench (2026-12-03):**
+     - The first attempt of the manager's App service install failed while
+       copying: the NAC dropped off the network and rebooted. The old
+       program stayed in place and the boot hook started it again, but a
+       partial `nac-appserver.tmp.part<pid>` was left in `bin/` (removed
+       by hand). The manager doesn't clean these up yet.
+     - The second attempt installed 8ba22ac (`-V`) and started it.
+     - On the installed service, reached through an SSH tunnel:
+       - `nacpage.json` without a page: `no NAC page`;
+       - with a 20000-byte stand-in page: the right size and ID;
+       - `?nacpage=1` sent chunks of 8192, 8192 and 3616 bytes, identical
+         to the file, then closed with 1000;
+       - resuming at 10000 sent the rest;
+       - `settings.json` answered as before.
+     - The stand-in page and its folder were removed afterwards.
+     - Android Auto nav shows `running: false`: its only program,
+       `nac-aanavmon`, is a monitor tool that isn't normally running. The
+       hook itself is a library inside the Android Auto service. The page
+       shouldn't present that as a fault.
+
+   **`settings.json` done (2026-12-03, `5981a77`):**
    - **The code:** `nac_src/appserver/settings.c` and `settings.h` (the
      reply format is in the header). A new option `-C custom-dir` (default
      `/Data/mnt-wt/custom`) is for the tests.
