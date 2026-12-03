@@ -724,6 +724,26 @@ daemon`) and `66-aawifi.sh` now do about them:
    in `/run`) and connects again. Bench: "refuses a session but has none:
    restarting it", then `connect` 0 and sessions again.
 
+### Session froze when the phone left the hotspot (2026-12-04)
+
+On 44.07 a phone leaving the hotspot left Android Auto frozen on its last
+frame (maps and media still shown, no way out), and the hotspot stuck on.
+Cause: a phone that drops off the Wi-Fi usually sends no TCP FIN, so the
+hook's socket to it stays half-open. The reader thread (`bulk` with the USB
+library's read slot, `poll` with no timeout) never returns, the device is
+never released, `CLOSE_SLOT` never fires, so the HMI never tears the session
+down and the daemon still sees `SESSION_FILE` = `1` and keeps the hotspot up.
+The teardown that worked before (`read: connection closed (-1, errno 113)`,
+EHOSTUNREACH) relied on an ICMP/route signal that doesn't always arrive.
+
+Fix (in the hook, `keepalive()`): TCP keepalive on the phone socket
+(`SO_KEEPALIVE`, `TCP_KEEPIDLE` 2 s, `TCP_KEEPINTVL` 1 s, `TCP_KEEPCNT` 3,
+`TCP_USER_TIMEOUT` 6 s). The kernel probes an idle peer and drops a dead one
+in about 5 s, so `recv` errors, `bulk` returns -4, and the stack tears the
+session down by itself; the daemon then idles the hotspot off. A live but
+quiet phone answers the probes below the app, so an ordinary pause in the
+stream is safe.
+
 Still open: the jerky 2.4 GHz sessions (20 MHz on the client's channel
 didn't help on the bench; not kept), and short sessions on the bench while
 the client stays connected (`CLIENT_OFF=0`).

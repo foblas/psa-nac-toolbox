@@ -34,6 +34,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -107,6 +108,25 @@ static void session_state(int on)
 
 /* ---- the TCP side ------------------------------------------------------------ */
 
+/* A phone that leaves the Wi-Fi (out of range, or the user drops the hotspot)
+ * usually sends no TCP FIN, so the socket stays half-open: the reader thread
+ * blocks in poll() with no timeout and never returns, the device is never
+ * released, and Android Auto freezes on its last frame with the hotspot stuck
+ * on. Keepalive makes the kernel probe an idle peer and drop a dead one, so
+ * recv() returns an error, bulk() reports -4, and the stack tears the session
+ * down by itself. A live but quiet phone answers the probes (a bare ACK, below
+ * the app), so an ordinary pause in the stream is safe. ~2 s idle + 3 probes
+ * 1 s apart tears a vanished phone down in about 5 s. */
+static void keepalive(int fd)
+{
+    int on = 1, idle = 2, intvl = 1, cnt = 3, usertmo = 6000;
+    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof intvl);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof cnt);
+    setsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &usertmo, sizeof usertmo);  /* bounds unacked writes too */
+}
+
 static void *listener(void *arg)
 {
     (void)arg;
@@ -131,6 +151,7 @@ static void *listener(void *arg)
         }
         unsigned char *ip = (unsigned char *)&peer.sin_addr.s_addr;
         setsockopt(c, IPPROTO_TCP, 1 /* TCP_NODELAY */, &one, sizeof one);
+        keepalive(c);
         pthread_mutex_lock(&lock);
         int old = phone_fd;
         phone_fd = c;
