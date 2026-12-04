@@ -31,12 +31,14 @@ confirmed on the bench; default 0 keeps the original ids. If a firmware's track
 is still rejected, the sender backs off instead of churning, and nav keeps
 working.
 
-Confirmed end to end on the bench (44.07.05.22): an injected title
-(`CLAUDE LIVE 0847` at base 1084) shows on the MATT. There are media telecoding
-keys (`TYPE_EXP_MEDIA_CAN`, zone 2104 / `Telecoding_Fct_AUDIO`) that
-SensorFramework reads, but whether they gate the CAN export at runtime is **not
-settled** - toggling the key did not stop the display (likely read at boot). See
-"The telecoding media keys" below.
+Confirmed end to end on the bench (44.07.05.22): an injected title at base 1084
+shows on the MATT - and **still shows after a clean reboot with
+`TYPE_EXP_MEDIA_CAN` at its disabled default `0` in force from boot**. So the
+media telecoding keys (zone 2104 / `Telecoding_Fct_AUDIO`) do **not** gate this
+injection path; the signal-id shift is the whole fix and no vehicle coding is
+needed. (The keys are read by SensorFramework's ExportComponent and likely gate
+the stock media exporter, not our direct `setSignals`.) See "The telecoding media
+keys" below.
 
 ## Why the first diagnosis ("44.07 gate") was wrong
 
@@ -113,7 +115,7 @@ So **42.03.31.32 and 44.07.33.32 need no new `offset_for_can_version()` case** -
 each maps onto an existing family, and the existing `case 2 -> 15` / default 0
 already covers them.
 
-## The telecoding media keys (effect UNRESOLVED - ELLENŐRIZENDŐ)
+## The telecoding media keys (do NOT gate the injection path)
 
 Static finding (solid): three telecoding functions in group `Telecoding_Fct_AUDIO`
 (zone 2104) concern media export, and **SensorFramework's own ExportComponent
@@ -128,19 +130,19 @@ images, set with a diagnostic/coding tool - not a firmware-version difference.
 | TYPE_EXPORT_MEDIA   | ERG_OVIP_BTEL_TYPE_EXPORT_MEDIA_000   | 0x01008494 | 00 |
 | OPTION_EXPORT_MEDIA | ERG_OVIP_BTEL_OPTION_EXPORT_MEDIA_000 | -          | 00 |
 
-**What is NOT established:** whether these keys actually gate the CAN emission at
-runtime. On the bench (44.07.05.22) `TYPE_EXP_MEDIA_CAN` was changed `2 -> 1 -> 0`
-with no reboot, and an injected title at base 1084 (`setSignals` rc 0) **showed on
-the MATT at both 1 and 0**. No cleanly-observed "blocked" state was ever captured.
-That is consistent with the telecoding being **read once at boot and cached** (the
-unit booted at 2, so SensorFramework has been exporting at value 2 regardless of
-the live changes) - which would mean the signal-id shift was the whole fix and
-these keys may not gate export at all, or gate it only across a reboot.
+**Settled by a reboot test (44.07.05.22):** `TYPE_EXP_MEDIA_CAN` was set to its
+disabled default `0`, the NAC was rebooted cleanly so that value was in force from
+boot (not a runtime toggle), and an injected title at base 1084 **still showed on
+the MATT**. So these keys do **not** gate the direct `setSignals` -> CAN path -
+the signal-id shift is the whole fix, and nac-appserver needs no vehicle coding
+for the track to reach the cluster. (Runtime toggles `2 -> 1 -> 0` had no effect
+either, consistent with the telecoding being read only at boot.)
 
-To settle it, a **reboot test** is required: set the key, reboot cleanly (see
-CLAUDE.md "Rebooting the NAC"), then inject and observe. `/tmp` is wiped on reboot,
-so stage a probe binary (`mshift`) on a persistent path first. Until that is done,
-do not claim these keys are required.
+They are still read by SensorFramework's ExportComponent and by the stock
+`ExportController`, so they most likely gate the **stock** media exporter (the
+app-driven path we bypass) or configure something other than frame emission.
+`TYPE_EXPORT_MEDIA` / `OPTION_EXPORT_MEDIA` were not separately reboot-tested;
+since the CAN key does not gate our path, they are unlikely to.
 
 ## Deriving the offset for a NEW firmware
 
@@ -181,11 +183,10 @@ which maps a signal id to its (internal) frame.
 
 ## Still to verify (ELLENŐRIZENDŐ)
 
-- **Do the media telecoding keys gate CAN export?** Unresolved. Runtime changes
-  to `TYPE_EXP_MEDIA_CAN` (2->1->0, no reboot) did not stop the MATT display, so
-  no "blocked" state was observed - needs a reboot test (see "The telecoding media
-  keys"). The roles of `TYPE_EXPORT_MEDIA` / `OPTION_EXPORT_MEDIA` are likewise
-  open.
+- **Media telecoding keys** do not gate the direct-injection path (reboot test
+  with `TYPE_EXP_MEDIA_CAN = 0` from boot still displayed). Their exact role for
+  the stock exporter, and `TYPE_EXPORT_MEDIA` / `OPTION_EXPORT_MEDIA`, were not
+  pursued further.
 - **42.01's `getCanVersion`.** Assumed `!= 2` (so 42.01/42.03 keep offset 0).
   The 42.x catalogue differs from 44.07's and is byte-identical between 42.01 and
   42.03, so both behave the same; the literal version number was not read off a
