@@ -24,6 +24,30 @@ enum {
     /* 0x328's media layout, as ExportController's tables give it (frame type 2) */
     SIG_AUDIO_MEDIA_TYPE_SOURCE = 1069, SIG_AUDIO_MEDIA_TYPE, SIG_AUDIO_MEDIA_MUTE, SIG_AUDIO_MEDIA_TEXT = 1078,
 };
+
+/* Firmware CAN-catalogue shift (SENSOR_INJECT_44.md). The IDs above are the
+ * NAC's own export signal IDs on firmware 42.01.72.32. A later catalogue can
+ * insert IDs below the street/zoom/media blocks, moving every signal at or
+ * above CLUSTER_SIG_SHIFT_MIN up by a fixed amount, while the low nav block
+ * (0x169, IDs 90-99) stays put. Confirmed: 44.07.05.22 shifts them by +15
+ * (e.g. the media text 1078 -> 1093, the zoom type 946 -> 961). The offset is
+ * chosen once at runtime from getCanVersion; a catalogue we don't recognise
+ * keeps offset 0 (the original IDs) and media backs off if that is wrong, so
+ * nav is never affected. To support a new firmware, read its catalogue version
+ * and add a case to offset_for_can_version() -- derivation in
+ * SENSOR_INJECT_44.md. */
+#define CLUSTER_SIG_SHIFT_MIN 900
+static int g_sig_offset = 0;
+static int g_offset_known = 0;
+
+static int offset_for_can_version(uint32_t v)
+{
+    switch (v) {
+    case 2:  return 15;  /* NAC_SOC_SYS_44.07.05.22 (confirmed on the bench) */
+    default: return 0;   /* 42.01.72.32 and earlier: the IDs above, unshifted */
+    }
+}
+
 #define AUDIO_TYPE_MEDIA 2
 #define TYPE_INFONAV_ZOOM 0x01    /* "export Z2 combine" */
 #define TYPE_INFONAV_STREET 0x02  /* "nom rue en cours" */
@@ -164,6 +188,8 @@ void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *n
 
 static void put_signal(struct dbus_buffer *b, int id, const unsigned char *value, size_t count)
 {
+    if (id >= CLUSTER_SIG_SHIFT_MIN)  /* street/zoom/media move with the catalogue */
+        id += g_sig_offset;
     dbus_pad(b, 8);  /* a struct */
     dbus_put_u32(b, (uint32_t)id);
     dbus_put_u32(b, 0);
@@ -395,6 +421,27 @@ static uint32_t now_ms(void)
     return (uint32_t)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000u);
 }
 
+/* The CAN catalogue shifts some signal IDs between firmware versions
+ * (SENSOR_INJECT_44.md). getCanVersion names the catalogue; map it to the
+ * signal offset once, on the first peer connection. */
+static void detect_offset(void)
+{
+    struct dbus_message r;
+    memset(&r, 0, sizeof r);
+    if (dbus_call(&peer, NULL, "/com/contiautomotive/sensorserver",
+                  "com.contiautomotive.sensor.ISensorServer", "getCanVersion", NULL, NULL, &r) == 0) {
+        struct rd b = r.body;
+        uint32_t v = dbus_u32(&b);
+        if (!b.bad) {
+            g_sig_offset = offset_for_can_version(v);
+            g_offset_known = 1;
+            fprintf(stderr, "cluster: CAN catalogue version %u, signal ID offset +%d\n",
+                    v, g_sig_offset);
+        }
+        dbus_free(&r);
+    }
+}
+
 static int connect_sensor(void)
 {
     struct dbus_bus bus;
@@ -410,7 +457,10 @@ static int connect_sensor(void)
     const char *a = dbus_string(&reply.body);
     snprintf(address, sizeof address, "%s", a && !reply.body.bad ? a : "");
     dbus_free(&reply);
-    return dbus_open_peer(&peer, address);
+    int opened = dbus_open_peer(&peer, address);
+    if (opened >= 0 && !g_offset_known)
+        detect_offset();  /* once, as soon as we have a live connection */
+    return opened;
 }
 
 /* One setSignals call; on a failed connection, connects again once */
@@ -471,7 +521,7 @@ static int send_body(const struct cluster_state *s, int parts)
  * NAC's own export has the MATT, and the next time back is sent again. */
 static void media_step(int enabled, uint32_t now)
 {
-    static int shown, failing;
+    static int shown, failing, fails;
     static unsigned char last[CLUSTER_MEDIA_TEXT];
     static size_t last_len;
     static uint32_t retry_at;
@@ -494,8 +544,15 @@ static void media_step(int enabled, uint32_t now)
     cluster_media_body(text, n, &body);
     if (body.bad || (sink_file ? write_sink(&body) : send_signals(&body)) < 0) {
         if (!failing)
-            fprintf(stderr, "cluster: setSignals failed for the track, retrying every 2 s\n");
+            fprintf(stderr, "cluster: setSignals failed for the track\n");
         failing = 1;
+        if (++fails >= 5) {  /* unknown catalogue: stop churning sockets, keep nav working */
+            if (fails == 5)
+                fprintf(stderr, "cluster: the track is not accepted on this firmware's CAN "
+                                "catalogue; backing off (nav is unaffected). See SENSOR_INJECT_44.md\n");
+            retry_at = now + 60000;
+            return;
+        }
         retry_at = now + 2000;
         return;
     }
@@ -505,6 +562,7 @@ static void media_step(int enabled, uint32_t now)
     last_len = n;
     shown = 1;
     failing = 0;
+    fails = 0;
 }
 
 static void *sender_thread(void *arg)
