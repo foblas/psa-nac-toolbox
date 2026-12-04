@@ -31,12 +31,12 @@ confirmed on the bench; default 0 keeps the original ids. If a firmware's track
 is still rejected, the sender backs off instead of churning, and nav keeps
 working.
 
-The correct ids are necessary but not sufficient: SensorFramework only emits the
-media frame on CAN when the **vehicle is coded for it** (telecoding
-`TYPE_EXP_MEDIA_CAN`, zone 2104 / `Telecoding_Fct_AUDIO`). With it disabled,
-`setSignals` is accepted but nothing reaches the cluster. See "The telecoding
-gate" below. Confirmed end to end on the bench (44.07.05.22): with the coding on,
-an injected title (`CLAUDE LIVE 0847` at base 1084) showed on the MATT.
+Confirmed end to end on the bench (44.07.05.22): an injected title
+(`CLAUDE LIVE 0847` at base 1084) shows on the MATT. There are media telecoding
+keys (`TYPE_EXP_MEDIA_CAN`, zone 2104 / `Telecoding_Fct_AUDIO`) that
+SensorFramework reads, but whether they gate the CAN export at runtime is **not
+settled** - toggling the key did not stop the display (likely read at boot). See
+"The telecoding media keys" below.
 
 ## Why the first diagnosis ("44.07 gate") was wrong
 
@@ -113,35 +113,34 @@ So **42.03.31.32 and 44.07.33.32 need no new `offset_for_can_version()` case** -
 each maps onto an existing family, and the existing `case 2 -> 15` / default 0
 already covers them.
 
-## The telecoding gate (must be coded in the vehicle)
+## The telecoding media keys (effect UNRESOLVED - ELLENŐRIZENDŐ)
 
-`setSignals` returning rc 0 only means SensorFramework accepted the value;
-whether the media frame is actually put on CAN to the cluster is gated by
-vehicle coding. Three telecoding functions in group `Telecoding_Fct_AUDIO`
-(zone 2104) govern it, and SensorFramework's own ExportComponent reads them
-(`ssw_ExpComp*`, `GetAudioExportFrame`, `setAudExportId`) - so a direct
-`setSignals` injection is subject to the gate exactly as the stock
-`ExportController` (the setSignals client that normally feeds the cluster) is:
+Static finding (solid): three telecoding functions in group `Telecoding_Fct_AUDIO`
+(zone 2104) concern media export, and **SensorFramework's own ExportComponent
+reads them by name** (`ERG_OVIP_BTEL_TYPE_EXP_MEDIA_CAN_000` etc., alongside
+`ssw_ExpComp*`, `GetAudioExportFrame`, `setAudExportId`), as does the stock
+`ExportController`. They are per-vehicle coding, identical across all four firmware
+images, set with a diagnostic/coding tool - not a firmware-version difference.
 
-| telecoding function | ERG registry | id | default |
-|---------------------|--------------|-----|---------|
+| telecoding function | ERG registry | id | firmware default |
+|---------------------|--------------|-----|------------------|
 | TYPE_EXP_MEDIA_CAN  | ERG_OVIP_BTEL_TYPE_EXP_MEDIA_CAN_000  | 0x01008495 | 00 |
 | TYPE_EXPORT_MEDIA   | ERG_OVIP_BTEL_TYPE_EXPORT_MEDIA_000   | 0x01008494 | 00 |
 | OPTION_EXPORT_MEDIA | ERG_OVIP_BTEL_OPTION_EXPORT_MEDIA_000 | -          | 00 |
 
-These are **per-vehicle coding, identical across all four firmware images**, so
-they are set with a diagnostic/coding tool, not by nac-appserver, and are not a
-firmware-version difference.
+**What is NOT established:** whether these keys actually gate the CAN emission at
+runtime. On the bench (44.07.05.22) `TYPE_EXP_MEDIA_CAN` was changed `2 -> 1 -> 0`
+with no reboot, and an injected title at base 1084 (`setSignals` rc 0) **showed on
+the MATT at both 1 and 0**. No cleanly-observed "blocked" state was ever captured.
+That is consistent with the telecoding being **read once at boot and cached** (the
+unit booted at 2, so SensorFramework has been exporting at value 2 regardless of
+the live changes) - which would mean the signal-id shift was the whole fix and
+these keys may not gate export at all, or gate it only across a reboot.
 
-**Confirmed on the bench (44.07.05.22):** with `TYPE_EXP_MEDIA_CAN` at a disabled
-value the injected title was accepted but never shown; after it was coded to an
-enabled value (the bench value was changed `2 -> 1`), an injected title at base
-1084 appeared on the MATT. The DLT line `Cluster display is not supported in car`
-was this gate being off, not a missing cluster.
-
-Exact enum semantics of the three keys are **ELLENŐRIZENDŐ**: `TYPE_EXP_MEDIA_CAN`
-= 1 enables CAN export; the roles of `TYPE_EXPORT_MEDIA` and `OPTION_EXPORT_MEDIA`
-(and the meaning of value 2) are still being confirmed on the bench.
+To settle it, a **reboot test** is required: set the key, reboot cleanly (see
+CLAUDE.md "Rebooting the NAC"), then inject and observe. `/tmp` is wiped on reboot,
+so stage a probe binary (`mshift`) on a persistent path first. Until that is done,
+do not claim these keys are required.
 
 ## Deriving the offset for a NEW firmware
 
@@ -182,9 +181,11 @@ which maps a signal id to its (internal) frame.
 
 ## Still to verify (ELLENŐRIZENDŐ)
 
-- **Telecoding enum semantics.** `TYPE_EXP_MEDIA_CAN = 1` enables CAN export
-  (confirmed). The roles of `TYPE_EXPORT_MEDIA` and `OPTION_EXPORT_MEDIA`, and
-  what value `2` meant, are still being confirmed on the bench.
+- **Do the media telecoding keys gate CAN export?** Unresolved. Runtime changes
+  to `TYPE_EXP_MEDIA_CAN` (2->1->0, no reboot) did not stop the MATT display, so
+  no "blocked" state was observed - needs a reboot test (see "The telecoding media
+  keys"). The roles of `TYPE_EXPORT_MEDIA` / `OPTION_EXPORT_MEDIA` are likewise
+  open.
 - **42.01's `getCanVersion`.** Assumed `!= 2` (so 42.01/42.03 keep offset 0).
   The 42.x catalogue differs from 44.07's and is byte-identical between 42.01 and
   42.03, so both behave the same; the literal version number was not read off a
