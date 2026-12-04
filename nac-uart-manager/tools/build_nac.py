@@ -37,7 +37,8 @@ INSTALL = {"nac-topswipe": "/Data/mnt-wt/custom/bin/nac-topswipe",
            "libnac-aanav.so": "/Data/mnt-wt/custom/bin/libnac-aanav.so",
            "nac-aanavmon": "/Data/mnt-wt/custom/bin/nac-aanavmon",
            "libnac-aawifi.so": "/Data/mnt-wt/custom/bin/libnac-aawifi.so",
-           "nac-aawifi": "/Data/mnt-wt/custom/bin/nac-aawifi"}
+           "nac-aawifi": "/Data/mnt-wt/custom/bin/nac-aawifi",
+           "nac-clustertest": "/Data/mnt-wt/custom/bin/nac-clustertest"}
 
 sys.path.insert(0, str(ROOT / "src"))
 

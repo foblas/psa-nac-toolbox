@@ -477,6 +477,22 @@ static int send_signals(const struct dbus_buffer *body)
     return -1;
 }
 
+/* Testing (nac-clustertest): one media frame at a manual offset, with an
+ * arbitrary text, bypassing getCanVersion auto-detection. Setting
+ * g_offset_known skips detect_offset() so the offset given is the one used. */
+int cluster_test_inject(int offset, const char *text, size_t len)
+{
+    g_sig_offset = offset;
+    g_offset_known = 1;
+    if (connect_sensor() < 0)
+        return -1;
+    struct dbus_buffer body;
+    cluster_media_body((const unsigned char *)text, len, &body);
+    if (body.bad)
+        return -1;
+    return send_signals(&body);
+}
+
 /* Tests: the call as a text line, "setSignals <id>:<hex>,<hex> ..." */
 static int write_sink(const struct dbus_buffer *body)
 {

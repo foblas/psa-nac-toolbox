@@ -219,6 +219,30 @@ TASKS: list[Task] = [
                                                             "open_browser")})],
     ),
     Task(
+        id="cluster_test",
+        name="Send a test track to the cluster",
+        category="Diagnostics",
+        description=(
+            "Show a custom title on the instrument cluster (MATT) by injecting one media frame "
+            "(0x328) at a signal-ID offset you choose. Use it to test the cluster export on a "
+            "firmware, or to find a new firmware's offset by trial: step the offset until the "
+            "text appears on the cluster (0 for the 42.x firmware, 15 for 44.07.05.22). It sends "
+            "the same frame the Android Auto track uses, so a text that shows here shows from the "
+            "app server too. Uses SSH (run Enable SSH access first). See "
+            "nac_src/SENSOR_INJECT_44.md."
+        ),
+        params=[
+            _P_NAC_IP,
+            ActionParam("ssh_port", "SSH port", type="int", required=False, default=2222),
+            ActionParam("text", "Text to show on the cluster", type="str", required=False,
+                        default="Claude test"),
+            ActionParam("offset", "Signal-ID offset (0 for 42.x, 15 for 44.07.05.22)", type="int",
+                        required=False, default=0),
+        ],
+        steps=[TaskStep("cluster_test", "Send to cluster",
+                        params=lambda v: {k: v[k] for k in ("nac_ip", "ssh_port", "text", "offset")})],
+    ),
+    Task(
         id="screenshot",
         name="Take a screenshot",
         category="Diagnostics",

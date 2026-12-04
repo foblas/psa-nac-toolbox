@@ -43,6 +43,7 @@ import nac_manager.actions.aawifi  # noqa: F401
 import nac_manager.actions.appserver  # noqa: F401
 import nac_manager.actions.usbupdate  # noqa: F401
 import nac_manager.actions.browser  # noqa: F401
+import nac_manager.actions.cluster_test  # noqa: F401
 import nac_manager.actions.brw_config  # noqa: F401
 import nac_manager.actions.reboot  # noqa: F401
 

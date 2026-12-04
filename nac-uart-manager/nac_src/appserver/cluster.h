@@ -119,6 +119,13 @@ void cluster_apply_map(const struct cluster_map *map, const char *in, char *out,
 size_t cluster_media_text(const char *song, const char *artist, unsigned char *out);
 void cluster_media_body(const unsigned char *text, size_t len, struct dbus_buffer *body);
 
+/* Testing (nac-clustertest): send one 0x328 media frame with an arbitrary text
+ * at a chosen signal-ID offset (the media base 1069 + offset, the text at
+ * 1078 + offset), bypassing the getCanVersion auto-detection. Lets a new
+ * firmware's offset be found by trial without a rebuild. Returns 0 when
+ * setSignals accepted the frame. See SENSOR_INJECT_44.md. */
+int cluster_test_inject(int offset, const char *text, size_t len);
+
 /* Starts the sender thread. sink_path: write each setSignals as a text line
  * there instead of sending it (tests); NULL to send. */
 void cluster_start(const char *conf_path, const char *sink_path);

@@ -17,7 +17,7 @@ NAC_CFLAGS := $(CFLAGS) $(ARCH_FLAGS) -static -DVERSION=\"$(VERSION)\"
 
 OUT := out
 PROGRAMS := $(OUT)/nac-topswipe $(OUT)/nac-hello $(OUT)/nac-vucspy $(OUT)/nac-dbusmon $(OUT)/nac-liveview $(OUT)/nac-appserver $(OUT)/nac-urlpsa \
-            $(OUT)/libnac-aanav.so $(OUT)/nac-aanavmon $(OUT)/nac-aawifi $(OUT)/libnac-aawifi.so
+            $(OUT)/libnac-aanav.so $(OUT)/nac-aanavmon $(OUT)/nac-aawifi $(OUT)/libnac-aawifi.so $(OUT)/nac-clustertest
 
 TOPSWIPE_SRC := topswipe/topswipe.c topswipe/gesture.c
 TOPSWIPE_HDR := topswipe/gesture.h
@@ -69,6 +69,14 @@ $(OUT)/arm/%.c.o: %.c $(APPSERVER_HDR)
 
 $(OUT)/nac-appserver: $(APPSERVER_ARM_OBJ) | $(OUT)
 	$(CC) $(ARCH_FLAGS) -static -pthread -o $@ $(APPSERVER_ARM_OBJ)
+	$(STRIP) $@
+
+# nac-clustertest: a manual cluster-export test tool (SENSOR_INJECT_44.md). It
+# reuses the appserver's media frame (cluster.c) so what it sends matches the
+# Android Auto track; links the same files as the test_cluster unit test.
+CLUSTERTEST_SRC := clustertest/clustertest.c appserver/cluster.c appserver/nav.c appserver/media.c appserver/hash.c dbusmon/wire.c
+$(OUT)/nac-clustertest: $(CLUSTERTEST_SRC) $(APPSERVER_HDR) | $(OUT)
+	$(CC) $(NAC_CFLAGS) -pthread -o $@ $(CLUSTERTEST_SRC)
 	$(STRIP) $@
 
 # nac-urlpsa is the exception: dynamically linked against the NAC's own
