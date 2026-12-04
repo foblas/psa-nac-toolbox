@@ -18,7 +18,7 @@ TASK_APP = {task: app for app, tasks in APP_GROUPS.items() for task in tasks}
 SECTIONS = (
     ("Connect", ("enable_ssh",)),
     ("Apps & updates", (UPDATE_TASK, *(f"app-{app}" for app in APP_GROUPS))),
-    ("Screen & diagnostics", ("live_view", "screenshot", "ping", "diagnostics", "backup")),
+    ("Screen & diagnostics", ("live_view", "screenshot", "ping", "diagnostics", "backup", "cluster_test")),
     ("Advanced", ("remove_ssh", "browser_open_url", "browser_reload", "browser_restart", "read_file", "chmod", "reboot")),
 )
 
@@ -38,6 +38,7 @@ TEXT = {
     "ping": TaskText("Check network reachability", "Check whether the PC and NAC can reach each other.", "Check network"),
     "diagnostics": TaskText("Collect diagnostics", "Read device and connection information for troubleshooting.", "Collect diagnostics"),
     "backup": TaskText("Back up firmware", "Copy the selected firmware partitions to your PC or a USB stick.", "Start backup"),
+    "cluster_test": TaskText("Send a test track to the cluster", "Show a custom title on the instrument cluster (MATT) at a chosen signal-ID offset, to test the cluster export.", "Send to cluster"),
     "topswipe_install": TaskText("Install Swipe volume", "Install the app that changes volume with a swipe.", "Install app"),
     "topswipe_settings": TaskText("Configure Swipe volume", "Choose where and how a swipe changes volume.", "Save settings"),
     "topswipe_remove": TaskText("Remove Swipe volume", "Stop and remove the swipe-volume app.", "Remove app"),
