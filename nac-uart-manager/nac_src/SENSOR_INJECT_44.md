@@ -1,160 +1,149 @@
-# SensorFramework signal injection on firmware 44.07.05.22
+# SensorFramework signal injection across firmware versions
 
-Why the cluster / media-on-MATT export (`nac-appserver`, `cluster.c`) does not
-work on firmware `NAC_SOC_SYS_44.07.05.22`, and what it takes to restore it.
-Companion to ANDROID_AUTO.md ("SensorFramework's API"). The bench NAC used here
-is 44.07 at `192.168.100.57:2222` (root, dropbear; no sftp-server, so pull files
-with `base64`). Firmware backups (no need to copy off the NAC):
+How the cluster / media-on-MATT export (`nac-appserver`, `cluster.c`) is made to
+work on firmware `NAC_SOC_SYS_44.07.05.22`, why it broke, and the procedure to
+re-derive it for any future firmware. Companion to ANDROID_AUTO.md
+("SensorFramework's API").
+
+Bench NAC used here: 44.07 at `192.168.100.57:2222` (root, dropbear; no
+sftp-server, so pull files with `base64`). Firmware backups (no need to copy off
+the NAC):
 
 - 44.07: `C:\GIT\NAC_experiment\NAC_firmware\44-07-05-22_NAC-r0`
 - 42.01: `C:\GIT\NAC_experiment\NAC_firmware\42-01-72-32_NAC-r0`
 
 `/usr/bin/SensorFramework` sha256 (first 16) 44.07 `562e2173ab5602e2` (314420
-bytes), 42.01 `711865a356324dc7` (313140). `/usr/bin/ExportController` 44.07
-`7947024887456c62`.
+bytes), 42.01 `711865a356324dc7` (313140).
 
-## TL;DR (2026-12-04, corrected)
+## TL;DR
 
-**Injection is NOT blocked on 44.07.** An earlier note here claimed 44.07 drops
-the peer connection on `setSignals` (a hardening gate). That was wrong: it was a
-bug in the throwaway test client (`sigtest`), not the firmware. With a correct
-client:
+Injection is **not** blocked on 44.07 (an earlier note claimed a hardening gate;
+that was a bug in the throwaway test client). The real problem: **44.07's CAN
+catalogue inserted 15 signal ids below the street / zoom / media blocks, so every
+signal id at or above ~900 moved up by +15** (media text `1078 -> 1093`, zoom
+type `946 -> 961`), while the low nav block (`0x169`, ids 90-99) stayed put.
+`cluster.c` sent the old 42.01 ids, which 44.07 rejects.
 
-- **`setSignals` works on 44.07.** Nav signals (ids 90-99, frame `0x169`) are
-  accepted and injected; the connection stays up.
-- The **media-track block fails because the catalogue drifted**, not because of
-  any gate. On 44.07 signal **id 1078 is a numeric signal capped at 2048**, not
-  the text field it was on 42.01. `cluster.c` still sends the 42.01 media block
-  (1069-1078, with 1078 = up-to-90-byte track text), so SensorFramework rejects
-  it with a D-Bus error reply (`invalid argument`), the connection intact.
+Fixed in `cluster.c` by choosing a per-firmware signal-id **offset** at runtime
+from `getCanVersion` and adding it to every signal id `>= CLUSTER_SIG_SHIFT_MIN`
+(nav is below that, so it is untouched). 44.07 (`getCanVersion` == 2) -> +15,
+confirmed on the bench; default 0 keeps the original ids. If a firmware's track
+is still rejected, the sender backs off instead of churning, and nav keeps
+working.
 
-So `cluster.c` needs its **0x328 media block remapped for 44.07** (a code
-change), *not* a binary patch to SensorFramework. The nav/turn half of the
-feature should already work on 44.07.
+## Why the first diagnosis ("44.07 gate") was wrong
 
-## What the feature does
+The first probe built the `a(iiay)` body writing the inner byte-array length
+twice (`dbus_put_u32(n)` **and** `dbus_put_bytes`, which writes it again). That
+shifts every struct. SensorFramework parses with **GLib GDBus**, whose parser
+cannot resync after a malformed body and **closes the connection** - which looked
+exactly like "drops the connection on setSignals". Proven with GDBus's own parser
+(`Gio.DBusMessage.new_from_blob`): the malformed body is REJECTED
+("Wanted to read 92 bytes..."), the corrected body (identical to `cluster.c`'s
+`put_signal`) is ACCEPTED. `cluster.c` was always encoding correctly.
 
-`cluster.c` injects signals into SensorFramework over a peer-to-peer D-Bus
-connection (`ISensorServer.setSignals`, `a(iiay)`), the same way the NAC's own
-navexport / ExportController does. SensorFramework validates each signal id and
-value against the coded CAN catalogue, assembles the CAN frame and emits it; the
-VUC repeats it. Two users:
+With a correct client on 44.07: nav signals (90-99) are accepted and injected;
+the connection stays up. Only the media/zoom ids were rejected - the catalogue
+shift, not a gate.
 
-- nav turns -> `0x169` / `0x229` (signal ids 90-99, 943-974), under `CLUSTER=1`
-- Android Auto track title -> `0x328` MATT media layout, same switch
+## How the +15 shift was found
 
-The connect dance (ANDROID_AUTO.md, confirmed on 44.07): system bus
-`ISensorConnection.getSockAddress()` -> `unix:path=/tmp/ovip-SensorServer<N>`
-(a fresh socket per call), connect, **SASL EXTERNAL**, then `setSignals` on
-`/com/contiautomotive/sensorserver`, interface
-`com.contiautomotive.sensor.ISensorServer`.
+1. **Confirm injection works.** A correct `a(iiay)` client: `getSockAddress` ->
+   `dbus_open_peer` (SASL EXTERNAL) -> `setSignals`. Nav `{90,92}` -> rc 0.
+2. **Read the rejection reason** from DLT (app `Sens`, context `Sens`): sending
+   the 42.01 media frame logged
+   `error on USDT signal: 1078 has value: 21605, higher than max allowed 2048`
+   (`21605 = 0x5465 = "Te"`): on 44.07 id 1078 is an 11-bit numeric, not the text
+   field - the block moved.
+3. **Compare the catalogues.** SensorFramework embeds a 12-byte-per-signal table;
+   each record is `[u16 CANid, u16 ?, u16 (bitpos|width), u16 signalId, u32 ptr]`.
+   Scanning both binaries for frames `0x229` (zoom) and `0x328` (media) and
+   listing the `signalId` fields:
 
-## How the wrong "gate" diagnosis happened, and the proof it was wrong
+   | frame | 42.01 ids | 44.07 ids |
+   |-------|-----------|-----------|
+   | 0x229 | 919, 943, 946 | 934, 958, 961 |
+   | 0x328 | 1055, 1065, 1069, 1079, 1080 | 1070, 1080, 1084, 1094, 1095 |
 
-The first probe (`sigtest`) built the `a(iiay)` body with a `put_sig` that wrote
-the inner byte-array (`ay`) length **twice**: once explicitly, then again inside
-`dbus_put_bytes` (which writes the count itself). That shifted every struct after
-the first. SensorFramework uses **GLib GDBus** (`g_dbus_*`, 37 symbols; identical
-library set in 42.01 and 44.07), whose parser cannot resync after a malformed
-body and **closes the connection** - which looked exactly like a "drops the
-connection on setSignals" gate.
+   Every id is `42.01 + 15`, with identical widths/bit positions. The low nav
+   block (90-99) is unchanged (verified live). So 44.07 inserted 15 ids somewhere
+   between 99 and 919.
+4. **Confirm on the NAC.** Sending `cluster.c`'s 0x328 frame at base `1069` -> rc
+   -1 (rejected); at base `1069+15 = 1084` -> **rc 0 (accepted)**.
 
-Proven with GDBus's own parser (`Gio.DBusMessage.new_from_blob`, the call the
-server runs on every frame it reads), fed the exact bytes each builder emits:
+## The fix in cluster.c
 
-- `sigtest`'s `a(iiay)`: **REJECTED** - `Wanted to read 92 bytes but only got 0`
-  (92 = the second nav id, read as an array length: the doubled-length shift).
-- The **corrected** `a(iiay)` (identical to `cluster.c`'s `put_signal`):
-  **ACCEPTED**, parses as `([(90,0,[0x01]),(92,0,[0x07])],)`.
-- `registerFor` (`ai`) and `getCanVersion` (no body): accepted both ways - which
-  is why only the body-bearing `setSignals` appeared to "drop" with the old
-  client.
+- `CLUSTER_SIG_SHIFT_MIN` (900): the id below which signals never move (the nav
+  `0x169` block, 90-99).
+- `offset_for_can_version(getCanVersion)`: `2 -> 15` (44.07), default `0`.
+- `detect_offset()` runs once on the first peer connection (reads `getCanVersion`,
+  logs `cluster: CAN catalogue version N, signal ID offset +M`).
+- `put_signal()` adds the offset to any id `>= CLUSTER_SIG_SHIFT_MIN`, so the
+  street (943-945), zoom (946+) and media (1069-1078) blocks follow the catalogue
+  while nav (90-99) does not.
+- `media_step()` backs off (60 s, logs once) after 5 straight failures instead of
+  retrying every 2 s and churning SensorFramework sockets - so an unrecognised
+  catalogue fails safe with nav still working.
 
-**`cluster.c`'s `put_signal` was always correct** (`id`, `0`, then one
-`dbus_put_bytes`). Only `sigtest` had the bug.
+The unit tests (`test_cluster.c`) run with offset 0, so they still assert the
+original 42.01 ids.
 
-## Re-test on the bench NAC (correct client), 44.07
+## Deriving the offset for a NEW firmware
 
-With `nac-appserver` stopped (so its 2 s retry loop wasn't competing) and a
-corrected client:
+When the MATT track stops working after a firmware update, the log shows
+`cluster: ... backing off` with the catalogue version. To add support:
 
-```
-nav   {90:01, 92:07}      setSignals = 0   conn alive   <- WORKS
-media {1069:02, 1078:AB}  setSignals = -1  conn alive   <- error reply, not a drop
-```
+1. **Read the new catalogue version** on the NAC (what `getCanVersion` returns):
+   it is logged at boot as `having can catalog version: N` (DLT, app `Sens`), or
+   read it with a small `ISensorServer.getCanVersion` call.
+2. **Parse both catalogues** (the new `/usr/bin/SensorFramework` and a known-good
+   one) with the 12-byte-record scan above, for frames `0x229` and `0x328`, and
+   take the difference of the signal ids. It is a single constant if the fix
+   model still holds. (Scanner: scratchpad `cat5.py` in the session that did this;
+   the records are `<H ?><H ?><H bitpos|width><H signalId><I ptr>` grouped by
+   `CANid`.)
+3. **Confirm on the NAC** with a shifted-frame probe: send the media frame at
+   `1069 + offset`; expect `setSignals` rc 0 (rejected at the wrong base). The
+   `mshift` probe in the session scratchpad does exactly this
+   (`/tmp/mshift <base>`), built from `dbusmon/wire.c`.
+4. **Add one case** to `offset_for_can_version()`:
+   `case <catalogVersion>: return <offset>;` and rebuild
+   (`tools/build_nac.py`), which reruns the tests.
 
-- `getCanVersion` returns **2** on 44.07.
-- Validity sweep (one `setSignals` of a single 1-byte value per id): ids 88-100
-  **and** 1060-1140 are all individually *accepted* (the ack only means "queued",
-  not "produces a valid frame"). So the media ids are not "unknown"; the whole
-  media failure is about the **combination and the values**, surfaced only when
-  SensorFramework assembles the frame.
-- `getSensorList(criteria)` / `getSensorInfo(id)` use a **different id space**
-  (sensors 0-11), not the fine signal ids - `getSensorInfo(90)` is "unknown id"
-  even though `setSignals({90})` works. They can't enumerate the signal catalogue.
+Verbose SensorFramework logging (for step 2/3 cross-checks) needs the loopback
+firewall for port 3490 (ANDROID_AUTO.md "Reading the logs") and
+`dlt-control -a Sens -c Sens -l 5 127.0.0.1`; set it back to `255` and close the
+rules afterwards. At verbose level `setSignals` logs
+`buildUSDTFrame with first ID <id>` / `frmId for first ID : <internalFrameId>`,
+which maps a signal id to its (internal) frame.
 
-### The decisive log
+## Still to verify (ELLENŐRIZENDŐ)
 
-DLT (app `Sens`, context `Sens`) while sending `cluster.c`'s exact 0x328 media
-frame with text "TestTrack":
+- **In a car.** This bench has no instrument cluster (`NavA` logs
+  `Cluster display is not supported in car`) and no active audio source, so the
+  track cannot be seen here. `setSignals` acceptance (rc 0 at base 1084) is
+  confirmed; that the MATT actually shows the Android Auto title must be checked
+  on a car that has the cluster coded.
+- **42.01's `getCanVersion`.** Assumed `!= 2` (so 42.01 keeps offset 0). Not
+  re-checked on live 42.01 hardware; if a 42.01 unit ever reports version 2, add
+  an explicit `case` for it. Read `having can catalog version` from its boot log
+  to confirm.
+- **Zoom (0x229) shift** is taken from the catalogue comparison (+15, same as
+  media); only the media frame was probed live for acceptance.
 
-```
-SensorFmk: error on USDT signal: 1078 has value: 21605, higher than max allowed 2048
-SensorFmk: Error invoking setSignals(): invalid argument!
-```
+## Tools / artifacts (session scratchpad, not in the repo)
 
-`21605 = 0x5465 = "Te"` (first two bytes of the text). So **on 44.07 id 1078 is a
-numeric field (max 2048 ~ 11 bits), not the 90-byte text signal it was on
-42.01.** The 42.01 media block (`SIG_AUDIO_MEDIA_TYPE_SOURCE=1069 ...
-SIG_AUDIO_MEDIA_TEXT=1078` in `cluster.c`) is stale on 44.07.
-
-Side note from the same capture: `NAVS/NavA: "Cluster display is not supported in
-car"`. The bench may be coded without cluster-display support; whether the MATT
-shows anything at all is also a **car-coding** question - ELLENŐRIZENDŐ, separate
-from the catalogue drift.
-
-## Where the catalogue lives
-
-The signalId -> (frameId, bit-width/max, offset) table is compiled into
-`/usr/bin/SensorFramework` (`CCanProvider` / `CSensorDataProvider`:
-`isValidTxSignalId`, `getExtendedId`, `g_CanAppMsg_MaxId`, `buildUSDTFrame`).
-`libCanPlugIn.so` (37 KB) only holds the catalogue **type** selector
-(`SET_AE_2010` / `SET_AE_2004`) it sends to the VuC, not the table. There is no
-plain-text catalogue file in the firmware; the "max 2048" for 1078 comes from
-this compiled table.
-
-## To restore the media track on 44.07 (remaining work)
-
-Find the **0x328 media layout for 44.07** (the ids, their widths, which one is
-the text) and update `cluster.c`'s media block + `cluster.h` doc. Two routes:
-
-1. **Live capture of ExportController building 0x328.** ExportController is the
-   authority (cluster.c's current ids came from its 42.01 tables). With a media
-   source active it builds the MATT media frame and the ids are its signal list.
-   On the bench, the periodic MATT build is `ECtl`/`CANE` (`buildSensorFwkList
-   ... with frame type = N`); the per-signal ids need a more verbose context or
-   reading ExportController's static tables. frame type 2 = media.
-2. **Static: dump SensorFramework's catalogue table.** From `getExtendedId` /
-   the `g_CanAppMsg` table, recover signalId -> frameId and per-signal width, then
-   list every signal on frame `0x328` (808) in order. Cross-check against 42.01
-   (where that list is 1069-1078) to confirm the method. REA/objdump on the build
-   VM; both binaries are at `~/validate` / `~/ec` there.
-
-A cheap discriminator while probing: send a deliberately oversized value and read
-`SensorFmk: error on USDT signal: <id> has value: <v>, higher than max allowed
-<max>` to learn each id's width; the text field is the byte-string one that
-accepts a long payload. The media block keeps its 42.01 *shape* (type-source,
-small fields, two 16-bit track fields, then the text), which helps recognise it.
+Built from `dbusmon/wire.c` on the build VM (`peti@192.168.100.30`,
+`arm-linux-gnueabihf-gcc -static`), pushed to the NAC `/tmp` via `base64`:
+`sigtest` (connect + a(iiay) sanity), `senum` (getCanVersion / getSensorList),
+`sweep` / `wprobe` / `tprobe` (id validity and width/type), `mshift` (shifted
+media frame), `gsig` (read-only getSignals - note: TX signals are not readable).
+Catalogue parsers `cat4.py` / `cat5.py` and the GDBus validator `gval.py`
+(needs `python3-gi`). `/tmp` is wiped by any reboot.
 
 ## Bench hygiene
 
-- `nac-appserver` was stopped for the clean test. `start.d/60-appserver.sh`
-  restarts it at the next boot; to restore now, re-run it (it backgrounds the
-  binary). It is **not** a supervised loop, so a kill stays dead until reboot.
-- `/tmp` probes (`sigtest`, `senum`, `sweep`, `mprobe`) are wiped by any reboot.
-- DLT reads need the loopback firewall rules for 3490 (ANDROID_AUTO.md "Reading
-  the logs"); each run here opened and closed them.
-- `cluster.c` still churns SensorFramework peer sockets while `setSignals` keeps
-  failing (reconnect-on-error every 2 s). A back-off belongs there regardless of
-  the remap; the socket pool itself (~34-42 `/tmp/ovip-SensorServer*`) was never
-  the real problem.
+The fixed `nac-appserver` (version `04acc1e`) is deployed and running on the
+bench. `start.d/60-appserver.sh` restarts it at boot; it is not a supervised
+loop, so a manual kill stays dead until reboot or a re-run. DLT reads here opened
+and closed the loopback 3490 rules each time.
