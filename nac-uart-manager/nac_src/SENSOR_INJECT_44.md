@@ -31,6 +31,13 @@ confirmed on the bench; default 0 keeps the original ids. If a firmware's track
 is still rejected, the sender backs off instead of churning, and nav keeps
 working.
 
+The correct ids are necessary but not sufficient: SensorFramework only emits the
+media frame on CAN when the **vehicle is coded for it** (telecoding
+`TYPE_EXP_MEDIA_CAN`, zone 2104 / `Telecoding_Fct_AUDIO`). With it disabled,
+`setSignals` is accepted but nothing reaches the cluster. See "The telecoding
+gate" below. Confirmed end to end on the bench (44.07.05.22): with the coding on,
+an injected title (`CLAUDE LIVE 0847` at base 1084) showed on the MATT.
+
 ## Why the first diagnosis ("44.07 gate") was wrong
 
 The first probe built the `a(iiay)` body writing the inner byte-array length
@@ -88,6 +95,54 @@ shift, not a gate.
 The unit tests (`test_cluster.c`) run with offset 0, so they still assert the
 original 42.01 ids.
 
+## Firmware coverage (checked)
+
+The 0x169/0x229/0x328 catalogue blocks were parsed in four `SensorFramework`
+images. Within each family the record array is **byte-identical** (42.01 ==
+42.03, sha `862d32e5...`; 44.07.05.22 == 44.07.33.32, sha `48b2084d...`), so
+`getCanVersion` - and therefore the offset - is constant within a family.
+
+| firmware | 0x328 media block | offset | getCanVersion |
+|----------|-------------------|--------|---------------|
+| 42.01.72.32 | 1055,1065,1069,1079,1080 | 0 | default (!= 2) |
+| 42.03.31.32 | identical to 42.01 | 0 | default (!= 2) |
+| 44.07.05.22 | 1070,1080,1084,1094,1095 | +15 | 2 (live) |
+| 44.07.33.32 | identical to 44.07.05.22 | +15 | 2 (same catalogue) |
+
+So **42.03.31.32 and 44.07.33.32 need no new `offset_for_can_version()` case** -
+each maps onto an existing family, and the existing `case 2 -> 15` / default 0
+already covers them.
+
+## The telecoding gate (must be coded in the vehicle)
+
+`setSignals` returning rc 0 only means SensorFramework accepted the value;
+whether the media frame is actually put on CAN to the cluster is gated by
+vehicle coding. Three telecoding functions in group `Telecoding_Fct_AUDIO`
+(zone 2104) govern it, and SensorFramework's own ExportComponent reads them
+(`ssw_ExpComp*`, `GetAudioExportFrame`, `setAudExportId`) - so a direct
+`setSignals` injection is subject to the gate exactly as the stock
+`ExportController` (the setSignals client that normally feeds the cluster) is:
+
+| telecoding function | ERG registry | id | default |
+|---------------------|--------------|-----|---------|
+| TYPE_EXP_MEDIA_CAN  | ERG_OVIP_BTEL_TYPE_EXP_MEDIA_CAN_000  | 0x01008495 | 00 |
+| TYPE_EXPORT_MEDIA   | ERG_OVIP_BTEL_TYPE_EXPORT_MEDIA_000   | 0x01008494 | 00 |
+| OPTION_EXPORT_MEDIA | ERG_OVIP_BTEL_OPTION_EXPORT_MEDIA_000 | -          | 00 |
+
+These are **per-vehicle coding, identical across all four firmware images**, so
+they are set with a diagnostic/coding tool, not by nac-appserver, and are not a
+firmware-version difference.
+
+**Confirmed on the bench (44.07.05.22):** with `TYPE_EXP_MEDIA_CAN` at a disabled
+value the injected title was accepted but never shown; after it was coded to an
+enabled value (the bench value was changed `2 -> 1`), an injected title at base
+1084 appeared on the MATT. The DLT line `Cluster display is not supported in car`
+was this gate being off, not a missing cluster.
+
+Exact enum semantics of the three keys are **ELLENŐRIZENDŐ**: `TYPE_EXP_MEDIA_CAN`
+= 1 enables CAN export; the roles of `TYPE_EXPORT_MEDIA` and `OPTION_EXPORT_MEDIA`
+(and the meaning of value 2) are still being confirmed on the bench.
+
 ## Deriving the offset for a NEW firmware
 
 When the MATT track stops working after a firmware update, the log shows
@@ -110,6 +165,14 @@ When the MATT track stops working after a firmware update, the log shows
    `case <catalogVersion>: return <offset>;` and rebuild
    (`tools/build_nac.py`), which reruns the tests.
 
+Steps 1-2 need only the firmware image, not a live NAC: parse the extracted
+`usr/bin/SensorFramework` straight off disk (the scratchpad `cat_fw.py` /
+`arr.py` do exactly this, comparing the 0x229/0x328 blocks and the record-array
+hash against a known-good image). A byte-identical array means the same offset
+and the same `getCanVersion`, so no new case is needed - that is how 42.03.31.32
+and 44.07.33.32 were cleared. To then see the track on the cluster, the telecoding
+gate must be on (see "The telecoding gate").
+
 Verbose SensorFramework logging (for step 2/3 cross-checks) needs the loopback
 firewall for port 3490 (ANDROID_AUTO.md "Reading the logs") and
 `dlt-control -a Sens -c Sens -l 5 127.0.0.1`; set it back to `255` and close the
@@ -119,17 +182,20 @@ which maps a signal id to its (internal) frame.
 
 ## Still to verify (ELLENŐRIZENDŐ)
 
-- **In a car.** This bench has no instrument cluster (`NavA` logs
-  `Cluster display is not supported in car`) and no active audio source, so the
-  track cannot be seen here. `setSignals` acceptance (rc 0 at base 1084) is
-  confirmed; that the MATT actually shows the Android Auto title must be checked
-  on a car that has the cluster coded.
-- **42.01's `getCanVersion`.** Assumed `!= 2` (so 42.01 keeps offset 0). Not
-  re-checked on live 42.01 hardware; if a 42.01 unit ever reports version 2, add
-  an explicit `case` for it. Read `having can catalog version` from its boot log
-  to confirm.
+- **Telecoding enum semantics.** `TYPE_EXP_MEDIA_CAN = 1` enables CAN export
+  (confirmed). The roles of `TYPE_EXPORT_MEDIA` and `OPTION_EXPORT_MEDIA`, and
+  what value `2` meant, are still being confirmed on the bench.
+- **42.01's `getCanVersion`.** Assumed `!= 2` (so 42.01/42.03 keep offset 0).
+  The 42.x catalogue differs from 44.07's and is byte-identical between 42.01 and
+  42.03, so both behave the same; the literal version number was not read off a
+  live 42.x unit (`SensorFramework` carries only `.dynsym`, and no ARM decompiler
+  was available here). If a 42.x unit ever reports version 2, add an explicit
+  `case` for it - read `having can catalog version` from its boot log.
 - **Zoom (0x229) shift** is taken from the catalogue comparison (+15, same as
-  media); only the media frame was probed live for acceptance.
+  media); only the media frame was probed live for acceptance and display.
+
+Resolved since the first draft: the MATT display **is** verifiable on this bench
+- the injected title shows once the telecoding gate is on (see above).
 
 ## Tools / artifacts (session scratchpad, not in the repo)
 
