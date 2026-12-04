@@ -158,10 +158,13 @@ When the MATT track stops working after a firmware update, the log shows
    model still holds. (Scanner: scratchpad `cat5.py` in the session that did this;
    the records are `<H ?><H ?><H bitpos|width><H signalId><I ptr>` grouped by
    `CANid`.)
-3. **Confirm on the NAC** with a shifted-frame probe: send the media frame at
-   `1069 + offset`; expect `setSignals` rc 0 (rejected at the wrong base). The
-   `mshift` probe in the session scratchpad does exactly this
-   (`/tmp/mshift <base>`), built from `dbusmon/wire.c`.
+3. **Confirm on the NAC** with the `nac-clustertest` tool (manager task "Send a
+   test track to the cluster"): `nac-clustertest --offset <offset> --text "..."`
+   sends the media frame at `1069 + offset` and prints ACCEPTED / rejected (it is
+   rejected at the wrong base). Step the offset until it is ACCEPTED and the text
+   appears on the MATT; that offset is the one to add below. The tool reuses the
+   appserver's own frame (`cluster_test_inject` in cluster.c), so what it shows
+   matches the live Android Auto track.
 4. **Add one case** to `offset_for_can_version()`:
    `case <catalogVersion>: return <offset>;` and rebuild
    (`tools/build_nac.py`), which reruns the tests.
