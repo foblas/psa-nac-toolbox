@@ -170,6 +170,45 @@ the USB manager (`Protocol AOAA : 2`), but `AndroidAutoApp` refuses it:
 OTG port, USB1 (`ci_hdrc.0`, bus 1), which has nothing on the bench. The icon
 stays grey; use wireless AA (`AA_WIRELESS.md`) on the bench.
 
+## The option: FULLSCREEN in etc/aafs.conf
+
+Tasks → Custom → Android Auto full screen (install / settings / remove), or
+the switch on the NAC settings page. Like wireless AA: switched on, it is
+applied at every boot; switched off, everything is undone and the NAC is
+back to its factory window. Nothing on the root filesystem changes: all of
+it lives in `/run` and memory.
+
+- `bin/libnac-aafs.so` (source `aafs/aafs.c`): preloaded into
+  `AndroidAutoApp` through `/run/systemd/system/ovip-sys-connsrv-androidauto.service.d/50-aafs.conf`.
+  `libAAutoHMILib.so.1` is one of the app's `DT_NEEDED` libraries, so it is
+  mapped when the library's constructor runs, before `main()`: the
+  constructor finds `AAutoHMIUIFwkAdaptor::getVisibleArea` with `dlsym`
+  (no fixed address) and writes the Test 1 patch at +0xa0, only if the cap
+  word at +0x84 and the 7 words at +0xa0 are 42.01.72.32's. No race with
+  the app's first read. One line per start in `/tmp/nac-aafs.log`
+  (`pid=<pid> patched|already|mismatch|nosymbol|mprotect <address>`).
+- `start.d/64-aafs.sh`: `start.sh` runs after `unfocussed.target`, when
+  `AndroidAutoApp` already runs, so switching on (at boot too) means: check
+  the SHA-256 of `libAAutoHMILib.so.1.0.0`; copy `/home/root` to
+  `/run/nac-aafs/home` with the Test 3 cfg and bind-mount it over
+  `/home/root`; write the drop-in; restart `AndroidAutoApp`, then
+  `bluetooth.service` (stuck otherwise), then `oip-pi-androidauto.service`
+  (touches right). Then the app must stay up patched for 20 s, or all of it
+  is undone and the library's SHA-256 written to `etc/aafs.failed` (the
+  manager's apply deletes it to retry). Switching off: drop-in out,
+  `umount -l /home/root`, the same three restarts, only if anything was on.
+  Nothing restarts when the NAC already runs as the settings ask.
+- `64-aafs.sh`, `65-aanav.sh` and `66-aawifi.sh` restart the same services
+  and `start.sh` starts them all at once: each takes `/run/nac-aa.lock`
+  (`flock`, up to 300 s) first. 66 starts its daemon without the lock's fd.
+
+Bench (2026-12-09): off cleaned up the hand-made setup; on: patched, cfg
+mounted, a second run restarted nothing; after a clean reboot it came on by
+itself (AndroidAutoApp restarted 54 s after start, Bluetooth, the AA
+service, then 65's hook) with full screen and taps right; off again left no
+mount, no drop-in and no library in the app. Not on the bench: the
+manager's Tasks (files copied by hand over SSH) and a USB-stick install.
+
 ## Still to do
 
 1. Touch under the side columns (x < 320, x > 1600): the columns still take
@@ -177,16 +216,6 @@ stays grey; use wireless AA (`AA_WIRELESS.md`) on the bench.
 2. The side columns: moved off-screen while AA is in front (resizing them
    breaks input or spins the CPU, per the issue), and a way to reach
    notifications/settings/A/C (hard keys, AA's exit, an edge swipe).
-3. Persistent, as an option like wireless AA (`66-aawifi.sh`,
-   `etc/aawifi.conf`, Tasks install / settings / remove): switched on, it is
-   applied at every boot; switched off, everything is undone and the NAC is
-   back to its factory state (nothing on the root filesystem changes, all of
-   it lives in `/run` and memory). A `start.d` script / setting that bind-mounts the cfg and
-   patches getVisibleArea before `AndroidAutoApp` reads the area (checking
-   the library hash first), without leaving Bluetooth stuck. Probably a
-   `/run` drop-in for `ovip-sys-connsrv-androidauto.service` plus one
-   restart, or doing it before the unit starts at boot. Then (re)start
-   `oip-pi-androidauto.service`, so its surface is 1920x1080 and touches
-   are right.
-4. Check: priority screens (reverse camera, calls, climate pop-ups),
-   decoder load at 1080p, reconnects.
+3. Check: priority screens (reverse camera, calls, climate pop-ups),
+   decoder load at 1080p, reconnects, and that the boot's Bluetooth restart
+   doesn't bother a phone call or a wireless AA phone.
