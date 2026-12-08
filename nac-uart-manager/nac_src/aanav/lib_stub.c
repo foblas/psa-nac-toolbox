@@ -43,6 +43,8 @@ STUB(__errno_location)
 STUB(ioctl)
 STUB(lseek)
 STUB(sleep)
+/* also for libnac-aafs.so (aafs/aafs.c) */
+STUB(getpid)
 #endif
 
 #ifdef STUB_LIBDL

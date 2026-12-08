@@ -36,8 +36,14 @@ F=$D/50-aanav.conf
 STATE=/tmp/nac-aanav.state
 PROC=/proc
 SETTLE=20   # seconds the service must stay up with the hook
+LOCK=/run/nac-aa.lock   # shared with 64-aafs.sh and 66-aawifi.sh: they restart the same services
 
 state() { echo "$*" > "$STATE"; echo "$*"; }
+
+if [ -d "${LOCK%/*}" ]; then   # a failed redirection would end the script
+    exec 9> "$LOCK"
+    flock -w 300 9 || echo "waited 300 s for $LOCK, going on"
+fi
 
 # KEY=0|1 without sourcing the file (a broken file must not stop us); the last one wins
 setting() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([01]\).*/\1/p" "${2:-$C}" 2>/dev/null | tail -n 1; }

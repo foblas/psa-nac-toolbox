@@ -22,6 +22,8 @@ from nac_manager.actions.aanav import SETTING_PARAMS as AANAV_PARAMS
 from nac_manager.actions.aanav import load_settings_values as load_aanav_values
 from nac_manager.actions.aawifi import SETTING_PARAMS as AAWIFI_PARAMS
 from nac_manager.actions.aawifi import load_settings_values as load_aawifi_values
+from nac_manager.actions.aafs import SETTING_PARAMS as AAFS_PARAMS
+from nac_manager.actions.aafs import load_settings_values as load_aafs_values
 from nac_manager.actions.appserver import INSTALL_PARAMS as APPSERVER_INSTALL_PARAMS
 from nac_manager.actions.appserver import REMOVE_PARAMS as APPSERVER_REMOVE_PARAMS
 from nac_manager.actions.appserver import ELM327_PARAMS, load_elm327_values
@@ -506,6 +508,49 @@ TASKS: list[Task] = [
         params=[ActionParam("keep_settings", "Keep the settings file and the hotspot key", type="bool",
                             required=False, default=True)],
         steps=[TaskStep("aawifi_remove", "Switch off and delete",
+                        params=lambda v: {"keep_settings": v.get("keep_settings", True)})],
+    ),
+    Task(
+        id="aafs_install",
+        name="Android Auto full screen: install",
+        category="Custom",
+        description=(
+            "Shows Android Auto across the whole 1920x720 screen instead of a 1200-wide window "
+            "(see nac_src/AA_FULLSCREEN.md; firmware 42.01.72.32 only). Copies libnac-aafs.so (patches "
+            "AndroidAutoApp's visible area as it starts) and the start-up script 64-aafs.sh, and writes "
+            "the default settings (off) if there are none. Switch it on in the settings. When on: at "
+            "every boot a copy of /home/root with a 1080p video cfg is mounted over it from /run, the "
+            "library is loaded into AndroidAutoApp, and AndroidAutoApp, Bluetooth and the Android Auto "
+            "service are restarted once. Switched off, all of it is undone: the factory window again. "
+            "Nothing on the root filesystem changes. Needs SSH."
+        ),
+        steps=[TaskStep("aafs_install", "Install and apply")],
+    ),
+    Task(
+        id="aafs_settings",
+        name="Android Auto full screen: settings",
+        category="Custom",
+        description=(
+            "Switch Android Auto full screen on or off: writes /Data/mnt-wt/custom/etc/aafs.conf and "
+            "applies it. Switching restarts AndroidAutoApp, Bluetooth and the Android Auto service "
+            "(a connected phone reconnects); saving without a change restarts nothing. Saving also "
+            "retries a library build that was undone after AndroidAutoApp failed with it. The form "
+            "is filled from the NAC's settings."
+        ),
+        params=list(AAFS_PARAMS),
+        load_values=load_aafs_values,
+        steps=[TaskStep("aafs_settings", "Write the settings and apply",
+                        params=lambda v: {p.name: v[p.name] for p in AAFS_PARAMS})],
+    ),
+    Task(
+        id="aafs_remove",
+        name="Android Auto full screen: remove",
+        category="Custom",
+        description=("Switch Android Auto full screen off (back to the factory window) and delete its "
+                     "files."),
+        params=[ActionParam("keep_settings", "Keep the settings file", type="bool", required=False,
+                            default=True)],
+        steps=[TaskStep("aafs_remove", "Switch off and delete",
                         params=lambda v: {"keep_settings": v.get("keep_settings", True)})],
     ),
     Task(

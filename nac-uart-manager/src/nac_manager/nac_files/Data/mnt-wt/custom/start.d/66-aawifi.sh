@@ -59,6 +59,13 @@ PORT=$(setting PORT); PORT=${PORT:-5288}
 mkdir -p "$R"
 chmod 700 "$R"
 
+# 64-aafs.sh and 65-aanav.sh restart the same services (Bluetooth, Android Auto)
+LOCK=/run/nac-aa.lock
+if [ -d "${LOCK%/*}" ]; then   # a failed redirection would end the script
+    exec 9> "$LOCK"
+    flock -w 300 9 || echo "waited 300 s for $LOCK, going on"
+fi
+
 stop_daemon() {
     p=$(supervisor_pid)
     [ -n "$p" ] && kill "$p" 2>/dev/null
@@ -149,7 +156,7 @@ while :; do
     [ \$(wc -c < $LOG) -gt 1048576 ] && : > $LOG
     $BIN/nac-aawifi daemon $C >> $LOG 2>&1
     sleep 5
-done" > /dev/null 2>&1 < /dev/null &
+done" > /dev/null 2>&1 < /dev/null 9>&- &   # without the lock's fd: it would hold the lock forever
 sleep 1
 state "on: MIP port served, daemon $(pidof nac-aawifi), log $LOG"
 exit 0

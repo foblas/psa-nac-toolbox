@@ -56,10 +56,12 @@ APPS: dict[str, list[str]] = {
     # "aanav" (one app per file): a stick install needs the aanav package too
     "aawifi": ["bin/libnac-aawifi.so", "bin/nac-aawifi", "bin/aawifi-helper.sh", "start.d/66-aawifi.sh",
                "etc/aawifi.conf", "share/aawifi/settings"],
+    "aafs": ["bin/libnac-aafs.so", "start.d/64-aafs.sh", "etc/aafs.conf", "share/aafs/settings"],
 }
 APP_NAMES = {
     "aanav": "Android Auto turns",
     "aawifi": "Wireless Android Auto",
+    "aafs": "Android Auto full screen",
     "appserver": "App service",
     "topswipe": "Swipe volume",
     "usbupdate": "USB updater",
