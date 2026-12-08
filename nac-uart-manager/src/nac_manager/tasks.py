@@ -521,7 +521,10 @@ TASKS: list[Task] = [
             "the default settings (off) if there are none. Switch it on in the settings. When on: at "
             "every boot a copy of /home/root with a 1080p video cfg is mounted over it from /run, the "
             "library is loaded into AndroidAutoApp, and AndroidAutoApp, Bluetooth and the Android Auto "
-            "service are restarted once. Switched off, all of it is undone: the factory window again. "
+            "service are restarted once. With HIDE_COLUMNS (on by default) the two side columns move "
+            "off the screen while Android Auto is in front (copies of their QML mounted from /run, "
+            "their process restarted once), so the edges belong to Android Auto. Switched off, all "
+            "of it is undone: the factory window again. "
             "Nothing on the root filesystem changes. Needs SSH."
         ),
         steps=[TaskStep("aafs_install", "Install and apply")],
@@ -531,7 +534,8 @@ TASKS: list[Task] = [
         name="Android Auto full screen: settings",
         category="Custom",
         description=(
-            "Switch Android Auto full screen on or off: writes /Data/mnt-wt/custom/etc/aafs.conf and "
+            "Switch Android Auto full screen on or off, and whether the side columns move away while "
+            "Android Auto is in front: writes /Data/mnt-wt/custom/etc/aafs.conf and "
             "applies it. Switching restarts AndroidAutoApp, Bluetooth and the Android Auto service "
             "(a connected phone reconnects); saving without a change restarts nothing. Saving also "
             "retries a library build that was undone after AndroidAutoApp failed with it. The form "

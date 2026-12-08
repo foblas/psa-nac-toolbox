@@ -29,12 +29,17 @@ FAILED = f"{CUSTOM}/etc/aafs.failed"
 DESCRIPTION = f"{CUSTOM}/share/aafs/settings"
 DROPIN = "/run/systemd/system/ovip-sys-connsrv-androidauto.service.d/50-aafs.conf"
 HOME = "/home/root"
+COLUMNS_QML = ("/media/datastore/ui/HMIApplications/UIFramework/UIFwkApplications/HMIInternalApplication/qml/"
+               "StatusBar/LWHDScreenUILogicZ5.qml",
+               "/media/datastore/ui/HMIApplications/UIFramework/UIFwkApplications/HMIInternalApplication/qml/"
+               "StatusBar/RWHDScreenUILogicZ5.qml")
 STATE = "/tmp/nac-aafs.state"
 LOG = "/tmp/nac-aafs.log"
 START_LOG = "/tmp/nac-custom/64-aafs.log"
 
 HELP = {
     "FULLSCREEN": "1 = Android Auto on the whole screen (switching restarts AndroidAutoApp and Bluetooth)",
+    "HIDE_COLUMNS": "1 = the side columns move away while Android Auto is in front (with FULLSCREEN=1)",
 }
 KEYS = tuple(HELP)
 
@@ -42,9 +47,10 @@ KEYS = tuple(HELP)
 @dataclass
 class AafsSettings:
     FULLSCREEN: int = 0
+    HIDE_COLUMNS: int = 1
 
     def errors(self) -> dict[str, str]:
-        return {} if self.FULLSCREEN in (0, 1) else {"FULLSCREEN": "0 or 1"}
+        return {key: "0 or 1" for key in KEYS if getattr(self, key) not in (0, 1)}
 
 
 def render_conf(s: AafsSettings) -> bytes:
@@ -69,8 +75,8 @@ def parse_conf(text: str) -> AafsSettings:
         if line.startswith("#") or "=" not in line:
             continue
         key, value = (x.strip() for x in line.split("=", 1))
-        if key == "FULLSCREEN" and value[:1] in ("0", "1"):
-            s.FULLSCREEN = int(value[0])
+        if key in KEYS and value[:1] in ("0", "1"):
+            setattr(s, key, int(value[0]))
     return s
 
 
@@ -81,12 +87,13 @@ class AafsStatus:
     mounted: bool = False     # the cfg is mounted over /home/root
     dropin: bool = False      # AndroidAutoApp's drop-in is there
     patched_pid: str = ""     # AndroidAutoApp's pid, if the library reported it patched
+    columns: bool = False     # both side columns' copies are mounted
     failed: bool = False
     state: str = ""
 
     @property
     def anything_on(self) -> bool:
-        return self.mounted or self.dropin or bool(self.patched_pid)
+        return self.mounted or self.dropin or bool(self.patched_pid) or self.columns
 
 
 # --- commands run on the NAC ---------------------------------------------------------
@@ -109,6 +116,9 @@ def status_command() -> str:
             f"[ -f {shell_quote(FAILED)} ] && echo AF_FAILED; "
             f"[ -f {shell_quote(DROPIN)} ] && echo AF_DROPIN; "
             f"grep -q ' {HOME} ' /proc/mounts && echo AF_MOUNTED; "
+            # /proc/mounts has the real path (/media is a link)
+            f'grep -qF " $(readlink -f {COLUMNS_QML[0]})" /proc/mounts && '
+            f'grep -qF " $(readlink -f {COLUMNS_QML[1]})" /proc/mounts && echo AF_COLUMNS; '
             "p=$(pidof AndroidAutoApp | cut -d' ' -f1); "
             f'[ -n "$p" ] && grep -q libnac-aafs /proc/$p/maps 2>/dev/null && '
             f'grep -qE "^pid=$p (patched|already) " {shell_quote(LOG)} 2>/dev/null && echo "AF_PATCHED=$p"; '
@@ -118,7 +128,7 @@ def status_command() -> str:
 def parse_status(output: str) -> AafsStatus:
     st = AafsStatus()
     flags = {"AF_INSTALLED": "installed", "AF_SCRIPT": "script", "AF_FAILED": "failed",
-             "AF_DROPIN": "dropin", "AF_MOUNTED": "mounted"}
+             "AF_DROPIN": "dropin", "AF_MOUNTED": "mounted", "AF_COLUMNS": "columns"}
     for line in output.splitlines():
         line = line.strip()
         if line in flags:

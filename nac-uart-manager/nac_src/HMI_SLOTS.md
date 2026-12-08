@@ -98,9 +98,13 @@ unit `ovip-sys-hmi-uifwkappprocess.service`):
   ECarouselApplications>`. Carousel app names: `CLIMATE`, `DRIVE`,
   `INTERNET`, `MEDIA`, `NAVIGATION`, `PHONE`, `RADIO`, `SETTINGS`,
   `VIDEOTV`. Also `STATUSBAR_LEFT`, `STATUSBAR_RIGHT`.
-- The panels' QML is compiled into that library (e.g.
-  `CLIMATE_0151SkinLogic`, `HMI_2121_BackgroundPanelLogic.qml`), so their
-  buttons can't be changed as files.
+- The panels' QML is **not** compiled into that library: it holds only the
+  paths. The columns themselves are plain files on the read-only datastore,
+  `/media/datastore/ui/HMIApplications/UIFramework/UIFwkApplications/HMIInternalApplication/qml/StatusBar/{L,R}WHDScreenUILogicZ5.qml`,
+  and can be replaced by bind-mounting a copy from `/run` and restarting
+  `ovip-sys-hmi-uifwkappprocess.service` (done for Android Auto full
+  screen, `AA_FULLSCREEN.md`, "The side columns"). The groups inside them
+  (climate, time, ...) come from group plugins.
 
 ### Ways to make them open other apps
 

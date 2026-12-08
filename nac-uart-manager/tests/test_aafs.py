@@ -33,6 +33,8 @@ def test_parse_conf_and_errors():
     assert af.parse_conf("FULLSCREEN=1\nFULLSCREEN=0  # off\n").FULLSCREEN == 0
     assert af.parse_conf("FULLSCREEN=yes\n") == af.AafsSettings()
     assert af.AafsSettings(FULLSCREEN=2).errors() == {"FULLSCREEN": "0 or 1"}
+    assert af.AafsSettings().HIDE_COLUMNS == 1
+    assert af.parse_conf("FULLSCREEN=1\nHIDE_COLUMNS=0\n") == af.AafsSettings(FULLSCREEN=1, HIDE_COLUMNS=0)
 
 
 # --- status and commands -------------------------------------------------------------------
@@ -43,6 +45,8 @@ def test_parse_status():
     assert st.anything_on and st.state == "on: x"
     st = af.parse_status("AF_INSTALLED\nAF_SCRIPT\nAF_STATE=off: FULLSCREEN=0\n")
     assert not st.anything_on
+    st = af.parse_status("AF_COLUMNS\n")
+    assert st.columns and st.anything_on
 
 
 def test_commands():
@@ -72,7 +76,7 @@ def test_settings_description():
                     "apply": "restart start.d/64-aafs.sh"}
     assert af.CONF.endswith("/" + head["file"]) and af.START.endswith(head["apply"].split()[1])
     rows = [line.split(None, 4) for line in lines if "=" not in line]
-    assert [r[:4] for r in rows] == [["FULLSCREEN", "bool", "-", "0"]]
+    assert [r[:4] for r in rows] == [["FULLSCREEN", "bool", "-", "0"], ["HIDE_COLUMNS", "bool", "-", "1"]]
 
 
 def test_patch_words_agree():
@@ -143,6 +147,11 @@ class Nac:
         self.hmi = tmp / "libAAutoHMILib.so"
         self.hmi.write_bytes(b"\x7fELF hmi 42.01")
         self.conf = tmp / "aafs.conf"
+        self.qml = tmp / "qml"
+        self.qml.mkdir()
+        for name, body in (("LWHDScreenUILogicZ5.qml", "Item {\n    height: 720\n    width: 320\n}\n"),
+                           ("RWHDScreenUILogicZ5.qml", "Item {\n    width: 320\n    x: 1600\n}\n")):
+            (self.qml / name).write_text(body, newline="\n")
         self.state = tmp / "state"
         self.failed = tmp / "failed"
         self.dropin = tmp / "dropin" / "50-aafs.conf"
@@ -150,6 +159,9 @@ class Nac:
         sha = hashlib.sha256(self.hmi.read_bytes()).hexdigest()
         script = rf.read(af.START).decode()
         script = re.sub(r"(?m)^HMI_SHA=[0-9a-f]{64}", f"HMI_SHA={sha}", script)
+        for side in ("L", "R"):
+            qsha = hashlib.sha256((self.qml / f"{side}WHDScreenUILogicZ5.qml").read_bytes()).hexdigest()
+            script = re.sub(rf"(?m)^Q{side}_SHA=[0-9a-f]{{64}}", f"Q{side}_SHA={qsha}", script)
         for old, new in (("C=/Data/mnt-wt/custom/etc/aafs.conf", f"C={p(self.conf)}"),
                          ("L=/Data/mnt-wt/custom/bin/libnac-aafs.so", f"L={p(self.lib)}"),
                          ("FAILED=/Data/mnt-wt/custom/etc/aafs.failed", f"FAILED={p(self.failed)}"),
@@ -160,7 +172,9 @@ class Nac:
                          ("STATE=/tmp/nac-aafs.state", f"STATE={p(self.state)}"),
                          ("LOG=/tmp/nac-aafs.log", f"LOG={p(tmp / 'log')}"),
                          ("LOCK=/run/nac-aa.lock", f"LOCK={p(tmp / 'lock')}"),
-                         ("PROC=/proc", f"PROC={p(tmp / 'proc')}")):
+                         ("PROC=/proc", f"PROC={p(tmp / 'proc')}"),
+                         ("QD=/media/datastore/ui/HMIApplications/UIFramework/UIFwkApplications/"
+                          "HMIInternalApplication/qml/StatusBar", f"QD={p(self.qml)}")):
             assert script.count(old) == 1, f"the script's paths changed: update the test ({old})"
             script = script.replace(old, new)
         self.script = script
@@ -168,7 +182,10 @@ class Nac:
 
     def run(self) -> subprocess.CompletedProcess:
         (self.t / "calls").write_text("")
-        return subprocess.run([SH, "-c", self.script], capture_output=True, text=True, env=self.env)
+        # from a file: Windows mangles quotes in a long "sh -c" argument
+        f = self.t / "64-aafs.sh"
+        f.write_text(self.script, newline="\n")
+        return subprocess.run([SH, f.as_posix()], capture_output=True, text=True, env=self.env)
 
     def calls(self) -> list[str]:
         return (self.t / "calls").read_text().splitlines()
@@ -179,8 +196,14 @@ class Nac:
     def mounted(self) -> bool:
         return f" {self.home.as_posix()} " in (self.t / "proc" / "mounts").read_text()
 
+    def columns(self) -> int:
+        text = (self.t / "proc" / "mounts").read_text()
+        return sum(f" {(self.qml / n).as_posix()} " in text
+                   for n in ("LWHDScreenUILogicZ5.qml", "RWHDScreenUILogicZ5.qml"))
+
 
 ALL_THREE = ["ovip-sys-connsrv-androidauto.service", "bluetooth.service", "oip-pi-androidauto.service"]
+COLUMNS = "ovip-sys-hmi-uifwkappprocess.service"
 
 
 @needs_sh
@@ -198,8 +221,12 @@ def test_64_on_then_off(tmp_path):
     nac.conf.write_text("FULLSCREEN=1  # on\n")
     r = nac.run()
     assert r.returncode == 0, r.stdout + r.stderr
-    # the app first, then Bluetooth (stuck otherwise), then the projection service
-    assert nac.restarts() == ALL_THREE
+    # the app first, then Bluetooth (stuck otherwise), then the projection service, then the columns
+    assert nac.restarts() == ALL_THREE + [COLUMNS]
+    assert nac.columns() == 2
+    copy = (tmp_path / "run" / "qml" / "RWHDScreenUILogicZ5.qml").read_text()
+    assert copy.index("    width: 320\n") < copy.index('statusBarState === "SMALL"') < copy.index("    x: 1600")
+    assert copy.count("aafsHide") == 3
     assert nac.mounted() and nac.dropin.read_text() == f"[Service]\nEnvironment=LD_PRELOAD={nac.lib.as_posix()}\n"
     cfg = (tmp_path / "run" / "home" / "cfg").read_text()
     assert "videoResolution=1080p" in cfg and "screenHeight=1080" in cfg and "heigthMargin=360" in cfg
@@ -212,10 +239,36 @@ def test_64_on_then_off(tmp_path):
     nac.conf.write_text("FULLSCREEN=0\n")
     r = nac.run()
     assert r.returncode == 0, r.stdout + r.stderr
-    assert nac.restarts() == ALL_THREE and not nac.mounted() and not nac.dropin.exists()
+    assert nac.restarts() == ALL_THREE + [COLUMNS] and not nac.mounted() and not nac.dropin.exists()
+    assert nac.columns() == 0 and not (tmp_path / "run" / "qml").exists()
     assert not (tmp_path / "run" / "home").exists() and nac.state.read_text().startswith("off:")
     nac.run()
     assert nac.restarts() == []
+
+
+@needs_sh
+def test_64_side_columns_follow_their_setting(tmp_path):
+    nac = Nac(tmp_path)
+    nac.conf.write_text("FULLSCREEN=1\nHIDE_COLUMNS=0\n")
+    assert nac.run().returncode == 0
+    assert nac.restarts() == ALL_THREE and nac.columns() == 0
+    assert "side columns as they came" in nac.state.read_text()
+
+    nac.conf.write_text("FULLSCREEN=1\nHIDE_COLUMNS=1\n")  # only the columns' process restarts
+    assert nac.run().returncode == 0
+    assert nac.restarts() == [COLUMNS] and nac.columns() == 2
+    assert "side columns away" in nac.state.read_text()
+
+    nac.conf.write_text("FULLSCREEN=1\nHIDE_COLUMNS=0\n")
+    assert nac.run().returncode == 0
+    assert nac.restarts() == [COLUMNS] and nac.columns() == 0
+
+    # QML other than the one this was made for: left alone, the full screen still on
+    (nac.qml / "RWHDScreenUILogicZ5.qml").write_text("Item {\n    width: 320\n}\n", newline="\n")
+    nac.conf.write_text("FULLSCREEN=1\n")
+    assert nac.run().returncode == 0
+    assert nac.restarts() == [] and nac.columns() == 0
+    assert nac.state.read_text().startswith("on:") and "not the QML this was made for" in nac.state.read_text()
 
 
 @needs_sh
@@ -239,7 +292,8 @@ def test_64_undoes_a_build_that_does_not_patch(tmp_path):
     (tmp_path / "broken").write_text("")
     r = nac.run()
     assert r.returncode == 1
-    assert nac.restarts() == ALL_THREE + ALL_THREE  # on, then undone
+    assert nac.restarts() == ALL_THREE + ALL_THREE  # on, then undone (the columns never touched)
+    assert nac.columns() == 0
     assert not nac.mounted() and not nac.dropin.exists()
     assert nac.failed.read_text().strip() == hashlib.sha256(nac.lib.read_bytes()).hexdigest()
     assert "mismatch" in nac.state.read_text()
@@ -279,6 +333,8 @@ def test_settings_are_read_from_the_nac():
         def run(self, *a, **k):
             return CommandResult(command="", stdout=self.out, exit_code=0)
 
-    assert load_settings_values(Runner("AF_CONF\nFULLSCREEN=1\n"))[0] == {"fullscreen": True}
+    assert load_settings_values(Runner("AF_CONF\nFULLSCREEN=1\n"))[0] == {"fullscreen": True, "hide_columns": True}
+    assert load_settings_values(Runner("AF_CONF\nHIDE_COLUMNS=0\n"))[0] == {"fullscreen": False,
+                                                                          "hide_columns": False}
     values, note = load_settings_values(Runner("AF_NO_CONF\n"))
     assert values is None and "defaults" in note

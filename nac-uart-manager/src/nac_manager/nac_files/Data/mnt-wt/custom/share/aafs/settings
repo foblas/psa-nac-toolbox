@@ -13,3 +13,4 @@ file=etc/aafs.conf
 apply=restart start.d/64-aafs.sh
 # KEY        TYPE  RANGE  DEFAULT  LABEL
 FULLSCREEN   bool  -      0        "Android Auto on the whole screen (switching restarts Bluetooth)"
+HIDE_COLUMNS bool  -      1        "Side columns away while Android Auto is in front"

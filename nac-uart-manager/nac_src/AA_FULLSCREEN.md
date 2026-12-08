@@ -133,7 +133,7 @@ made no visible difference: the surface offset does the cropping. So on
 
 Left over: the side columns' icons (notifications top left, settings top
 right) are drawn on top of the picture, and their touch zones still take
-taps (edge taps opened climate and settings).
+taps (edge taps opened climate and settings). Solved by HIDE_COLUMNS (below).
 
 ### Touch: restart the projection service after the 1080p switch
 
@@ -209,13 +209,49 @@ service, then 65's hook) with full screen and taps right; off again left no
 mount, no drop-in and no library in the app. Not on the bench: the
 manager's Tasks (files copied by hand over SSH) and a USB-stick install.
 
+## The side columns: HIDE_COLUMNS
+
+The columns are drawn by `HMIInternalApplication`
+(`ovip-sys-hmi-uifwkappprocess.service`) from **plain QML files** on the
+read-only datastore, not from the library (it only holds their paths):
+`/media/datastore/ui/HMIApplications/UIFramework/UIFwkApplications/HMIInternalApplication/qml/StatusBar/`
+(`/media/datastore` links to `/mnt/mmc_ovip/media/datastore`, and
+`/proc/mounts` shows that real path). This car uses `LWHDScreenUILogicZ5.qml`
+and `RWHDScreenUILogicZ5.qml` (the `_DS` ones are for the DS universe; a
+logging copy of both showed only the Z5 one loaded).
+
+What says "Android Auto is in front" (logged from a copy of the right
+column, AA opened and left twice): `StatusLineApi.statusBarState` is
+`"SMALL"` and `StatusLineApi.isTimeGroupVisible` false while AA is in front,
+`"NORMAL"`/true on every other screen; the switch comes ~0.4 s before
+`screenManager`'s focus signals. Probably the same for CarPlay (the
+status-line code knows "offboard" devices in general): not tested.
+
+`HIDE_COLUMNS=1` (default, with `FULLSCREEN=1`): `64-aafs.sh` checks both
+files' SHA-256 (42.01.72.32), writes copies to `/run/nac-aafs/qml/` with
+three lines after `width: 320` in the root item:
+
+```qml
+property bool aafsHide: StatusLineApi.statusBarState === "SMALL"
+y: aafsHide ? ScreenInfo.height : 0
+opacity: aafsHide ? 0 : 1
+```
+
+bind-mounts them over the originals and restarts the columns' process
+(it reads the QML at start); it must stay up 10 s, or only the columns are
+undone. Moving them below the screen (not resizing: 0 px takes all input,
+1 px spins the process at ~375 % CPU, per the issue) takes their touch zones
+along, so the edges belong to Android Auto. On the bench (2026-12-09): both
+columns gone while AA is in front, edges reach AA, both back with every
+other screen; the process idles at 0 % CPU; switching `HIDE_COLUMNS` alone
+restarts only that process; after a clean reboot all of it came on by
+itself. Notifications, settings and A/C: leave Android Auto (its own exit,
+or any hard key) and the columns are back.
+
 ## Still to do
 
-1. Touch under the side columns (x < 320, x > 1600): the columns still take
-   those taps.
-2. The side columns: moved off-screen while AA is in front (resizing them
-   breaks input or spins the CPU, per the issue), and a way to reach
-   notifications/settings/A/C (hard keys, AA's exit, an edge swipe).
-3. Check: priority screens (reverse camera, calls, climate pop-ups),
+1. CarPlay with `HIDE_COLUMNS=1`: if its status line also goes `SMALL`, the
+   columns hide around CarPlay's window too (no iPhone on the bench).
+2. Check: priority screens (reverse camera, calls, climate pop-ups),
    decoder load at 1080p, reconnects, and that the boot's Bluetooth restart
    doesn't bother a phone call or a wireless AA phone.

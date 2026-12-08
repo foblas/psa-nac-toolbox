@@ -30,9 +30,10 @@ def _fail(journal: JournalEntry, start: float, error: str) -> JournalEntry:
 
 def _settings_from(kwargs: dict[str, Any]) -> af.AafsSettings:
     s = af.AafsSettings()
-    value = kwargs.get("fullscreen")
-    if value not in (None, ""):
-        s.FULLSCREEN = int(bool(value)) if isinstance(value, bool) else int(value)
+    for key in af.KEYS:
+        value = kwargs.get(key.lower())
+        if value not in (None, ""):
+            setattr(s, key, int(bool(value)) if isinstance(value, bool) else int(value))
     return s
 
 
@@ -41,12 +42,14 @@ def load_settings_values(runner: Any) -> tuple[dict[str, Any] | None, str]:
     s = af.parse_read_conf(r.stdout)
     if s is None:
         return None, f"{af.CONF} isn't on the NAC (full screen not installed?): showing the defaults"
-    return {"fullscreen": bool(s.FULLSCREEN)}, f"loaded from the NAC ({af.CONF})"
+    return ({"fullscreen": bool(s.FULLSCREEN), "hide_columns": bool(s.HIDE_COLUMNS)},
+            f"loaded from the NAC ({af.CONF})")
 
 
 def _describe(st: af.AafsStatus) -> str:
     if st.patched_pid and st.mounted:
-        return f"on: AndroidAutoApp (pid {st.patched_pid}) patched, the 1080p cfg mounted"
+        return (f"on: AndroidAutoApp (pid {st.patched_pid}) patched, the 1080p cfg mounted"
+                + ("; side columns away while Android Auto is in front" if st.columns else ""))
     return st.state or "off"
 
 
@@ -57,9 +60,11 @@ def _apply(runner: Any) -> af.AafsStatus:
 def _check_result(settings: af.AafsSettings | None, st: af.AafsStatus) -> str:
     """'' when the NAC is as the settings ask, else what isn't."""
     if settings and settings.FULLSCREEN:
-        if st.patched_pid and st.mounted and st.dropin:
-            return ""
-        return f"not on: {st.state}"
+        if not (st.patched_pid and st.mounted and st.dropin):
+            return f"not on: {st.state}"
+        if bool(settings.HIDE_COLUMNS) != st.columns:
+            return f"the side columns aren't as asked: {st.state}"
+        return ""
     if st.anything_on:
         return f"switched off, but something is still on: {st.state}"
     return ""
@@ -159,6 +164,8 @@ class InstallAafs(Action):
 
 SETTING_PARAMS = [
     ActionParam("fullscreen", f"FULLSCREEN: {af.HELP['FULLSCREEN']}", type="bool", required=False, default=False),
+    ActionParam("hide_columns", f"HIDE_COLUMNS: {af.HELP['HIDE_COLUMNS']}", type="bool", required=False,
+                default=True),
 ]
 
 
