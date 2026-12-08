@@ -273,8 +273,11 @@ static int in_service_text(const void *p)
     return a >= SERVICE_TEXT_START && a < SERVICE_TEXT_END;
 }
 
-/* NAC_AANAV_TOUCH: "<num>/<den>", both 1..16; anything else leaves touches alone */
+/* NAC_AANAV_TOUCH: "<num>/<den>", both 1..16; anything else leaves touches alone.
+ * Applied as a float (VFP): an integer division would pull libgcc's
+ * division-by-zero handler, which needs raise() from libc. */
 static int g_touch_num, g_touch_den;
+static float g_touch_factor;
 
 static int small_int(const char **p)
 {
@@ -300,6 +303,7 @@ static void parse_touch_scale(const char *s)
         return;
     g_touch_num = num;
     g_touch_den = den;
+    g_touch_factor = (float)num / (float)den;
 }
 
 static int my_setcallbacks(void *self, void *a1, void *table, void *c)
@@ -502,7 +506,7 @@ static const wl_fn *touch_orig(void *proxy)
 
 static int touch_scale(int v)
 {
-    return v * g_touch_num / g_touch_den; /* wl_fixed_t of 1920 px x 16: no overflow */
+    return (int)((float)v * g_touch_factor); /* wl_fixed_t (24.8): exact enough in a float */
 }
 
 static void my_touch_down(void *data, void *touch, unsigned serial, unsigned time, void *surface, int id, int x,
