@@ -177,7 +177,11 @@ stays grey; use wireless AA (`AA_WIRELESS.md`) on the bench.
 2. The side columns: moved off-screen while AA is in front (resizing them
    breaks input or spins the CPU, per the issue), and a way to reach
    notifications/settings/A/C (hard keys, AA's exit, an edge swipe).
-3. Persistent: a `start.d` script / setting that bind-mounts the cfg and
+3. Persistent, as an option like wireless AA (`66-aawifi.sh`,
+   `etc/aawifi.conf`, Tasks install / settings / remove): switched on, it is
+   applied at every boot; switched off, everything is undone and the NAC is
+   back to its factory state (nothing on the root filesystem changes, all of
+   it lives in `/run` and memory). A `start.d` script / setting that bind-mounts the cfg and
    patches getVisibleArea before `AndroidAutoApp` reads the area (checking
    the library hash first), without leaving Bluetooth stuck. Probably a
    `/run` drop-in for `ovip-sys-connsrv-androidauto.service` plus one
