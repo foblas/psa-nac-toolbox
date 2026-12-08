@@ -235,6 +235,22 @@ int main(void)
     cluster_read_map("/nonexistent", &map);
     CHECK(map.enabled && map.count == 4, "no file: the defaults");
 
+    /* the signal ID offset */
+    CHECK(cluster_offset("/nonexistent") == 0 && cluster_offset(NULL) == 0, "offset: no file: 0");
+    f = fopen(conf, "w");
+    fputs("CLUSTER=1\nCLUSTER_OFFSET=15   # 44.07\n", f);
+    fclose(f);
+    CHECK(cluster_offset(conf) == 15 && cluster_enabled(conf) == 1, "CLUSTER_OFFSET=15, CLUSTER still 1");
+    f = fopen(conf, "w");
+    fputs("CLUSTER_OFFSET=15\nCLUSTER_OFFSET=x\nCLUSTER_OFFSET=-1\nCLUSTER_OFFSET=201\nCLUSTER_OFFSET=\n", f);
+    fclose(f);
+    CHECK(cluster_offset(conf) == 15, "invalid values ignored, the last valid one wins");
+    f = fopen(conf, "w");
+    fputs("CLUSTER=1\n", f);
+    fclose(f);
+    CHECK(cluster_offset(conf) == 0, "no CLUSTER_OFFSET line: 0");
+    remove(conf);
+
     if (failures) {
         printf("%d cluster test(s) failed\n", failures);
         return 1;

@@ -711,6 +711,11 @@ and the table as one line ("ő>ö Ő>Ö ű>ü Ű>Ü"). Bench (route to Lámpagy�
 utca): "Kőér u" went out as "Köér u" (`4b c3 b6 c3 a9 72 20 75`) and the MATT
 showed "Köér u"; names without those letters were unchanged.
 
+**Signal ID offset** (`CLUSTER_OFFSET` in `etc/aanav.conf`, default 0): the
+firmware's CAN catalogue moves the street, zoom and media signal IDs (900 and
+up; nav 90-99 stays). 0 for 42.x, 15 for 44.07. Re-read when the file changes;
+the current frames go out again at the new IDs. See SENSOR_INJECT_44.md.
+
 **Roundabouts: the exit on the MATT** (`ID_EXPORT_NAV_ZOOM`, 2026-11-30).
 `0x169`'s pictogram 5 is only a circle. The MATT also takes the zoom variant
 of `0x229` (TYPE_INFONAV 01, "Export Z2 combine"), which the NAC's own

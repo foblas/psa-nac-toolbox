@@ -31,22 +31,11 @@ enum {
  * above CLUSTER_SIG_SHIFT_MIN up by a fixed amount, while the low nav block
  * (0x169, IDs 90-99) stays put. Confirmed: 44.07.05.22 shifts them by +15
  * (e.g. the media text 1078 -> 1093, the zoom type 946 -> 961). The offset is
- * chosen once at runtime from getCanVersion; a catalogue we don't recognise
- * keeps offset 0 (the original IDs) and media backs off if that is wrong, so
- * nav is never affected. To support a new firmware, read its catalogue version
- * and add a case to offset_for_can_version() -- derivation in
- * SENSOR_INJECT_44.md. */
+ * the CLUSTER_OFFSET setting (cluster_offset()), read again whenever the
+ * settings file changes; a wrong one makes media back off, so nav is never
+ * affected. How to find a new firmware's offset: SENSOR_INJECT_44.md. */
 #define CLUSTER_SIG_SHIFT_MIN 900
 static int g_sig_offset = 0;
-static int g_offset_known = 0;
-
-static int offset_for_can_version(uint32_t v)
-{
-    switch (v) {
-    case 2:  return 15;  /* NAC_SOC_SYS_44.07.05.22 (confirmed on the bench) */
-    default: return 0;   /* 42.01.72.32 and earlier: the IDs above, unshifted */
-    }
-}
 
 #define AUDIO_TYPE_MEDIA 2
 #define TYPE_INFONAV_ZOOM 0x01    /* "export Z2 combine" */
@@ -346,6 +335,24 @@ static const char *setting_value(const char *line, const char *key, char *value,
     return value;
 }
 
+int cluster_offset(const char *conf_path)
+{
+    FILE *f = conf_path && *conf_path ? fopen(conf_path, "r") : NULL;
+    char line[256], value[32];
+    int offset = 0;
+    while (f && fgets(line, sizeof line, f)) {
+        if (!setting_value(line, "CLUSTER_OFFSET", value, sizeof value) || !value[0])
+            continue;
+        char *end;
+        long v = strtol(value, &end, 10);
+        if (*end == 0 && v >= 0 && v <= CLUSTER_OFFSET_MAX)
+            offset = (int)v;
+    }
+    if (f)
+        fclose(f);
+    return offset;
+}
+
 void cluster_read_map(const char *conf_path, struct cluster_map *map)
 {
     static const struct { const char *from, *to; } defaults[] = CLUSTER_DEFAULT_MAP;
@@ -421,27 +428,6 @@ static uint32_t now_ms(void)
     return (uint32_t)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000u);
 }
 
-/* The CAN catalogue shifts some signal IDs between firmware versions
- * (SENSOR_INJECT_44.md). getCanVersion names the catalogue; map it to the
- * signal offset once, on the first peer connection. */
-static void detect_offset(void)
-{
-    struct dbus_message r;
-    memset(&r, 0, sizeof r);
-    if (dbus_call(&peer, NULL, "/com/contiautomotive/sensorserver",
-                  "com.contiautomotive.sensor.ISensorServer", "getCanVersion", NULL, NULL, &r) == 0) {
-        struct rd b = r.body;
-        uint32_t v = dbus_u32(&b);
-        if (!b.bad) {
-            g_sig_offset = offset_for_can_version(v);
-            g_offset_known = 1;
-            fprintf(stderr, "cluster: CAN catalogue version %u, signal ID offset +%d\n",
-                    v, g_sig_offset);
-        }
-        dbus_free(&r);
-    }
-}
-
 static int connect_sensor(void)
 {
     struct dbus_bus bus;
@@ -457,10 +443,7 @@ static int connect_sensor(void)
     const char *a = dbus_string(&reply.body);
     snprintf(address, sizeof address, "%s", a && !reply.body.bad ? a : "");
     dbus_free(&reply);
-    int opened = dbus_open_peer(&peer, address);
-    if (opened >= 0 && !g_offset_known)
-        detect_offset();  /* once, as soon as we have a live connection */
-    return opened;
+    return dbus_open_peer(&peer, address);
 }
 
 /* One setSignals call; on a failed connection, connects again once */
@@ -477,13 +460,11 @@ static int send_signals(const struct dbus_buffer *body)
     return -1;
 }
 
-/* Testing (nac-clustertest): one media frame at a manual offset, with an
- * arbitrary text, bypassing getCanVersion auto-detection. Setting
- * g_offset_known skips detect_offset() so the offset given is the one used. */
+/* Testing (nac-clustertest): one media frame at the offset given (not the
+ * CLUSTER_OFFSET setting), with an arbitrary text. */
 int cluster_test_inject(int offset, const char *text, size_t len)
 {
     g_sig_offset = offset;
-    g_offset_known = 1;
     if (connect_sensor() < 0)
         return -1;
     struct dbus_buffer body;
@@ -535,13 +516,17 @@ static int send_body(const struct cluster_state *s, int parts)
 /* Android Auto's track on the MATT: the media layout of 0x328 while Android
  * Auto is the source, each time the text changes. Away from Android Auto the
  * NAC's own export has the MATT, and the next time back is sent again. */
-static void media_step(int enabled, uint32_t now)
+static void media_step(int enabled, int resend, uint32_t now)
 {
     static int shown, failing, fails;
     static unsigned char last[CLUSTER_MEDIA_TEXT];
     static size_t last_len;
     static uint32_t retry_at;
     struct media_now m;
+    if (resend) {  /* the offset changed: send again now, at the new IDs */
+        shown = fails = 0;
+        retry_at = now;
+    }
     media_now(&m);
     if (!enabled || !m.android_auto) {
         if (shown)
@@ -594,17 +579,25 @@ static void *sender_thread(void *arg)
         uint32_t now = now_ms();
 
         struct stat st;
+        int resend = 0;
         if (stat(conf_file, &st) != 0)
             memset(&st, 0, sizeof st);
         if (enabled < 0 || st.st_mtime != seen.st_mtime || st.st_size != seen.st_size || st.st_ino != seen.st_ino) {
             int on = cluster_enabled(conf_file);
             if (on != enabled)
                 fprintf(stderr, "cluster: %s (%s)\n", on ? "on" : "off", conf_file);
+            int offset = cluster_offset(conf_file);
+            if (enabled < 0 || offset != g_sig_offset) {
+                fprintf(stderr, "cluster: signal ID offset +%d (CLUSTER_OFFSET)\n", offset);
+                g_sig_offset = offset;
+                resend = enabled >= 0;
+                info_valid = detail_valid = failing = 0;  /* the frames again, at the new IDs */
+            }
             enabled = on;
             cluster_read_map(conf_file, &map);
             seen = st;
         }
-        media_step(enabled, now);
+        media_step(enabled, resend, now);
 
         struct nav_state nav;
         char road[sizeof nav.road];

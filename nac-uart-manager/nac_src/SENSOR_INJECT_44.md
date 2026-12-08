@@ -24,12 +24,17 @@ signal id at or above ~900 moved up by +15** (media text `1078 -> 1093`, zoom
 type `946 -> 961`), while the low nav block (`0x169`, ids 90-99) stayed put.
 `cluster.c` sent the old 42.01 ids, which 44.07 rejects.
 
-Fixed in `cluster.c` by choosing a per-firmware signal-id **offset** at runtime
-from `getCanVersion` and adding it to every signal id `>= CLUSTER_SIG_SHIFT_MIN`
-(nav is below that, so it is untouched). 44.07 (`getCanVersion` == 2) -> +15,
-confirmed on the bench; default 0 keeps the original ids. If a firmware's track
-is still rejected, the sender backs off instead of churning, and nav keeps
-working.
+Fixed in `cluster.c` by a per-firmware signal-id **offset**, the
+`CLUSTER_OFFSET` setting in `etc/aanav.conf`, added to every signal id
+`>= CLUSTER_SIG_SHIFT_MIN` (nav is below that, so it is untouched). 44.07 needs
+`CLUSTER_OFFSET=15` (confirmed on the bench); the default 0 keeps the original
+42.x ids. If a firmware's track is still rejected, the sender backs off instead
+of churning, and nav keeps working.
+
+The offset is a setting, not detected: an earlier version mapped
+`getCanVersion` to it, but that number was only read on one firmware (44.07:
+2), 42.x's was assumed, and nothing ties the catalogue version to this shift.
+A setting can be fixed on the car without a rebuild.
 
 Confirmed end to end on the bench (44.07.05.22): an injected title at base 1084
 shows on the MATT - and **still shows after a clean reboot with
@@ -84,9 +89,12 @@ shift, not a gate.
 
 - `CLUSTER_SIG_SHIFT_MIN` (900): the id below which signals never move (the nav
   `0x169` block, 90-99).
-- `offset_for_can_version(getCanVersion)`: `2 -> 15` (44.07), default `0`.
-- `detect_offset()` runs once on the first peer connection (reads `getCanVersion`,
-  logs `cluster: CAN catalogue version N, signal ID offset +M`).
+- `cluster_offset()` reads `CLUSTER_OFFSET=N` (0..`CLUSTER_OFFSET_MAX`, missing
+  or invalid: 0) from `etc/aanav.conf`. The sender reads it again whenever the
+  file changes, logs `cluster: signal ID offset +N (CLUSTER_OFFSET)`, and resends
+  the current frames at the new ids - no restart. Set it from the manager
+  (Tasks > Android Auto turn-by-turn: settings), the NAC settings page
+  (Android Auto turns), or by hand.
 - `put_signal()` adds the offset to any id `>= CLUSTER_SIG_SHIFT_MIN`, so the
   street (943-945), zoom (946+) and media (1069-1078) blocks follow the catalogue
   while nav (90-99) does not.
@@ -102,18 +110,14 @@ original 42.01 ids.
 The 0x169/0x229/0x328 catalogue blocks were parsed in four `SensorFramework`
 images. Within each family the record array is **byte-identical** (42.01 ==
 42.03, sha `862d32e5...`; 44.07.05.22 == 44.07.33.32, sha `48b2084d...`), so
-`getCanVersion` - and therefore the offset - is constant within a family.
+the offset is constant within a family.
 
-| firmware | 0x328 media block | offset | getCanVersion |
-|----------|-------------------|--------|---------------|
-| 42.01.72.32 | 1055,1065,1069,1079,1080 | 0 | default (!= 2) |
-| 42.03.31.32 | identical to 42.01 | 0 | default (!= 2) |
-| 44.07.05.22 | 1070,1080,1084,1094,1095 | +15 | 2 (live) |
-| 44.07.33.32 | identical to 44.07.05.22 | +15 | 2 (same catalogue) |
-
-So **42.03.31.32 and 44.07.33.32 need no new `offset_for_can_version()` case** -
-each maps onto an existing family, and the existing `case 2 -> 15` / default 0
-already covers them.
+| firmware | 0x328 media block | CLUSTER_OFFSET |
+|----------|-------------------|----------------|
+| 42.01.72.32 | 1055,1065,1069,1079,1080 | 0 |
+| 42.03.31.32 | identical to 42.01 | 0 |
+| 44.07.05.22 | 1070,1080,1084,1094,1095 | 15 (bench) |
+| 44.07.33.32 | identical to 44.07.05.22 | 15 (same catalogue) |
 
 ## The telecoding media keys (do NOT gate the injection path)
 
@@ -147,34 +151,30 @@ since the CAN key does not gate our path, they are unlikely to.
 ## Deriving the offset for a NEW firmware
 
 When the MATT track stops working after a firmware update, the log shows
-`cluster: ... backing off` with the catalogue version. To add support:
+`cluster: ... backing off`. To find the new offset:
 
-1. **Read the new catalogue version** on the NAC (what `getCanVersion` returns):
-   it is logged at boot as `having can catalog version: N` (DLT, app `Sens`), or
-   read it with a small `ISensorServer.getCanVersion` call.
-2. **Parse both catalogues** (the new `/usr/bin/SensorFramework` and a known-good
+1. **Parse both catalogues** (the new `/usr/bin/SensorFramework` and a known-good
    one) with the 12-byte-record scan above, for frames `0x229` and `0x328`, and
    take the difference of the signal ids. It is a single constant if the fix
    model still holds. (Scanner: scratchpad `cat5.py` in the session that did this;
    the records are `<H ?><H ?><H bitpos|width><H signalId><I ptr>` grouped by
    `CANid`.)
-3. **Confirm on the NAC** with the `nac-clustertest` tool (manager task "Send a
+2. **Confirm on the NAC** with the `nac-clustertest` tool (manager task "Send a
    test track to the cluster"): `nac-clustertest --offset <offset> --text "..."`
    sends the media frame at `1069 + offset` and prints ACCEPTED / rejected (it is
    rejected at the wrong base). Step the offset until it is ACCEPTED and the text
-   appears on the MATT; that offset is the one to add below. The tool reuses the
-   appserver's own frame (`cluster_test_inject` in cluster.c), so what it shows
-   matches the live Android Auto track.
-4. **Add one case** to `offset_for_can_version()`:
-   `case <catalogVersion>: return <offset>;` and rebuild
-   (`tools/build_nac.py`), which reruns the tests.
+   appears on the MATT. The tool reuses the appserver's own frame
+   (`cluster_test_inject` in cluster.c), so what it shows matches the live
+   Android Auto track.
+3. **Set it** as `CLUSTER_OFFSET` (manager task, NAC settings page, or
+   `etc/aanav.conf`). No rebuild; nac-appserver picks it up at once. Add the
+   firmware to the table above.
 
-Steps 1-2 need only the firmware image, not a live NAC: parse the extracted
+Step 1 needs only the firmware image, not a live NAC: parse the extracted
 `usr/bin/SensorFramework` straight off disk (the scratchpad `cat_fw.py` /
 `arr.py` do exactly this, comparing the 0x229/0x328 blocks and the record-array
-hash against a known-good image). A byte-identical array means the same offset
-and the same `getCanVersion`, so no new case is needed - that is how 42.03.31.32
-and 44.07.33.32 were cleared. To then see the track on the cluster, the telecoding
+hash against a known-good image). A byte-identical array means the same offset -
+that is how 42.03.31.32 and 44.07.33.32 were cleared. To then see the track on the cluster, the telecoding
 gate must be on (see "The telecoding gate").
 
 Verbose SensorFramework logging (for step 2/3 cross-checks) needs the loopback
@@ -190,12 +190,6 @@ which maps a signal id to its (internal) frame.
   with `TYPE_EXP_MEDIA_CAN = 0` from boot still displayed). Their exact role for
   the stock exporter, and `TYPE_EXPORT_MEDIA` / `OPTION_EXPORT_MEDIA`, were not
   pursued further.
-- **42.01's `getCanVersion`.** Assumed `!= 2` (so 42.01/42.03 keep offset 0).
-  The 42.x catalogue differs from 44.07's and is byte-identical between 42.01 and
-  42.03, so both behave the same; the literal version number was not read off a
-  live 42.x unit (`SensorFramework` carries only `.dynsym`, and no ARM decompiler
-  was available here). If a 42.x unit ever reports version 2, add an explicit
-  `case` for it - read `having can catalog version` from its boot log.
 - **Zoom (0x229) shift** is taken from the catalogue comparison (+15, same as
   media); only the media frame was probed live for acceptance and display.
 

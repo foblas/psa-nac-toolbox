@@ -9,8 +9,8 @@
  * offset: added to the media base (1069) and the text ID (1078). 0 for the
  * 42.x firmware family, 15 for 44.07.05.22. When the cluster stops showing the
  * track after a firmware update, try offsets here until the text appears, then
- * add the firmware's catalogue version to offset_for_can_version() in
- * cluster.c (see SENSOR_INJECT_44.md, "Deriving the offset for a NEW firmware").
+ * set it as CLUSTER_OFFSET in etc/aanav.conf (see SENSOR_INJECT_44.md,
+ * "Deriving the offset for a NEW firmware").
  *
  * Prints the resulting IDs and whether setSignals accepted the frame. Accepted
  * means SensorFramework took the values; whether the MATT shows them is what

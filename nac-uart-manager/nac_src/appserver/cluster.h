@@ -81,6 +81,13 @@ void cluster_body(const struct cluster_state *s, int parts, struct dbus_buffer *
 /* CLUSTER=0|1 from a settings file (the last one wins; missing: 0) */
 int cluster_enabled(const char *conf_path);
 
+/* CLUSTER_OFFSET=N from the settings file: added to every signal ID from 900
+ * up (street, zoom, media), as the firmware's CAN catalogue shifts them; the
+ * nav block (90-99) never moves. 0 for 42.x, 15 for 44.07 (SENSOR_INJECT_44.md).
+ * The last valid one wins; missing or outside 0..CLUSTER_OFFSET_MAX: 0. */
+#define CLUSTER_OFFSET_MAX 200
+int cluster_offset(const char *conf_path);
+
 /* The street name replacements, for letters a display can't draw (the bench
  * MATT shows "ő" as "_"). From the settings file:
  *   STREET_MAP=1|0     apply the table (missing: 1)
@@ -121,8 +128,8 @@ void cluster_media_body(const unsigned char *text, size_t len, struct dbus_buffe
 
 /* Testing (nac-clustertest): send one 0x328 media frame with an arbitrary text
  * at a chosen signal-ID offset (the media base 1069 + offset, the text at
- * 1078 + offset), bypassing the getCanVersion auto-detection. Lets a new
- * firmware's offset be found by trial without a rebuild. Returns 0 when
+ * 1078 + offset), regardless of CLUSTER_OFFSET. Lets a new firmware's offset
+ * be found by trial before it goes into the settings. Returns 0 when
  * setSignals accepted the frame. See SENSOR_INJECT_44.md. */
 int cluster_test_inject(int offset, const char *text, size_t len);
 

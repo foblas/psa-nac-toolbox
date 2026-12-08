@@ -39,8 +39,11 @@ HELP = {
     "TURN_IMAGE": "1 = also get the phone's own turn pictures (nac-appserver: navturn.json; next phone connect)",
     "CLUSTER": "1 = also show the turns on the car's displays (CAN 0x169, street name; nac-appserver)",
     "STREET_MAP": "1 = in street names for the displays, replace letters as the MAP lines say",
+    "CLUSTER_OFFSET": "added to the displays' signal IDs from 900 up, per firmware: 0 for 42.x, 15 for 44.07",
 }
-SWITCHES = tuple(HELP)
+SWITCHES = ("ENABLED", "START", "TURN_IMAGE", "CLUSTER", "STREET_MAP")
+# CLUSTER_OFFSET's range: cluster.h's CLUSTER_OFFSET_MAX (nac_src/SENSOR_INJECT_44.md)
+OFFSET_MAX = 200
 
 # Street name replacements, for letters a display can't draw (the bench MATT shows
 # "ő" as "_"): the same defaults as CLUSTER_DEFAULT_MAP in nac_src/appserver/cluster.h.
@@ -56,10 +59,13 @@ class AanavSettings:
     TURN_IMAGE: int = 1
     CLUSTER: int = 0
     STREET_MAP: int = 1
+    CLUSTER_OFFSET: int = 0
     MAP: tuple[tuple[str, str], ...] = DEFAULT_MAP
 
     def errors(self) -> dict[str, str]:
         errs = {k: "0 or 1" for k in SWITCHES if getattr(self, k) not in (0, 1)}
+        if not 0 <= self.CLUSTER_OFFSET <= OFFSET_MAX:
+            errs["CLUSTER_OFFSET"] = f"0 to {OFFSET_MAX}"
         problems = [p for p in (map_problem(f, t) for f, t in self.MAP) if p]
         if len(self.MAP) > MAP_MAX:
             problems.append(f"at most {MAP_MAX} replacements")
@@ -104,7 +110,7 @@ def render_conf(s: AanavSettings) -> bytes:
         "# Written by nac-uart-manager (Tasks > Android Auto turn-by-turn: settings); edits by hand are fine.",
         "",
     ]
-    for key in SWITCHES:
+    for key in SWITCHES + ("CLUSTER_OFFSET",):
         line = f"{key}={getattr(s, key)}"
         lines.append(f"{line:<18} # {HELP[key]}")
     lines += [
@@ -143,6 +149,8 @@ def parse_conf(text: str) -> AanavSettings:
         key, value = kv
         if key in SWITCHES and value[:1] in ("0", "1"):
             setattr(s, key, int(value[0]))
+        elif key == "CLUSTER_OFFSET" and value.isascii() and value.isdigit() and int(value) <= OFFSET_MAX:
+            s.CLUSTER_OFFSET = int(value)
         elif key == "MAP":
             seen_map = True
             if ">" in value:

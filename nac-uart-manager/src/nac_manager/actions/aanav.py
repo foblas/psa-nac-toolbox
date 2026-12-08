@@ -33,6 +33,9 @@ def _settings_from(kwargs: dict[str, Any]) -> an.AanavSettings:
         value = kwargs.get(key.lower())
         if value not in (None, ""):
             setattr(s, key, int(bool(value)) if isinstance(value, bool) else int(value))
+    offset = kwargs.get("cluster_offset")
+    if offset not in (None, ""):
+        s.CLUSTER_OFFSET = int(offset)  # ValueError for a non-number
     text = kwargs.get("map")
     if text is not None:
         s.MAP = an.map_from_text(str(text))  # ValueError for an item without '>'
@@ -46,7 +49,7 @@ def load_settings_values(runner: Any) -> tuple[dict[str, Any] | None, str]:
     if s is None:
         return None, f"{an.CONF} isn't on the NAC (turn-by-turn not installed?): showing the defaults"
     return ({"enabled": bool(s.ENABLED), "start": bool(s.START), "turn_image": bool(s.TURN_IMAGE),
-             "cluster": bool(s.CLUSTER),
+             "cluster": bool(s.CLUSTER), "cluster_offset": s.CLUSTER_OFFSET,
              "street_map": bool(s.STREET_MAP), "map": an.map_to_text(s.MAP)},
             f"loaded from the NAC ({an.CONF})")
 
@@ -168,6 +171,9 @@ SETTING_PARAMS = [
     ActionParam("turn_image", f"TURN_IMAGE: {an.HELP['TURN_IMAGE']}", type="bool", required=False,
                 default=True),
     ActionParam("cluster", f"CLUSTER: {an.HELP['CLUSTER']}", type="bool", required=False, default=False),
+    ActionParam("cluster_offset", f"CLUSTER_OFFSET: {an.HELP['CLUSTER_OFFSET']} (0 to {an.OFFSET_MAX}; "
+                "find a new firmware's with 'Send a test track to the cluster')",
+                type="int", required=False, default=0),
     ActionParam("street_map", f"STREET_MAP: {an.HELP['STREET_MAP']}", type="bool", required=False, default=True),
     ActionParam("map", "MAP: the replacements, from>to separated by spaces (UTF-8; empty = none)",
                 type="str", required=False, default=an.map_to_text(an.DEFAULT_MAP)),
@@ -227,6 +233,7 @@ class AanavSettingsAction(Action):
                               "connect; nac-appserver: navturn.json)") if settings.TURN_IMAGE else "off",
             "car's displays": ("on: nac-appserver sends Android Auto's turns while it guides "
                                "(needs the App service with this feature)") if settings.CLUSTER else "off",
+            "signal ID offset": f"+{settings.CLUSTER_OFFSET} (nac-appserver uses it at once)",
             "street names": (f"replaced: {an.map_to_text(settings.MAP) or '(no replacements)'}"
                              if settings.STREET_MAP else "sent as they are"),
         }

@@ -34,7 +34,8 @@ def test_settings_description_matches_the_manager():
     defaults = an.AanavSettings()
     switches = [line.split(maxsplit=4) for line in lines if "=" not in line]
     assert [row[:4] for row in switches] == [[key, "bool", "-", str(getattr(defaults, key))]
-                                            for key in an.SWITCHES]
+                                            for key in an.SWITCHES] + \
+        [["CLUSTER_OFFSET", "int", f"0..{an.OFFSET_MAX}", str(defaults.CLUSTER_OFFSET)]]
     assert an.DESCRIPTION.removeprefix(custom) in uu.files_of("aanav")
 
 
@@ -46,6 +47,20 @@ def test_parse_conf():
     assert an.parse_conf("") == an.AanavSettings()
     assert an.parse_conf("CLUSTER=1\n").CLUSTER == 1 and an.AanavSettings().CLUSTER == 0  # off by default
     assert an.AanavSettings(ENABLED=2).errors() == {"ENABLED": "0 or 1"}
+
+
+def test_cluster_offset():
+    # the same range as cluster.h's CLUSTER_OFFSET_MAX; missing or invalid: 0, the last valid one wins
+    header = (Path(__file__).resolve().parents[1] / "nac_src" / "appserver" / "cluster.h").read_text(encoding="utf-8")
+    assert f"#define CLUSTER_OFFSET_MAX {an.OFFSET_MAX}" in header
+    assert an.AanavSettings().CLUSTER_OFFSET == 0 and an.parse_conf("CLUSTER=1\n").CLUSTER_OFFSET == 0
+    assert an.parse_conf("CLUSTER_OFFSET=15   # 44.07\nCLUSTER_OFFSET=x\nCLUSTER_OFFSET=-1\n"
+                         f"CLUSTER_OFFSET={an.OFFSET_MAX + 1}\n").CLUSTER_OFFSET == 15
+    s = an.AanavSettings(CLUSTER=1, CLUSTER_OFFSET=15)
+    assert "CLUSTER_OFFSET=15" in an.render_conf(s).decode() and an.parse_conf(an.render_conf(s).decode()) == s
+    assert an.AanavSettings(CLUSTER_OFFSET=-1).errors() == {"CLUSTER_OFFSET": f"0 to {an.OFFSET_MAX}"}
+    # the shipped default file says the same as the defaults
+    assert an.parse_conf(rf.read(an.CONF).decode()) == an.AanavSettings()
 
 
 def test_street_map():
@@ -262,9 +277,10 @@ def test_settings_are_read_from_the_nac():
         def run(self, *a, **k):
             return CommandResult(command="", stdout=self.out, exit_code=0)
 
-    values, note = load_settings_values(Runner("AN_CONF\nENABLED=0\nSTART=1\nCLUSTER=1\nSTREET_MAP=0\nMAP=ő>ö\n"))
-    assert values == {"enabled": False, "start": True, "turn_image": True, "cluster": True, "street_map": False,
-                      "map": "ő>ö"}
+    values, note = load_settings_values(Runner("AN_CONF\nENABLED=0\nSTART=1\nCLUSTER=1\nCLUSTER_OFFSET=15\n"
+                                               "STREET_MAP=0\nMAP=ő>ö\n"))
+    assert values == {"enabled": False, "start": True, "turn_image": True, "cluster": True, "cluster_offset": 15,
+                      "street_map": False, "map": "ő>ö"}
     assert "loaded" in note
     values, note = load_settings_values(Runner("AN_NO_CONF\n"))
     assert values is None and "defaults" in note
