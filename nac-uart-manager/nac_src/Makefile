@@ -17,7 +17,8 @@ NAC_CFLAGS := $(CFLAGS) $(ARCH_FLAGS) -static -DVERSION=\"$(VERSION)\"
 
 OUT := out
 PROGRAMS := $(OUT)/nac-topswipe $(OUT)/nac-hello $(OUT)/nac-vucspy $(OUT)/nac-dbusmon $(OUT)/nac-liveview $(OUT)/nac-appserver $(OUT)/nac-urlpsa \
-            $(OUT)/libnac-aanav.so $(OUT)/nac-aanavmon $(OUT)/nac-aawifi $(OUT)/libnac-aawifi.so $(OUT)/nac-clustertest \n            $(OUT)/libnac-aafs.so
+            $(OUT)/libnac-aanav.so $(OUT)/nac-aanavmon $(OUT)/nac-aawifi $(OUT)/libnac-aawifi.so $(OUT)/nac-clustertest \
+            $(OUT)/libnac-aafs.so
 
 TOPSWIPE_SRC := topswipe/topswipe.c topswipe/gesture.c
 TOPSWIPE_HDR := topswipe/gesture.h
@@ -127,7 +128,10 @@ $(OUT)/libnac-aawifi.so: aawifi/hook.c $(AANAV_STUBS) | $(OUT)
 # libnac-aafs.so: Android Auto full screen (AA_FULLSCREEN.md), preloaded into
 # AndroidAutoApp by start.d/64-aafs.sh; built the same way.
 $(OUT)/libnac-aafs.so: aafs/aafs.c $(AANAV_STUBS) | $(OUT)
-	$(CC) $(CFLAGS) $(ARCH_FLAGS) -fPIC -shared -fno-stack-protector \n	  -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -U_TIME_BITS -U_FILE_OFFSET_BITS -nostdlib \n	  -o $@ aafs/aafs.c -L$(OUT)/stub -l:libc.so.6 -l:libdl.so.2 -lgcc \n	  -Wl,-soname,libnac-aafs.so -Wl,--hash-style=sysv -Wl,-z,now -Wl,-z,defs
+	$(CC) $(CFLAGS) $(ARCH_FLAGS) -fPIC -shared -fno-stack-protector \
+	  -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -U_TIME_BITS -U_FILE_OFFSET_BITS -nostdlib \
+	  -o $@ aafs/aafs.c -L$(OUT)/stub -l:libc.so.6 -l:libdl.so.2 -lgcc \
+	  -Wl,-soname,libnac-aafs.so -Wl,--hash-style=sysv -Wl,-z,now -Wl,-z,defs
 	$(STRIP) --strip-unneeded $@
 
 $(OUT)/nac-aanavmon: aanav/aanavmon.c | $(OUT)
