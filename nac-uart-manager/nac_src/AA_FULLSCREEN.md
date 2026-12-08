@@ -135,23 +135,31 @@ Left over: the side columns' icons (notifications top left, settings top
 right) are drawn on top of the picture, and their touch zones still take
 taps (edge taps opened climate and settings).
 
-### Touch is off by 1.5 (measured)
+### Touch: restart the projection service after the 1080p switch
 
-The service gets touches from its own Wayland surface (`wl_touch`) and still
-treats that surface as 1280x720 (`CInputHandler::setVideoResolution
-videoFrameResolution 3 SFC: 1280 x 720 VFR: 1920 x 1080`, `CorrectionFactor
-1`). Raw touchscreen (`/dev/input/event0`, 0..799 on both axes over
-1920x720) against the service's `[CONN][AAP][MEDIA]: touch x .. y ..` for 8
-taps: the service sees `x = sx * 2/3`, `y = (sy + 178) * 2/3` (surface-local,
-1280x720 space) and passes that on unscaled. The phone reads it in
-1920x1080 frame space (visible part from y=180): a tap at screen
-(1017, 245) hit the Maps dropdown at ~(695, 100) = (678, 282 - 180).
-So the control that reacts is up and left of the finger: to hit it, one has
-to tap too low and too far right. Fix: scale both touch coordinates by 1.5 (VFR/SFC) before they reach
-the service, e.g. in `libnac-aanav.so` by wrapping the service's `wl_touch`
-listener (`wl_proxy_add_listener` on a `wl_touch_interface` proxy) and
-multiplying the `wl_fixed_t` x/y of `down` and `motion`. The phone then gets
-(sx, sy + 178): 2 px off, not noticeable.
+The service (`oip-pi-androidauto.service`, `conn_AndroidAutoProjection.out`)
+gets touches from its own Wayland surface (`wl_touch`) and passes them to
+the phone unscaled. Raw touchscreen (`/dev/input/event0`, 0..799 on both
+axes over 1920x720) against the service's `[CONN][AAP][MEDIA]: touch x .. y
+..` gave:
+
+- **Service started before the 1080p cfg** (log `CInputHandler::
+  setVideoResolution videoFrameResolution 3 SFC: 1280 x 720 VFR: 1920 x
+  1080`): the service sees `x = sx * 2/3`, `y = (sy + 178) * 2/3`. The phone
+  reads that in 1920x1080 frame space (visible part from y=180), so the
+  control that reacts is up and left of the finger: a tap at screen
+  (1017, 245) hit the Maps dropdown at ~(678, 102).
+- **Service restarted after the 1080p cfg** (log `SFC: 1920 x 1080 VFR:
+  1920 x 1080`): the service sees `(sx, sy + 178)`, which is right (2 px off).
+  Taps hit what is touched (checked by hand on the bench).
+
+So no touch scaling is needed: `oip-pi-androidauto.service` only has to
+(re)start once `AndroidAutoApp` has the 1080p setup. Restarting it is safe
+(unlike `AndroidAutoApp`); it drops the running AA session, which
+reconnects. A ×1.5 wrapper of the service's `wl_touch` listener in
+`libnac-aanav.so` was tried (commits 12e01b9, 46c228a, then removed): it
+was right only for the stale 1280x720 surface and threw taps far down and
+right once the service had restarted.
 
 ## Wired Android Auto doesn't work on the bench's USB socket
 
@@ -164,8 +172,8 @@ stays grey; use wireless AA (`AA_WIRELESS.md`) on the bench.
 
 ## Still to do
 
-1. Touch: check that taps reach AA in the right place across the whole
-   width, including under the side columns (x < 320, x > 1600).
+1. Touch under the side columns (x < 320, x > 1600): the columns still take
+   those taps.
 2. The side columns: moved off-screen while AA is in front (resizing them
    breaks input or spins the CPU, per the issue), and a way to reach
    notifications/settings/A/C (hard keys, AA's exit, an edge swipe).
@@ -173,6 +181,8 @@ stays grey; use wireless AA (`AA_WIRELESS.md`) on the bench.
    patches getVisibleArea before `AndroidAutoApp` reads the area (checking
    the library hash first), without leaving Bluetooth stuck. Probably a
    `/run` drop-in for `ovip-sys-connsrv-androidauto.service` plus one
-   restart, or doing it before the unit starts at boot.
+   restart, or doing it before the unit starts at boot. Then (re)start
+   `oip-pi-androidauto.service`, so its surface is 1920x1080 and touches
+   are right.
 4. Check: priority screens (reverse camera, calls, climate pop-ups),
    decoder load at 1080p, reconnects.
