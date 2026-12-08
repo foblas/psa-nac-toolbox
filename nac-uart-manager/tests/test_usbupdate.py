@@ -272,7 +272,7 @@ def test_release_task_reviews_installed_apps_and_sends_one_archive(monkeypatch, 
         version.size = 2
         archive.addfile(version, io.BytesIO(b"5\n"))
     lines = ["NAC release 5", "topswipe: installed 5 (was 4)", "usbupdate: 5 is already installed"]
-    for app in ("aanav", "aawifi", "appserver"):
+    for app in ("aanav", "aawifi", "aafs", "appserver"):
         lines.append(f"{app}: installed 5" if install_all else f"{app}: skipped (not installed)")
     runner = PackageRunner("\n".join(lines), release=True)
     action, copied = _action(monkeypatch, "usbupdate_packages", runner)
