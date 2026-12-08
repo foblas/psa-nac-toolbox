@@ -23,6 +23,13 @@
  *     size), passes on type 1 "image", IMAGE_SIZE x IMAGE_SIZE, 32 bits. The
  *     phone reads it at its next connect and then sends a PNG with every turn
  *     (the enums too); the latest is kept in IMAGE_PATH.
+ *  6. with NAC_AANAV_TOUCH=<num>/<den> (e.g. 3/2), scales the touch
+ *     coordinates the service gets from its Wayland surface: it wraps
+ *     wl_proxy_add_listener and, for the wl_touch listener the service itself
+ *     registers, multiplies x and y of "down" and "motion" by num/den. For
+ *     Android Auto across the whole screen (AA_FULLSCREEN.md): the service
+ *     still treats its surface as 1280x720 and passes touches to the phone
+ *     unscaled, while the picture is 1920 wide.
  *
  * It changes nothing else: every other call goes to the real functions. It is
  * a no-op in any process other than the projection service, and when
@@ -266,6 +273,35 @@ static int in_service_text(const void *p)
     return a >= SERVICE_TEXT_START && a < SERVICE_TEXT_END;
 }
 
+/* NAC_AANAV_TOUCH: "<num>/<den>", both 1..16; anything else leaves touches alone */
+static int g_touch_num, g_touch_den;
+
+static int small_int(const char **p)
+{
+    int v = 0, n = 0;
+    while (**p >= '0' && **p <= '9' && n < 3) {
+        v = v * 10 + (**p - '0');
+        (*p)++;
+        n++;
+    }
+    return n ? v : -1;
+}
+
+static void parse_touch_scale(const char *s)
+{
+    int num, den;
+    if (!s || !*s)
+        return;
+    num = small_int(&s);
+    if (*s++ != '/')
+        return;
+    den = small_int(&s);
+    if (*s || num < 1 || num > 16 || den < 1 || den > 16 || num == den)
+        return;
+    g_touch_num = num;
+    g_touch_den = den;
+}
+
 static int my_setcallbacks(void *self, void *a1, void *table, void *c)
 {
     void **t = table;
@@ -317,6 +353,7 @@ static int active(void)
     g_start_enabled = s && s[0] == '1';
     s = getenv("NAC_AANAV_IMAGE");
     g_image_enabled = s && s[0] == '1';
+    parse_touch_scale(getenv("NAC_AANAV_TOUCH"));
     g_active = 1;
     return 1;
 }
@@ -345,8 +382,8 @@ int CinemoCreateAndroidAuto(void **out)
     if (vt == g_orig_vt) {
         *(void ***)*out = &g_vt[2];
         g_aa = *out;
-        emit("status", "\"msg\":\"hooked\",\"version\":\"%s\",\"start\":%d,\"image\":%d", VERSION,
-             g_start_enabled, g_image_enabled);
+        emit("status", "\"msg\":\"hooked\",\"version\":\"%s\",\"start\":%d,\"image\":%d,\"touch\":\"%d/%d\"",
+             VERSION, g_start_enabled, g_image_enabled, g_touch_num, g_touch_den);
     } else {
         emit("status", "\"msg\":\"another vtable, not hooked\"");
     }
@@ -429,4 +466,101 @@ int CinemoCreateMetapool(void **out)
     else
         emit("status", "\"msg\":\"another metapool vtable, not hooked\"");
     return rc;
+}
+
+/* ---- touch: scaling the service's wl_touch events ------------------------ */
+
+/* libwayland-client: a proxy starts with its wl_object, whose first word is the
+ * interface; struct wl_interface is {name, version, method_count, methods,
+ * event_count, events}. wl_touch events: 0 down(data, touch, serial, time,
+ * surface, id, x, y), 1 up, 2 motion(data, touch, time, id, x, y), 3 frame,
+ * 4 cancel, then more in newer versions. x and y are wl_fixed_t (24.8). */
+#define TOUCH_EV_DOWN 0
+#define TOUCH_EV_MOTION 2
+#define TOUCH_EV_MAX 8
+#define TOUCH_SLOTS 4
+
+typedef void (*wl_fn)(void);
+typedef int (*add_listener_fn)(void *proxy, const wl_fn *impl, void *data);
+typedef void (*down_fn)(void *data, void *touch, unsigned serial, unsigned time, void *surface, int id, int x,
+                        int y);
+typedef void (*motion_fn)(void *data, void *touch, unsigned time, int id, int x, int y);
+
+static struct {
+    void *proxy;
+    const wl_fn *orig;
+    wl_fn mine[TOUCH_EV_MAX];
+} g_touch[TOUCH_SLOTS];
+
+static const wl_fn *touch_orig(void *proxy)
+{
+    for (int i = 0; i < TOUCH_SLOTS; i++)
+        if (g_touch[i].proxy == proxy)
+            return g_touch[i].orig;
+    return NULL;
+}
+
+static int touch_scale(int v)
+{
+    return v * g_touch_num / g_touch_den; /* wl_fixed_t of 1920 px x 16: no overflow */
+}
+
+static void my_touch_down(void *data, void *touch, unsigned serial, unsigned time, void *surface, int id, int x,
+                          int y)
+{
+    const wl_fn *o = touch_orig(touch);
+    if (o && o[TOUCH_EV_DOWN])
+        ((down_fn)o[TOUCH_EV_DOWN])(data, touch, serial, time, surface, id, touch_scale(x), touch_scale(y));
+}
+
+static void my_touch_motion(void *data, void *touch, unsigned time, int id, int x, int y)
+{
+    const wl_fn *o = touch_orig(touch);
+    if (o && o[TOUCH_EV_MOTION])
+        ((motion_fn)o[TOUCH_EV_MOTION])(data, touch, time, id, touch_scale(x), touch_scale(y));
+}
+
+int wl_proxy_add_listener(void *proxy, const wl_fn *impl, void *data)
+{
+    static add_listener_fn real;
+    static const void *touch_iface;
+    const void *iface;
+    int events, slot;
+
+    if (!real)
+        real = (add_listener_fn)dlsym(RTLD_NEXT, "wl_proxy_add_listener");
+    if (!real)
+        return -1;
+    /* Only the service's own wl_touch listener, when a scale is set */
+    if (!proxy || !impl || !in_service_text(__builtin_return_address(0)) || !active() || !g_touch_num)
+        return real(proxy, impl, data);
+    if (!touch_iface)
+        touch_iface = dlsym(RTLD_DEFAULT, "wl_touch_interface");
+    iface = *(const void *const *)proxy;
+    if (!touch_iface || iface != touch_iface)
+        return real(proxy, impl, data);
+
+    events = ((const int *)iface)[4];
+    if (events < TOUCH_EV_MOTION + 1 || events > TOUCH_EV_MAX) {
+        emit("status", "\"msg\":\"touch: unexpected wl_touch (%d events), left alone\"", events);
+        return real(proxy, impl, data);
+    }
+    pthread_mutex_lock(&g_lock);
+    for (slot = 0; slot < TOUCH_SLOTS && g_touch[slot].proxy && g_touch[slot].proxy != proxy; slot++)
+        ;
+    if (slot == TOUCH_SLOTS) {
+        pthread_mutex_unlock(&g_lock);
+        emit("status", "\"msg\":\"touch: no free slot, left alone\"");
+        return real(proxy, impl, data);
+    }
+    for (int i = 0; i < TOUCH_EV_MAX; i++)
+        g_touch[slot].mine[i] = i < events ? impl[i] : NULL;
+    g_touch[slot].mine[TOUCH_EV_DOWN] = (wl_fn)my_touch_down;
+    g_touch[slot].mine[TOUCH_EV_MOTION] = (wl_fn)my_touch_motion;
+    g_touch[slot].orig = impl;
+    g_touch[slot].proxy = proxy;
+    pthread_mutex_unlock(&g_lock);
+    emit("status", "\"msg\":\"touch scaled\",\"num\":%d,\"den\":%d,\"events\":%d", g_touch_num, g_touch_den,
+         events);
+    return real(proxy, g_touch[slot].mine, data);
 }
