@@ -18,7 +18,9 @@
 #   - AndroidAutoApp is restarted to read both, then Bluetooth (a restart of
 #     that app leaves Bluetooth stuck otherwise, AA_WIRELESS.md) and the
 #     Android Auto service (oip-pi-androidauto.service: its picture and
-#     touches follow the new size).
+#     touches follow the new size). That one through 65-aanav.sh, which owns
+#     the service's LD_PRELOAD and adds libnac-aafs.so to it while our drop-in
+#     exists: it fixes the service's crop for phones that choose 720p.
 #   - with HIDE_COLUMNS=1: copies of the two side columns' QML (read-only
 #     datastore, checked by SHA-256) are made in /run with three lines more
 #     (below the screen and transparent while the status line is in its
@@ -62,6 +64,8 @@ QR=RWHDScreenUILogicZ5.qml
 QR_SHA=f9a928324eb9e3fc6789368c9d5a00f0ff67a7f855d06fe6a82ba6431ddb52e5   # 42.01.72.32
 STATE=/tmp/nac-aafs.state
 LOG=/tmp/nac-aafs.log
+CROP_LOG=/tmp/nac-aafs-crop.log   # the library's report from the Android Auto service
+AANAV=/Data/mnt-wt/custom/start.d/65-aanav.sh
 LOCK=/run/nac-aa.lock
 PROC=/proc
 SETTLE=20   # seconds AndroidAutoApp must stay up patched
@@ -82,6 +86,15 @@ app_pid() { pidof AndroidAutoApp | cut -d' ' -f1; }
 mounted() { grep -q " $H " "$PROC/mounts"; }
 loaded() { p=$(app_pid); [ -n "$p" ] && grep -q libnac-aafs "$PROC/$p/maps" 2>/dev/null; }
 patched() { p=$(app_pid); loaded && grep -qE "^pid=$p (patched|already) " "$LOG" 2>/dev/null; }
+service_pid() { pidof conn_AndroidAutoProjection.out | cut -d' ' -f1; }
+# the library in the Android Auto service too (only through 65-aanav.sh)
+crop_loaded() { [ ! -f "$AANAV" ] || { p=$(service_pid); [ -n "$p" ] && grep -q libnac-aafs "$PROC/$p/maps" 2>/dev/null; }; }
+crop_state() {
+    [ -f "$AANAV" ] || { echo "720p phones: no crop fix ($AANAV missing)"; return; }
+    p=$(service_pid)
+    r=$(grep "^pid=$p crop=" "$CROP_LOG" 2>/dev/null | tail -n 1 | sed 's/.*crop=//')
+    echo "720p crop ${r:-not reported}"
+}
 QM=$(readlink -f "$QD" 2>/dev/null); QM=${QM:-$QD}   # /proc/mounts has the real path (/media is a link)
 # also a copy deleted while mounted: /proc/mounts then has "<path>\040(deleted)"
 column_mounted() { grep -qF -e " $QM/$1 " -e " $QM/$1\040(deleted) " "$PROC/mounts"; }
@@ -100,7 +113,14 @@ restart_all() {
     i=0
     while [ $i -lt 15 ] && [ -z "$(app_pid)" ]; do sleep 1; i=$((i + 1)); done
     systemctl restart bluetooth.service
-    systemctl restart "$SERVICE"
+    # The service last: 65-aanav.sh puts libnac-aafs.so (the 720p crop) into its
+    # LD_PRELOAD while our drop-in F exists, and restarts it
+    rm -f "$CROP_LOG"
+    if [ -f "$AANAV" ]; then
+        NAC_AA_LOCKED=1 NAC_AA_RESTART=1 sh "$AANAV" > /dev/null 2>&1
+    else
+        systemctl restart "$SERVICE"
+    fi
 }
 
 # The full screen out; restart only if AndroidAutoApp may have read any of it
@@ -226,8 +246,8 @@ if [ -z "$on" ]; then
 fi
 
 if [ "$(cat "$F" 2>/dev/null)" = "$DROPIN" ] && mounted && [ "$(cat "$R/home/cfg" 2>/dev/null)" = "$CFG" ] &&
-   patched; then
-    finish 0 "on: AndroidAutoApp pid $(app_pid) patched, 1080p cfg mounted"
+   patched && crop_loaded; then
+    finish 0 "on: AndroidAutoApp pid $(app_pid) patched, 1080p cfg mounted, $(crop_state)"
 fi
 
 # --- switch it on ---
@@ -250,7 +270,7 @@ while [ $i -lt 15 ] && ! patched; do sleep 1; i=$((i + 1)); done
 first=$(app_pid)
 sleep "$SETTLE"
 if [ -n "$first" ] && [ "$(app_pid)" = "$first" ] && systemctl is-active "$APP" > /dev/null 2>&1 && patched; then
-    finish 0 "on: AndroidAutoApp pid $first patched, 1080p cfg mounted"
+    finish 0 "on: AndroidAutoApp pid $first patched, 1080p cfg mounted, $(crop_state)"
 fi
 
 # It didn't: take it all out again, and don't try this build again

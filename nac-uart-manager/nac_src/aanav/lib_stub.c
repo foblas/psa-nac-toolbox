@@ -49,6 +49,7 @@ STUB(setenv)
 STUB(unsetenv)
 STUB(strcspn)
 STUB(strcmp)
+STUB(readlink)
 #endif
 
 #ifdef STUB_LIBDL

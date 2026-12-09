@@ -10,6 +10,10 @@
 # default, makes the hook ask the phone for its turn pictures too).
 # Wireless Android Auto (etc/aawifi.conf, WIRELESS=1) adds libnac-aawifi.so to
 # the same LD_PRELOAD, with AAWIFI_PORT; the rest of it is 66-aawifi.sh.
+# Android Auto full screen adds libnac-aafs.so (its 720p crop) while it is on,
+# i.e. while 64-aafs.sh's drop-in for AndroidAutoApp (AAFS_DROPIN) exists;
+# 64-aafs.sh runs this script with NAC_AA_LOCKED=1 (it holds LOCK already)
+# and NAC_AA_RESTART=1 (restart the service even if the drop-in stays).
 #
 # How: a systemd drop-in in /run (tmpfs, so nothing on the root filesystem
 # changes and nothing is left after a reboot) sets LD_PRELOAD, and the
@@ -29,6 +33,8 @@ L=/Data/mnt-wt/custom/bin/libnac-aanav.so
 C=/Data/mnt-wt/custom/etc/aanav.conf
 AW=/Data/mnt-wt/custom/bin/libnac-aawifi.so
 AWC=/Data/mnt-wt/custom/etc/aawifi.conf
+AF=/Data/mnt-wt/custom/bin/libnac-aafs.so
+AAFS_DROPIN=/run/systemd/system/ovip-sys-connsrv-androidauto.service.d/50-aafs.conf
 FAILED=/Data/mnt-wt/custom/etc/aanav.failed
 UNIT=oip-pi-androidauto.service
 D=/run/systemd/system/oip-pi-androidauto.service.d
@@ -40,7 +46,7 @@ LOCK=/run/nac-aa.lock   # shared with 64-aafs.sh and 66-aawifi.sh: they restart 
 
 state() { echo "$*" > "$STATE"; echo "$*"; }
 
-if [ -d "${LOCK%/*}" ]; then   # a failed redirection would end the script
+if [ "$NAC_AA_LOCKED" != 1 ] && [ -d "${LOCK%/*}" ]; then   # a failed redirection would end the script
     exec 9> "$LOCK"
     flock -w 300 9 || echo "waited 300 s for $LOCK, going on"
 fi
@@ -55,7 +61,7 @@ hooked() {
   p=$(pid_of_service)
   [ -n "$p" ] || return 1
   if [ -z "$libs" ]; then
-    grep -qE "libnac-aanav|libnac-aawifi" "$PROC/$p/maps" 2>/dev/null
+    grep -qE "libnac-aanav|libnac-aawifi|libnac-aafs" "$PROC/$p/maps" 2>/dev/null
     return $?
   fi
   for l in $libs; do
@@ -84,6 +90,9 @@ fi
 if [ "$WIRELESS" = 1 ] && [ -f "$AW" ]; then
   libs="$libs${libs:+ }$AW"   # a list with spaces; LD_PRELOAD gets it with ':'
 fi
+if [ -f "$AAFS_DROPIN" ] && [ -f "$AF" ]; then
+  libs="$libs${libs:+ }$AF"
+fi
 if [ -n "$libs" ]; then
   sum=$(for l in $libs; do sha256sum "$l" | cut -d' ' -f1; done | tr '\n' ' ')
   if [ -f "$FAILED" ] && [ "$(cat "$FAILED")" = "$sum" ]; then
@@ -104,7 +113,7 @@ Environment=AAWIFI_PORT=$AW_PORT" ;; esac
 fi
 
 have=$(cat "$F" 2>/dev/null)
-if [ "$want" = "$have" ]; then
+if [ "$want" = "$have" ] && [ "$NAC_AA_RESTART" != 1 ]; then
   if [ -n "$want" ] && hooked; then
     state "on: hooked into pid $(pid_of_service)"
     exit 0

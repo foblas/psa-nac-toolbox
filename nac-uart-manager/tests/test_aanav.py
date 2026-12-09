@@ -99,7 +99,9 @@ case "$1" in
   restart)
     p=$(( $(cat "$T/pid") + 1 )); echo $p > "$T/pid"; mkdir -p "$T/proc/$p"
     if [ -f "$T/dropin/50-aanav.conf" ]; then
-      echo "76f00000-76f10000 r-xp /x/libnac-aanav.so" > "$T/proc/$p/maps"
+      # every library of the drop-in's LD_PRELOAD is mapped
+      sed -n 's/^Environment=LD_PRELOAD=//p' "$T/dropin/50-aanav.conf" | tr ':' '\n' |
+        sed 's|^|76f00000-76f10000 r-xp |' > "$T/proc/$p/maps"
       [ -f "$T/crash" ] && touch "$T/crashing"
     else
       : > "$T/proc/$p/maps"; rm -f "$T/crashing"
@@ -144,13 +146,16 @@ class Nac:
                        .replace("FAILED=/Data/mnt-wt/custom/etc/aanav.failed", f"FAILED={p(self.failed)}")
                        .replace("D=/run/systemd/system/oip-pi-androidauto.service.d", f"D={p(tmp / 'dropin')}")
                        .replace("STATE=/tmp/nac-aanav.state", f"STATE={p(self.state)}")
-                       .replace("PROC=/proc", f"PROC={p(tmp / 'proc')}"))
+                       .replace("PROC=/proc", f"PROC={p(tmp / 'proc')}")
+                       .replace("AF=/Data/mnt-wt/custom/bin/libnac-aafs.so", f"AF={p(tmp / 'libnac-aafs.so')}")
+                       .replace("AAFS_DROPIN=/run/systemd/system/ovip-sys-connsrv-androidauto.service.d/50-aafs.conf",
+                                f"AAFS_DROPIN={p(tmp / 'aafs-dropin.conf')}"))
         assert self.script.count(p(tmp)) >= 6, "the script's paths changed: update the test"
         self.env = {"PATH": f"{p(b)}:/usr/bin:/bin", "T": p(tmp)}
 
-    def run(self) -> subprocess.CompletedProcess:
+    def run(self, **env: str) -> subprocess.CompletedProcess:
         (self.t / "calls").write_text("")
-        return subprocess.run([SH, "-c", self.script], capture_output=True, text=True, env=self.env)
+        return subprocess.run([SH, "-c", self.script], capture_output=True, text=True, env={**self.env, **env})
 
     def calls(self) -> list[str]:
         return (self.t / "calls").read_text().splitlines()
@@ -206,6 +211,33 @@ def test_boot_script(tmp_path):
     nac.lib.unlink()
     nac.run()
     assert not nac.dropin.exists() and nac.state.read_text().startswith("off:") and "missing" in nac.state.read_text()
+
+
+@needs_sh
+def test_boot_script_adds_the_full_screen_crop(tmp_path):
+    """While 64-aafs.sh's drop-in for AndroidAutoApp exists, libnac-aafs.so joins the
+    service's LD_PRELOAD (also with the turn-by-turn hook off); 64 runs this script
+    holding the lock, and with NAC_AA_RESTART=1 it restarts the service even unchanged."""
+    nac = Nac(tmp_path)
+    nac.lib.write_bytes(b"\x7fELF build 1")
+    aafs = tmp_path / "libnac-aafs.so"
+    aafs.write_bytes(b"\x7fELF aafs")
+    (tmp_path / "aafs-dropin.conf").write_text("[Service]\n")
+
+    nac.run()
+    assert f"LD_PRELOAD={nac.lib.as_posix()}:{aafs.as_posix()}\n" in nac.dropin.read_text()
+    assert nac.restarts() == 1 and nac.state.read_text().startswith("on: hooked")
+
+    r = nac.run(NAC_AA_LOCKED="1", NAC_AA_RESTART="1")
+    assert r.returncode == 0 and nac.restarts() == 1  # unchanged, restarted anyway
+
+    nac.conf.write_text("ENABLED=0\n")  # only the full screen's library
+    nac.run()
+    assert f"LD_PRELOAD={aafs.as_posix()}\n" in nac.dropin.read_text() and nac.restarts() == 1
+
+    (tmp_path / "aafs-dropin.conf").unlink()  # full screen off: nothing of ours left
+    nac.run(NAC_AA_LOCKED="1", NAC_AA_RESTART="1")
+    assert not nac.dropin.exists() and nac.restarts() == 1 and nac.state.read_text().startswith("off:")
 
 
 @needs_sh

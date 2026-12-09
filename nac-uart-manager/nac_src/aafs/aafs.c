@@ -30,10 +30,32 @@
  *    so each frame keeps 1920x720 worth of picture once scaled to the
  *    1920x1080 surface. Fits 64-aafs.sh's cfg (margin 360) only.
  *
- * Writes one line to /tmp/nac-aafs.log: "pid=<pid> patched|already|
- * mismatch|nosymbol|mprotect <address> fallbacks=<same words>", where the
- * first word is patch 1's (64-aafs.sh checks it). Then takes itself out of
- * LD_PRELOAD, so the programs AndroidAutoApp starts don't load it. */
+ * 3. The 720p crop (conn_AndroidAutoProjection.out, the Android Auto
+ *    service: 65-aanav.sh adds this library to its LD_PRELOAD while the full
+ *    screen is on). CGraphic::onSetVideoParams crops a 720p frame to its
+ *    picture and places it at the same coordinates in the service's surface
+ *    (stock: 1280x720, so 1:1). With the full screen the surface is
+ *    1920x1080, and a 720p phone's 1280x480 picture sat unscaled in its top
+ *    left. 8 words of the 720p branch (fixed addresses: the executable isn't
+ *    position independent) become
+ *
+ *      mov r1, #0x500 ; mov r2, #0x258 ; mov r3, #0 ; mov r5, #0xb4
+ *      mov fp, #0x780 ; mov ip, #0x384 ; add lr, sp, #0x394
+ *      stm lr, {r1, r2, r3, r5, fp, ip}
+ *
+ *    source right/bottom 1280, 600 (left/top stay 0, 120), target 0, 180,
+ *    1920, 900: the picture x1.5 on the visible middle of the surface. The
+ *    service maps touches from surface to frame itself. Fits patch 2's 720p
+ *    margin (240) only. Patched here, before main(), not into the running
+ *    service: a live write there crashed it (2026-12-09), likely a thread
+ *    running half-old, half-new code.
+ *
+ * In AndroidAutoApp: writes one line to /tmp/nac-aafs.log, "pid=<pid>
+ * patched|already|mismatch|nosymbol|mprotect <address> fallbacks=<same
+ * words>", where the first word is patch 1's (64-aafs.sh checks it). In the
+ * service: "pid=<pid> crop=<same words>" to /tmp/nac-aafs-crop.log. Then
+ * takes itself out of LD_PRELOAD, so the programs either starts don't load
+ * it. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -44,6 +66,9 @@
 #include <unistd.h>
 
 #define LOG "/tmp/nac-aafs.log"
+#define CROP_LOG "/tmp/nac-aafs-crop.log"
+#define SERVICE_EXE "/usr/bin/conn_AndroidAutoProjection.out"
+#define CROP_FN 0x762c4u /* CGraphic::onSetVideoParams (no symbol: the executable is stripped) */
 #define NOP 0xe1a00000u
 
 struct word {
@@ -76,12 +101,29 @@ static const struct word fallbacks[] = {
     {0x118, 0xe58d4020, 0xe58d200c}, /* str r4, [sp, #0x20] -> str r2, [sp, #0xc] */
 };
 
+/* offsets from CROP_FN (0x762c4) */
+static const struct word crop720[] = {
+    {0xb4, 0xe3510002, 0xe3510002}, /* cmp r1, #2 (720p) */
+    {0xbc, 0xe59f061c, 0xe59f061c}, /* ldr r0, [pc, #0x61c] (kept) */
+    {0xc0, 0xe26c5c05, 0xe3a01c05}, /* rsb r5, ip, #0x500    -> mov r1, #0x500 */
+    {0xc4, 0xe267ee2d, 0xe3a02f96}, /* rsb lr, r7, #0x2d0    -> mov r2, #0x258 */
+    {0xc8, 0xe58dc39c, 0xe3a03000}, /* str ip, [sp, #0x39c]  -> mov r3, #0 */
+    {0xcc, 0xe58d5394, 0xe3a050b4}, /* str r5, [sp, #0x394]  -> mov r5, #0xb4 */
+    {0xd0, 0xe58d53a4, 0xe3a0bd1e}, /* str r5, [sp, #0x3a4]  -> mov fp, #0x780 */
+    {0xd4, 0xe58d73a0, 0xe3a0cfe1}, /* str r7, [sp, #0x3a0]  -> mov ip, #0x384 */
+    {0xd8, 0xe58de398, 0xe28defe5}, /* str lr, [sp, #0x398]  -> add lr, sp, #0x394 */
+    {0xdc, 0xe58de3a8, 0xe88e182e}, /* str lr, [sp, #0x3a8]  -> stm lr, {r1, r2, r3, r5, fp, ip} */
+    {0xe0, 0xe7960000, 0xe7960000}, /* ldr r0, [r6, r0] (kept) */
+};
+
 static const struct site sites[] = {
     {"_ZN20AAutoHMIUIFwkAdaptor14getVisibleAreaEv", visible_area,
      sizeof visible_area / sizeof *visible_area},
     {"_ZN7connsvc11androidauto2al19CAAPVideoScreenSize39getListOfAllPossibleVideoConfigurationsEv",
      fallbacks, sizeof fallbacks / sizeof *fallbacks},
 };
+
+static const struct site crop_site = {"(CGraphic::onSetVideoParams)", crop720, sizeof crop720 / sizeof *crop720};
 
 static int all(const unsigned char *fn, const struct site *s, int patched) {
     for (unsigned int i = 0; i < s->count; i++) {
@@ -93,9 +135,11 @@ static int all(const unsigned char *fn, const struct site *s, int patched) {
     return 1;
 }
 
-/* Patches one site; returns what happened, and its first patched address in *at. */
-static const char *patch_site(const struct site *s, void **at) {
-    unsigned char *fn = dlsym(RTLD_DEFAULT, s->symbol);
+/* Patches one site at fn (found by its symbol when fn is 0); returns what
+ * happened, and its first patched address in *at. */
+static const char *patch_site(const struct site *s, unsigned char *fn, void **at) {
+    if (!fn)
+        fn = dlsym(RTLD_DEFAULT, s->symbol);
     *at = 0;
     if (!fn)
         return "nosymbol";
@@ -126,15 +170,39 @@ static const char *patch_site(const struct site *s, void **at) {
     return all(fn, s, 1) ? "patched" : "mismatch";
 }
 
-static void report(const char *what, const void *at, const char *fallback) {
-    char line[128];
-    int n = snprintf(line, sizeof line, "pid=%d %s %p fallbacks=%s\n", (int)getpid(), what, at, fallback);
-    int fd = open(LOG, O_WRONLY | O_CREAT | O_APPEND, 0644);
+static void append(const char *file, const char *line, int n) {
+    int fd = open(file, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (fd < 0)
         return;
     if (n > 0)
-        write(fd, line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
+        write(fd, line, (size_t)n);
     close(fd);
+}
+
+static void report(const char *what, const void *at, const char *fallback) {
+    char line[128];
+    int n = snprintf(line, sizeof line, "pid=%d %s %p fallbacks=%s\n", (int)getpid(), what, at, fallback);
+    if (n >= (int)sizeof line)
+        n = sizeof line - 1;
+    append(LOG, line, n);
+}
+
+static void report_crop(const char *what) {
+    char line[64];
+    int n = snprintf(line, sizeof line, "pid=%d crop=%s\n", (int)getpid(), what);
+    if (n >= (int)sizeof line)
+        n = sizeof line - 1;
+    append(CROP_LOG, line, n);
+}
+
+/* The Android Auto service, not AndroidAutoApp: /proc/self/exe is SERVICE_EXE */
+static int in_service(void) {
+    char exe[64];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n <= 0)
+        return 0;
+    exe[n] = 0;
+    return !strcmp(exe, SERVICE_EXE);
 }
 
 /* Takes this library out of LD_PRELOAD (space- or colon-separated), keeping any other entries. */
@@ -172,10 +240,14 @@ static void leave_preload(void) {
 
 __attribute__((constructor)) static void aafs_patch(void) {
     void *at, *at2;
-    const char *what = patch_site(&sites[0], &at);
-    const char *fallback = "skipped";
-    if (!strcmp(what, "patched") || !strcmp(what, "already"))
-        fallback = patch_site(&sites[1], &at2);
-    report(what, at, fallback);
+    if (in_service()) {
+        report_crop(patch_site(&crop_site, (unsigned char *)CROP_FN, &at));
+    } else {
+        const char *what = patch_site(&sites[0], 0, &at);
+        const char *fallback = "skipped";
+        if (!strcmp(what, "patched") || !strcmp(what, "already"))
+            fallback = patch_site(&sites[1], 0, &at2);
+        report(what, at, fallback);
+    }
     leave_preload();
 }

@@ -94,6 +94,10 @@ def test_patch_words_agree():
     fb = {w[0]: w for w in tables["fallbacks"]}
     assert fb[0xec][2] == 0xe58d300c and fb[0x118][2] == 0xe58d200c and fb[0xfc][2] == NOP
     assert fb[0xe8][1:] == (0xe3a030f0, 0xe3a030f0) and fb[0x10c][1:] == (0xe3a020a0, 0xe3a020a0)
+    # the 720p crop: source right/bottom 1280/600, target 0,180,1920,900, stored with one stm
+    crop = [w[2] for w in tables["crop720"] if w[1] != w[2]]
+    assert crop == [0xe3a01c05, 0xe3a02f96, 0xe3a03000, 0xe3a050b4, 0xe3a0bd1e, 0xe3a0cfe1,
+                    0xe28defe5, 0xe88e182e]
     c = (NAC_SRC / "aafs" / "aafs.c").read_text(encoding="utf-8")
     assert "_ZN20AAutoHMIUIFwkAdaptor14getVisibleAreaEv" in c
     assert "CAAPVideoScreenSize39getListOfAllPossibleVideoConfigurationsEv" in c
@@ -111,7 +115,7 @@ def _patch_tables() -> dict[str, list[tuple[int, int, int]]]:
     for name, body in re.findall(r"static const struct word (\w+)\[\] = \{(.*?)\n\};", c, re.S):
         out[name] = [(int(a, 16), int(b, 16), NOP if d == "NOP" else int(d, 16))
                      for a, b, d in re.findall(r"\{(0x[0-9a-f]+), (0x[0-9a-f]+), (0x[0-9a-f]+|NOP)\}", body)]
-    assert set(out) == {"visible_area", "fallbacks"}
+    assert set(out) == {"visible_area", "fallbacks", "crop720"}
     return out
 
 
@@ -131,7 +135,8 @@ def _words_at(lib, vaddr: int, offsets) -> list[int]:
 def test_stock_words_are_the_firmwares():
     tables = _patch_tables()
     for name, lib, fn in (("visible_area", "usr/lib/ovip/AAuto/libAAutoHMILib.so.1.0.0", 0x2ef49a14),
-                          ("fallbacks", "usr/lib/ovip/Android/libAndroidAutoAppLogic.so", 0x2ee57d80)):
+                          ("fallbacks", "usr/lib/ovip/Android/libAndroidAutoAppLogic.so", 0x2ee57d80),
+                          ("crop720", "usr/bin/conn_AndroidAutoProjection.out", 0x762c4)):
         words = tables[name]
         assert _words_at(FIRMWARE / lib, fn,[w[0] for w in words]) == [w[1] for w in words], name
 
