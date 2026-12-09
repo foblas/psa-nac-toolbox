@@ -56,9 +56,12 @@ class ClusterTest(Action):
             host_commands=[
                 f"ssh -p {int(kwargs.get('ssh_port', DEFAULT_PORT))} root@{kwargs.get('nac_ip', '?')}",
             ],
-            warnings=["Puts a media frame on the car's instrument-cluster bus; the cluster shows "
-                      "the text until the next media update. On a car the cluster must be coded "
-                      "for the media display; on the bench it shows regardless (SENSOR_INJECT_44.md)."],
+            warnings=["Play something through Android Auto first: the MATT shows this frame only "
+                      "while Android Auto is the NAC's audio source. With the radio playing it ignores "
+                      "it, even though the frame goes out on the bus and the MATT acknowledges it "
+                      "(bench, 42.01, 2026-12-09). nac-appserver sends the track only then too.",
+                      "Puts a media frame on the car's instrument-cluster bus; the cluster shows "
+                      "the text until the next media update."],
             description="Send a test track to the cluster",
         )
 

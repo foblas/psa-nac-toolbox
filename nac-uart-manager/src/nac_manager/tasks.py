@@ -232,7 +232,9 @@ TASKS: list[Task] = [
             "it as CLUSTER_OFFSET (Android Auto turn-by-turn: settings, or the NAC settings "
             "page). It sends "
             "the same frame the Android Auto track uses, so a text that shows here shows from the "
-            "app server too. Uses SSH (run Enable SSH access first). See "
+            "app server too. Play something through Android Auto first: the cluster shows the "
+            "text only while Android Auto is the audio source (with the radio it ignores it, "
+            "though ACCEPTED). Uses SSH (run Enable SSH access first). See "
             "nac_src/SENSOR_INJECT_44.md."
         ),
         params=[

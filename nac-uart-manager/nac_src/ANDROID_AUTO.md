@@ -945,6 +945,20 @@ title again (SensorFramework sends a frame for unchanged values). The owner:
 the MATT showed each title, the radio, and the title again. Tests:
 `test_cluster` (the text and the bench's body byte for byte).
 
+**Only while Android Auto is the source (bench 42.01, 2026-12-09).** With
+the radio playing, `nac-clustertest` frames went out complete (bridge
+monitor, Destination / Incoming: `10 10 26 00 FF FF FF FF`, `21 "Wake Me"`,
+`22 " Up"`, the MATT's flow control `30 00 0A` on `0x2DC` in between) and the
+MATT showed **nothing**; with Android Auto playing the same frame shows. So
+the MATT takes the media layout only when the NAC's audio source agrees,
+which the sender's Android Auto condition already ensures. Not the source
+frame `0x165`: it stayed `C0 00 00 00 00` on radio and on USB, and it is not
+in SensorFramework's catalogue (no `setSignals` route; nor `0x1A5` / `0x1E5`),
+so it most likely comes from the VUC. Where the MATT learns the source was not
+found. The NAC's own USB export differs from ours: byte 1 `01` (ours `00`),
+track `00 01` / count `00 02`, and the text as three NUL-separated strings
+(`title 00 artist 00 album`, a space for an empty one).
+
 ## Reading the logs (DLT)
 
 The services log to `dlt-daemon` (TCP 3490), which keeps up to 10 MB while

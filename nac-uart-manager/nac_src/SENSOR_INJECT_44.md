@@ -165,7 +165,10 @@ When the MATT track stops working after a firmware update, the log shows
    the step and the reason (connecting, no reply within 3 s, or SensorFramework's
    error reply). A wrong base can still be ACCEPTED when its IDs are other valid
    signals (on 42.01, offset 15 is), so the MATT is the real test: step the
-   offset until the text appears there. The tool reuses the appserver's own frame
+   offset until the text appears there. **Play something through Android
+   Auto first:** the MATT ignores the media frame while the radio is the
+   source, even when it is accepted and goes out on the bus (ANDROID_AUTO.md,
+   "Only while Android Auto is the source"). The tool reuses the appserver's own frame
    (`cluster_test_inject` in cluster.c), so what it shows matches the live
    Android Auto track.
 3. **Set it** as `CLUSTER_OFFSET` (manager task, NAC settings page, or
