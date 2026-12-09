@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import re
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 
@@ -82,12 +83,57 @@ def test_settings_description():
 def test_patch_words_agree():
     """The library patches the words AA_FULLSCREEN.md describes, and 64-aafs.sh checks
     for the firmware they were read from."""
+    tables = _patch_tables()
+    area = tables["visible_area"]
+    assert [w[1] for w in area if w[0] >= 0xa0] == [0x9a000005, 0xe2437e4b, 0xe3a0ce4b, 0xe1a0300c,
+                                                     0xe584c02c, 0xe08220a7, 0xe5842024]
+    assert [w[2] for w in area if w[0] >= 0xa0] == [0xe3a03d1e, 0xe3a02000, 0xe584302c, 0xe5842024,
+                                                     NOP, NOP, NOP]
+    assert (0x84, 0xe3530e4b, 0xe3530e4b) in area  # the 1200 cap, only checked
+    # the fallbacks: 720p gets height margin 240 (r3), 480p 160 (r2), at [sp, #0xc]
+    fb = {w[0]: w for w in tables["fallbacks"]}
+    assert fb[0xec][2] == 0xe58d300c and fb[0x118][2] == 0xe58d200c and fb[0xfc][2] == NOP
+    assert fb[0xe8][1:] == (0xe3a030f0, 0xe3a030f0) and fb[0x10c][1:] == (0xe3a020a0, 0xe3a020a0)
     c = (NAC_SRC / "aafs" / "aafs.c").read_text(encoding="utf-8")
-    assert "0x9a000005, 0xe2437e4b, 0xe3a0ce4b, 0xe1a0300c, 0xe584c02c, 0xe08220a7, 0xe5842024" in c
-    for word in ("0xe3a03d1e", "0xe3a02000", "0xe584302c", "0xe5842024"):
-        assert word in c.split("patch[WORDS]")[1]
-    assert "_ZN20AAutoHMIUIFwkAdaptor14getVisibleAreaEv" in c and "PATCH_AT 0xa0" in c
+    assert "_ZN20AAutoHMIUIFwkAdaptor14getVisibleAreaEv" in c
+    assert "CAAPVideoScreenSize39getListOfAllPossibleVideoConfigurationsEv" in c
     assert "HMI_SHA=b7d3a29c64d4fb2ab88f6a12c273b569d6dbbd72233124801c684c9622a8a270" in rf.read(af.START).decode()
+
+
+NOP = 0xe1a00000
+FIRMWARE = NAC_SRC.parents[1] / "42.01.72.32_NAC-r0_extracted"
+
+
+def _patch_tables() -> dict[str, list[tuple[int, int, int]]]:
+    """aafs.c's tables of {offset, stock word, patched word}, by name."""
+    c = (NAC_SRC / "aafs" / "aafs.c").read_text(encoding="utf-8")
+    out = {}
+    for name, body in re.findall(r"static const struct word (\w+)\[\] = \{(.*?)\n\};", c, re.S):
+        out[name] = [(int(a, 16), int(b, 16), NOP if d == "NOP" else int(d, 16))
+                     for a, b, d in re.findall(r"\{(0x[0-9a-f]+), (0x[0-9a-f]+), (0x[0-9a-f]+|NOP)\}", body)]
+    assert set(out) == {"visible_area", "fallbacks"}
+    return out
+
+
+def _words_at(lib, vaddr: int, offsets) -> list[int]:
+    """Words of a prelinked ARM ELF at vaddr + each offset, through its section headers."""
+    d = lib.read_bytes()
+    shoff, = struct.unpack_from("<I", d, 0x20)
+    shentsize, shnum = struct.unpack_from("<HH", d, 0x2e)
+    secs = [struct.unpack_from("<IIIIIIIIII", d, shoff + i * shentsize) for i in range(shnum)]
+
+    def offset(v):
+        return next(v - s[3] + s[4] for s in secs if s[3] and s[1] != 8 and s[3] <= v < s[3] + s[5])
+    return [struct.unpack_from("<I", d, offset(vaddr + o))[0] for o in offsets]
+
+
+@pytest.mark.skipif(not FIRMWARE.is_dir(), reason="the extracted 42.01.72.32 firmware isn't here")
+def test_stock_words_are_the_firmwares():
+    tables = _patch_tables()
+    for name, lib, fn in (("visible_area", "usr/lib/ovip/AAuto/libAAutoHMILib.so.1.0.0", 0x2ef49a14),
+                          ("fallbacks", "usr/lib/ovip/Android/libAndroidAutoAppLogic.so", 0x2ee57d80)):
+        words = tables[name]
+        assert _words_at(FIRMWARE / lib, fn,[w[0] for w in words]) == [w[1] for w in words], name
 
 
 @needs_sh

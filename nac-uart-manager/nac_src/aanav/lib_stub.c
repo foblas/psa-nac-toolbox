@@ -45,6 +45,10 @@ STUB(lseek)
 STUB(sleep)
 /* also for libnac-aafs.so (aafs/aafs.c) */
 STUB(getpid)
+STUB(setenv)
+STUB(unsetenv)
+STUB(strcspn)
+STUB(strcmp)
 #endif
 
 #ifdef STUB_LIBDL
