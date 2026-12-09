@@ -5,6 +5,7 @@
 #   aawifi-helper.sh ap-on SSID KEYFILE   the NAC's own hotspot (wifimgr) with
 #                                         SSID and the key in KEYFILE, until ap-off
 #   aawifi-helper.sh ap-off               the hotspot off, its own settings back
+#   aawifi-helper.sh ap-lost              the hotspot went away by itself: only our config out
 #   aawifi-helper.sh client-off           the NAC's Wi-Fi client off (it shares the
 #                                         radio and its scans stall the session)
 #   aawifi-helper.sh client-on            the client back on the networks it had
@@ -104,6 +105,15 @@ ap-off)
     event "ap-off: hotspot off"
     exit 0
     ;;
+ap-lost)
+    # the hotspot went away without the daemon (wifimgr restarted, or the NAC's
+    # own hotspot switch): only our config out of wifimgr's way, no ApDisable (a
+    # hotspot there now is the NAC's own)
+    mounted && umount "$C"
+    rm -f "$R/shim-hostapd.conf"
+    event "ap-lost: the hotspot was gone; our config taken out of wifimgr's way"
+    exit 0
+    ;;
 event)
     shift
     event "$*"
@@ -144,7 +154,7 @@ client-on)
     exit $rc
     ;;
 *)
-    echo "usage: $0 ap-on SSID KEYFILE | ap-off | client-off | client-on | event TEXT"
+    echo "usage: $0 ap-on SSID KEYFILE | ap-off | ap-lost | client-off | client-on | event TEXT"
     exit 2
     ;;
 esac

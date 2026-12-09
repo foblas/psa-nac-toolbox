@@ -240,6 +240,36 @@ def test_ap_on_gives_up_after_four_tries(tmp_path):
 
 
 @needs_sh
+def test_ap_lost_leaves_the_nacs_own_hotspot_alone(tmp_path):
+    """The hotspot went away without the daemon: only our config out, no ApDisable (a hotspot
+    there now would be the NAC's own)."""
+    b = tmp_path / "bin"
+    b.mkdir()
+    for name, body in HELPER_FAKES:
+        (b / name).write_text(body, newline="\n")
+        (b / name).chmod(0o755)
+    (tmp_path / "calls").write_text("")
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "shim-hostapd.conf").write_text("ssid=NAC-AndroidAuto\n")
+    p = lambda x: x.as_posix()  # noqa: E731
+    script = helper_script(tmp_path, tmp_path / "shim-hostapd.conf")
+    r = subprocess.run([SH, "-c", script, "helper", "ap-lost", "NAC-AndroidAuto", "key"], capture_output=True,
+                       text=True, env={"PATH": f"{p(b)}:/usr/bin:/bin", "T": p(tmp_path)})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "calls").read_text() == ""  # no wifimgr call at all
+    assert not (tmp_path / "run" / "shim-hostapd.conf").exists()
+    assert events(tmp_path) == ["ap-lost: the hotspot was gone; our config taken out of wifimgr's way"]
+
+
+def test_daemon_checks_the_hotspot_itself():
+    """The daemon checks unifi1 (Master mode and an address) before a handshake and every
+    5 s, instead of trusting its own ap_on (nac_src/aawifi/aawifi.c)."""
+    c = (Path(__file__).resolve().parents[1] / "nac_src" / "aawifi" / "aawifi.c").read_text(encoding="utf-8")
+    assert "if (ap_on && !hotspot_up())\n                    hotspot_lost(" in c
+    assert 'helper(st, "ap-lost")' in c and "0x8B07 /* SIOCGIWMODE */" in c
+
+
+@needs_sh
 def test_event_log_moves_to_dot_1_at_64_kb(tmp_path):
     conf = tmp_path / "shim-hostapd.conf"
     script = helper_script(tmp_path, conf)

@@ -749,6 +749,23 @@ daemon`) and `66-aawifi.sh` now do about them:
    MSG_DONTWAIT`: a live phone sends nothing first, so no data; a closed one
    reads 0), drops a closed one and waits for the next, within the same 20 s.
 
+6. **The daemon trusting its own idea of the hotspot** (2026-12-09). A
+   restart of `wifi.service` took the hotspot away; the daemon still had
+   `ap_on` set, skipped `ap-on` and gave the phone the details of a network
+   that wasn't there. The NAC's own hotspot switch would do the same. **Now**
+   the daemon checks `unifi1` itself (`SIOCGIWMODE` = Master, and an
+   address; the address alone stays after `ApDisable`) when the phone opens
+   `MIP` and every 5 s while it thinks the hotspot is on (twice in a row
+   missing counts). Then: "the hotspot is gone", `aawifi-helper.sh ap-lost`
+   (our config unmounted, no `ApDisable`: a hotspot there now is the NAC's
+   own), the client back if the daemon took it off, and a fresh `ap-on` on
+   the phone's next try.
+
+   **Restarting `wifi.service`** (bench, same day) resets the chip without a
+   reboot: the client was back on its network after 8 s and a hotspot start
+   right after worked in 4 s. A candidate for the daemon's own recovery after
+   repeated failed starts (not built yet; never during a session or call).
+
 **The event log** (2026-12-09): `/Data/mnt-wt/custom/var/aawifi-events.log`
 (at 64 KB it moves to `.1`), because the journal here keeps about 2 minutes
 and `/tmp` goes with every reboot, so the morning's failures above could only

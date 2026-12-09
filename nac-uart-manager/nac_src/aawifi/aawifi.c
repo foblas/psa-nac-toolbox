@@ -544,6 +544,32 @@ static int interface_address(const char *ifname, char *ip, size_t size)
     return 0;
 }
 
+/* The hotspot really on: unifi1 in access point mode with an address. The
+ * address alone isn't enough, wifimgr leaves it after ApDisable. The daemon
+ * can't go by its own ap_on alone: a restart of wifi.service (bench
+ * 2026-12-09) or the NAC's own hotspot switch takes the hotspot away without
+ * telling it, and the phone then got the details of a network that wasn't
+ * there. SIOCGIWMODE is what iwconfig shows as "Mode:Master". */
+static int hotspot_up(void)
+{
+    char ip[32];
+    if (interface_address("unifi1", ip, sizeof ip) < 0)
+        return 0;
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0)
+        return 0;
+    struct {
+        char name[16];
+        unsigned int mode;           /* struct iwreq: the name, then the union (u.mode) */
+        unsigned char rest[12];
+    } w;
+    memset(&w, 0, sizeof w);
+    snprintf(w.name, sizeof w.name, "unifi1");
+    int rc = ioctl(s, 0x8B07 /* SIOCGIWMODE */, &w);
+    close(s);
+    return rc == 0 && w.mode == 3 /* IW_MODE_MASTER */;
+}
+
 static void read_line(const char *path, char *out, size_t size)
 {
     out[0] = 0;
@@ -564,6 +590,21 @@ static int helper(const struct settings *st, const char *what)
     stamp();
     printf("daemon: helper %s: %d\n", what, rc);
     return rc;
+}
+
+/* The hotspot went away without the daemon (hotspot_up): take its config out of
+ * wifimgr's way (the NAC's own hotspot must not come up with our SSID and key),
+ * put the client back if the daemon took it off, and start afresh next time. */
+static void hotspot_lost(const struct settings *st, int *ap_on, int *client_off)
+{
+    stamp();
+    printf("daemon: the hotspot is gone (wifimgr restarted or switched it off): starting it afresh next time\n");
+    helper(st, "ap-lost");
+    *ap_on = 0;
+    if (*client_off) {
+        helper(st, "client-on");
+        *client_off = 0;
+    }
 }
 
 /* ---- the connected phone (TelephonyService) ---- */
@@ -715,6 +756,8 @@ static int run_daemon(int argc, char **argv)
     /* RESCUE: since when the known phone waits without MIP; once per stretch */
     time_t waiting_since = 0, gone_since = 0, last_check = 0, attempt_since = 0;
     int rescued = 0, first_check = 1;
+    time_t last_ap_check = 0;   /* hotspot_up, every 5 s while ap_on */
+    int ap_missing = 0;
     while (!stopping) {
         if (bus.fd < 0 && dbus_open(&bus) < 0) {
             sleep(5);
@@ -755,6 +798,8 @@ static int run_daemon(int argc, char **argv)
                 stamp();
                 printf("daemon: no key in %s\n", st.key_file);
             } else {
+                if (ap_on && !hotspot_up())
+                    hotspot_lost(&st, &ap_on, &client_off);
                 if (!ap_on) {
                     if (helper(&st, "ap-on") == 0)
                         ap_on = 1;
@@ -830,6 +875,17 @@ static int run_daemon(int argc, char **argv)
                 }
             }
             first_check = 0;
+        }
+
+        /* every 5 s: is the hotspot the daemon thinks is on still there? Twice
+         * in a row, so a moment of the driver's doesn't count */
+        if (ap_on && now - last_ap_check >= 5) {
+            last_ap_check = now;
+            ap_missing = hotspot_up() ? 0 : ap_missing + 1;
+            if (ap_missing >= 2) {
+                hotspot_lost(&st, &ap_on, &client_off);
+                ap_missing = 0;
+            }
         }
 
         if (ap_on && !session && !last && now - activity > st.idle) {
