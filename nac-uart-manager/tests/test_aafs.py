@@ -98,8 +98,11 @@ def test_patch_words_agree():
     crop = [w[2] for w in tables["crop720"] if w[1] != w[2]]
     assert crop == [0xe3a01c05, 0xe3a02f96, 0xe3a03000, 0xe3a050b4, 0xe3a0bd1e, 0xe3a0cfe1,
                     0xe28defe5, 0xe88e182e]
-    # touches: the y offset becomes a constant 180 (sub r3, r8, #0xb4)
-    assert [w[1:] for w in tables["touch_y"] if w[1] != w[2]] == [(0xe04830ac, 0xe24830b4)]
+    # touches: x * k, (y - 180) * k, k = 0xaaab/65536 for a 1280 wide frame, else 0x10000/65536
+    touch = [w[2] for w in tables["touch_y"] if w[1] != w[2]]
+    assert touch == [0xe5980000, 0xe5981004, 0xe35e0c05, 0x030acaab, 0x13a0c801, 0xe24110b4,
+                     0xe0000c90, 0xe0010c91, 0xe1a00840, 0xe1a01841, 0xe589003c, 0xe5891040, NOP]
+    assert (1919 * 0xaaab) >> 16 == 1279 and ((899 - 180) * 0xaaab) >> 16 == 479
     c = (NAC_SRC / "aafs" / "aafs.c").read_text(encoding="utf-8")
     assert "_ZN20AAutoHMIUIFwkAdaptor14getVisibleAreaEv" in c
     assert "CAAPVideoScreenSize39getListOfAllPossibleVideoConfigurationsEv" in c

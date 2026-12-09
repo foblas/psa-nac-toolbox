@@ -49,18 +49,19 @@
  *    the running service: a live write there crashed it (2026-12-09), likely
  *    a thread running half-old, half-new code.
  *
- * 4. Touches in the same service. CInputHandler::sendTouchEvent sends a
- *    finger's surface position minus half the frame's margins, unscaled: the
- *    phone scales it from the touch screen size it was given (the cfg's
- *    screen, 1920x1080) to its frame. Right for a 1080p phone (margin 360:
- *    y - 180), but a 720p phone (margin 240) got y - 120, so every tap landed
- *    60 surface pixels below the finger. The y subtraction becomes a
- *    constant
+ * 4. Touches in the same service. The phone takes a touch in pixels of its
+ *    picture (the frame minus its margins). CInputHandler::sendTouchEvent
+ *    sends the finger's surface position minus half the margins, scaling it
+ *    only for an 800x480 frame on a 1280x720 surface: 1:1 otherwise. Right
+ *    for a 1080p phone on the 1920x1080 surface, but a 720p phone got
+ *    1920x1080 surface pixels for its 1280x480 picture, so most taps fell
+ *    outside it and did nothing. The scaling becomes (frame width 1280: k =
+ *    2/3, as 0xaaab/65536; otherwise k = 1)
  *
- *      +0xc4  sub r3, r8, #0xb4    (was: sub r3, r8, ip, lsr #1)
+ *      x = x_surface * k        y = (y_surface - 180) * k
  *
- *    180 for every frame patch 2 leaves (1080p 360/2; 720p 240/2 x 1.5;
- *    480p 160/2 x 2.25). x has no margin.
+ *    (wm 0, 180 = the 1080p margin 360/2 in surface pixels, the same rows
+ *    the crop shows). A 480p phone isn't scaled (not seen yet).
  *
  * In AndroidAutoApp: writes one line to /tmp/nac-aafs.log, "pid=<pid>
  * patched|already|mismatch|nosymbol|mprotect <address> fallbacks=<same
@@ -132,11 +133,21 @@ static const struct word crop720[] = {
 
 /* offsets from TOUCH_FN (0x78638) */
 static const struct word touch_y[] = {
-    {0xb0, 0xe5942088, 0xe5942088}, /* ldr r2, [r4, #0x88] (frame height) */
-    {0xb4, 0xe3520e1e, 0xe3520e1e}, /* cmp r2, #0x1e0 (the 480p branch) */
-    {0xc0, 0xe594c090, 0xe594c090}, /* ldr ip, [r4, #0x90] (height margin) */
-    {0xc4, 0xe04830ac, 0xe24830b4}, /* sub r3, r8, ip, lsr #1 -> sub r3, r8, #0xb4 */
-    {0xc8, 0xe5893040, 0xe5893040}, /* str r3, [sb, #0x40] (the touch's y) */
+    {0x94, 0xe594e084, 0xe594e084}, /* ldr lr, [r4, #0x84] (frame width, kept) */
+    {0x98, 0xe35e0e32, 0xe5980000}, /* cmp lr, #0x320          -> ldr r0, [r8]       x */
+    {0x9c, 0x0a000078, 0xe5981004}, /* beq (800x480 scaling)    -> ldr r1, [r8, #4]   y */
+    {0xa0, 0xe594c08c, 0xe35e0c05}, /* ldr ip, [r4, #0x8c]      -> cmp lr, #0x500 */
+    {0xa4, 0xe5982000, 0x030acaab}, /* ldr r2, [r8]             -> movweq ip, #0xaaab (2/3) */
+    {0xa8, 0xe04230ac, 0x13a0c801}, /* sub r3, r2, ip, lsr #1   -> movne ip, #0x10000 (1) */
+    {0xac, 0xe589303c, 0xe24110b4}, /* str r3, [sb, #0x3c]      -> sub r1, r1, #0xb4 */
+    {0xb0, 0xe5942088, 0xe0000c90}, /* ldr r2, [r4, #0x88]      -> mul r0, r0, ip */
+    {0xb4, 0xe3520e1e, 0xe0010c91}, /* cmp r2, #0x1e0           -> mul r1, r1, ip */
+    {0xb8, 0x0a000061, 0xe1a00840}, /* beq (480p scaling)       -> asr r0, r0, #16 */
+    {0xbc, 0xe5988004, 0xe1a01841}, /* ldr r8, [r8, #4]         -> asr r1, r1, #16 */
+    {0xc0, 0xe594c090, 0xe589003c}, /* ldr ip, [r4, #0x90]      -> str r0, [sb, #0x3c] */
+    {0xc4, 0xe04830ac, 0xe5891040}, /* sub r3, r8, ip, lsr #1   -> str r1, [sb, #0x40] */
+    {0xc8, 0xe5893040, NOP},        /* str r3, [sb, #0x40] */
+    {0xcc, 0xe3570000, 0xe3570000}, /* cmp r7, #0 (kept) */
 };
 
 static const struct site sites[] = {
