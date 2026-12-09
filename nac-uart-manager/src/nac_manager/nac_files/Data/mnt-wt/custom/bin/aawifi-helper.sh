@@ -8,6 +8,12 @@
 #   aawifi-helper.sh client-off           the NAC's Wi-Fi client off (it shares the
 #                                         radio and its scans stall the session)
 #   aawifi-helper.sh client-on            the client back on the networks it had
+#   aawifi-helper.sh event TEXT           a line in the event log (below)
+#
+# The event log, /Data/mnt-wt/custom/var/aawifi-events.log, keeps what went on
+# across reboots (/tmp and the journal, about 2 minutes here, don't): the
+# daemon's decisions (66-aawifi.sh copies them), every hotspot try, and
+# wifimgr's own lines when a start fails. At 64 KB it moves to .1.
 #
 # The hotspot settings are never changed: a config in /run (tmpfs) is
 # bind-mounted over wifimgr's file while the hotspot is on, and unmounted after.
@@ -18,6 +24,19 @@ C=/Data/mnt-wt/public/efs/wifi/shim-hostapd.conf
 W="dbus-send --system --print-reply --dest=com.contiautomotive.WIFI.MgrService /com/contiautomotive/WIFI/WIFIObject com.contiautomotive.WIFIManager"
 CM="dbus-send --system --print-reply --dest=net.connman"
 
+EVENTS=/Data/mnt-wt/custom/var/aawifi-events.log
+
+event() {
+    mkdir -p "${EVENTS%/*}"
+    [ -f "$EVENTS" ] && [ "$(wc -c < "$EVENTS")" -gt 65536 ] && mv -f "$EVENTS" "$EVENTS.1"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') up $(cut -d. -f1 /proc/uptime 2>/dev/null) $*" >> "$EVENTS"
+}
+# wifimgr's and hostapd's journal lines of the last $1 seconds, without its constant noise
+wifimgr_lines() {
+    journalctl -q --no-pager --since -"$1"s 2>/dev/null | grep -E 'wifimgr|hostapd|dnsmasq' |
+        grep -vE 'P2P OUI|akmSuite|CsrWifiSmeMibAccess|ApFreeMessageContents|WifiApHandler|CSR_WIFI_SME_PRIM|unifi0 |Mode:|RTS thr|Encryption key|Power Management|Link Quality|Rx invalid|Tx excessive' |
+        tail -n 15 | cut -c 1-200
+}
 mounted() { grep -q " $C " /proc/mounts; }
 ap_address() { ip -4 addr show unifi1 2>/dev/null | grep -q "inet "; }
 # the address alone can be left over from an earlier hotspot
@@ -61,9 +80,16 @@ ap-on)
             sleep 1
             i=$((i + 1))
         done
-        ap_master && ap_address &&
-            { echo "ap-on: $(ip -4 addr show unifi1 | grep -o 'inet [0-9.]*') (try $try)"; exit 0; }
-        echo "ap-on: try $try: unifi1 got no address"
+        if ap_master && ap_address; then
+            msg="ap-on: $(ip -4 addr show unifi1 | grep -o 'inet [0-9.]*') (try $try, $(( $(date +%s) - t0 )) s)"
+            echo "$msg"
+            event "$msg"
+            exit 0
+        fi
+        msg="ap-on: try $try: unifi1 got no address ($(( $(date +%s) - t0 )) s)"
+        echo "$msg"
+        event "$msg"
+        wifimgr_lines $(( $(date +%s) - t0 + 2 )) | while IFS= read -r l; do event "  | $l"; done
         [ $try -ge $AP_TRIES ] && exit 1
         $W.ApDisable > /dev/null 2>&1
         sleep 3
@@ -75,6 +101,12 @@ ap-off)
     sleep 3
     mounted && umount "$C"
     rm -f "$R/shim-hostapd.conf"
+    event "ap-off: hotspot off"
+    exit 0
+    ;;
+event)
+    shift
+    event "$*"
     exit 0
     ;;
 client-off)
@@ -86,6 +118,7 @@ client-off)
             $CM "$s" net.connman.Service.Disconnect > /dev/null 2>&1
             echo "$s" >> "$R/client.services"
             echo "client-off: $s"
+            event "client-off: $s"
             ;;
         esac
     done
@@ -104,13 +137,14 @@ client-on)
         done
         st=$(service_state "$s")
         echo "client-on: $s $st"
+        event "client-on: $s $st"
         case "$st" in online|ready) ;; *) rc=1 ;; esac
     done
     rm -f "$R/client.services"
     exit $rc
     ;;
 *)
-    echo "usage: $0 ap-on SSID KEYFILE | ap-off | client-off | client-on"
+    echo "usage: $0 ap-on SSID KEYFILE | ap-off | client-off | client-on | event TEXT"
     exit 2
     ;;
 esac

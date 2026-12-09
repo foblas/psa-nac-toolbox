@@ -737,6 +737,16 @@ daemon`) and `66-aawifi.sh` now do about them:
    `wifimgr` has logged the failure (journal), not after the full 25 s. Each
    try is in the daemon log (`ap-on: try N: ...`, `ap-on: inet ... (try N)`).
 
+**The event log** (2026-12-09): `/Data/mnt-wt/custom/var/aawifi-events.log`
+(at 64 KB it moves to `.1`), because the journal here keeps about 2 minutes
+and `/tmp` goes with every reboot, so the morning's failures above could only
+be pieced together live. One line per event, with date and uptime: each
+`66-aawifi.sh` result, the daemon's own decisions (`daemon: ...` lines, copied
+by the supervisor loop in 66) and the handshake's outcome (`rfcomm: done`),
+every hotspot try, and after a failed try `wifimgr`'s journal lines of that
+try (`  | ...`, its constant noise left out). `aawifi-helper.sh event TEXT`
+adds a line. Removing the app deletes it.
+
 ### Session froze when the phone left the hotspot (2026-12-04)
 
 On 44.07 a phone leaving the hotspot left Android Auto frozen on its last

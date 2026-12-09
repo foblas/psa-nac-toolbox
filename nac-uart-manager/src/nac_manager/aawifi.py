@@ -18,6 +18,7 @@ On the NAC:
     /Data/mnt-wt/custom/share/aawifi/settings   what the NAC settings page shows (all but SSID and PORT)
     /tmp/nac-aawifi.state                       66-aawifi.sh's last result
     /tmp/nac-aawifi.log                         the daemon's log
+    /Data/mnt-wt/custom/var/aawifi-events.log   what happened, kept across reboots (.1: the older part)
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ CUSTOM = "/Data/mnt-wt/custom"
 LIB = f"{CUSTOM}/bin/libnac-aawifi.so"
 DAEMON = f"{CUSTOM}/bin/nac-aawifi"
 HELPER = f"{CUSTOM}/bin/aawifi-helper.sh"
+EVENTS = f"{CUSTOM}/var/aawifi-events.log"
 AANAV_START = f"{CUSTOM}/start.d/65-aanav.sh"
 START = f"{CUSTOM}/start.d/66-aawifi.sh"
 CONF = f"{CUSTOM}/etc/aawifi.conf"
@@ -200,12 +202,13 @@ def remove_command(keep_settings: bool = True) -> str:
     daemon; 65 then drops the hook from the service), delete the files. The key is
     kept with the settings. 65-aanav.sh stays: turn-by-turn shares it."""
     c, s = shell_quote(CONF), shell_quote(START)
-    files = [LIB, DAEMON, HELPER, START, FAILED, DESCRIPTION] + ([] if keep_settings else [CONF, KEY])
+    files = [LIB, DAEMON, HELPER, START, FAILED, DESCRIPTION, EVENTS, EVENTS + ".1"] + ([] if keep_settings else [CONF, KEY])
     return (f"if [ -f {s} ]; then [ -f {c} ] && cp {c} {c}.keep; "
             f"printf 'WIRELESS=0\\n' > {c}; sh {s} > {shell_quote(START_LOG)} 2>&1; "
             f"[ -f {c}.keep ] && mv -f {c}.keep {c} || rm -f {c}; fi; "
             f"rm -f {' '.join(shell_quote(f) for f in files)} {s}.bak {shell_quote(STATE)}; "
-            f"rmdir {shell_quote(DESCRIPTION.rsplit('/', 1)[0])} 2>/dev/null; "
+            f"rmdir {shell_quote(DESCRIPTION.rsplit('/', 1)[0])} {shell_quote(EVENTS.rsplit('/', 1)[0])} "
+            "2>/dev/null; "
             f"[ -f {shell_quote(AANAV_START)} ] && sh {shell_quote(AANAV_START)} > "
             f"{shell_quote(AANAV_LOG)} 2>&1; "
             "echo AW_REMOVED")

@@ -48,7 +48,7 @@ patched_sha() {
 }
 BT="dbus-send --system --print-reply --dest=com.contiautomotive.Bluetooth.MgrService"
 
-state() { echo "$*" > "$STATE"; echo "$*"; }
+state() { echo "$*" > "$STATE"; echo "$*"; sh "$BIN/aawifi-helper.sh" event "66-aawifi.sh: $*"; }
 setting() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([^[:space:]#]*\).*/\1/p" "$C" 2>/dev/null | tail -n 1; }
 spp_mounted() { grep -q " $SPP " /proc/mounts; }
 mip_port() { $BT /com/contiautomotive/Serial/Manager/BtSppObject com.contiautomotive.Serial.Manager.GetDevices 2>/dev/null | grep -q "spp/local/MIP"; }
@@ -151,10 +151,15 @@ firewall -I
 
 stop_daemon
 : > "$LOG"
+# The daemon's lines go to $LOG; its decisions and the handshake's outcome also
+# to the event log, which survives a reboot (aawifi-helper.sh event)
 nohup sh -c "echo \$\$ > $R/supervisor.pid
 while :; do
     [ \$(wc -c < $LOG) -gt 1048576 ] && : > $LOG
-    $BIN/nac-aawifi daemon $C >> $LOG 2>&1
+    $BIN/nac-aawifi daemon $C 2>&1 | while IFS= read -r l; do
+        echo \"\$l\" >> $LOG
+        case \"\$l\" in *' daemon: '*|*' rfcomm: done'*) sh $BIN/aawifi-helper.sh event \"\$l\" ;; esac
+    done
     sleep 5
 done" > /dev/null 2>&1 < /dev/null 9>&- &   # without the lock's fd: it would hold the lock forever
 sleep 1

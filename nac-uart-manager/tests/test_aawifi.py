@@ -150,7 +150,8 @@ echo "${m##*.}" >> "$T/calls"
 case "$m" in
   *.ApEnable)
     n=$(grep -c ApEnable "$T/calls")
-    if [ "$n" = "$(cat "$T/ok_at")" ]; then : > "$T/master"; else echo "BSS-START FAIL" > "$T/journal"; fi ;;
+    if [ "$n" = "$(cat "$T/ok_at")" ]; then : > "$T/master"; else
+      printf 'x wifimgr[1]: ERR .shim |P2P OUI matched\nx wifimgr[1]: BSS-START FAIL\n' > "$T/journal"; fi ;;
   *.ApDisable) rm -f "$T/master" "$T/journal" ;;
 esac
 exit 0
@@ -166,6 +167,23 @@ HELPER_FAKES = (
 )
 
 
+def helper_script(tmp: Path, conf: Path) -> str:
+    p = lambda x: x.as_posix()  # noqa: E731
+    script = (rf.read(aw.HELPER).decode()
+              .replace("R=/run/nac-aawifi", f"R={p(tmp / 'run')}")
+              .replace("C=/Data/mnt-wt/public/efs/wifi/shim-hostapd.conf", f"C={p(conf)}")
+              .replace(f"EVENTS={aw.EVENTS}", f"EVENTS={p(tmp / 'var' / 'events.log')}"))
+    assert script.count(p(tmp)) == 3, "the helper's paths changed: update the test"
+    return script
+
+
+def events(tmp: Path) -> list[str]:
+    """The event log's lines without their date and uptime"""
+    lines = (tmp / "var" / "events.log").read_text().splitlines()
+    assert all(len(line.split(" ", 4)) == 5 and line.split(" ")[2] == "up" for line in lines), lines
+    return [line.split(" ", 4)[4] for line in lines]
+
+
 def run_ap_on(tmp: Path, ok_at: str) -> tuple[subprocess.CompletedProcess, list[str]]:
     b = tmp / "bin"
     b.mkdir()
@@ -179,10 +197,7 @@ def run_ap_on(tmp: Path, ok_at: str) -> tuple[subprocess.CompletedProcess, list[
     key = tmp / "key"
     key.write_text("0123456789abcdef\n")
     p = lambda x: x.as_posix()  # noqa: E731
-    script = (rf.read(aw.HELPER).decode()
-              .replace("R=/run/nac-aawifi", f"R={p(tmp / 'run')}")
-              .replace("C=/Data/mnt-wt/public/efs/wifi/shim-hostapd.conf", f"C={p(conf)}"))
-    assert script.count(p(tmp)) == 2, "the helper's paths changed: update the test"
+    script = helper_script(tmp, conf)
     r = subprocess.run([SH, "-c", script, "helper", "ap-on", "NAC-AndroidAuto", p(key)], capture_output=True,
                        text=True, env={"PATH": f"{p(b)}:/usr/bin:/bin", "T": p(tmp)})
     return r, (tmp / "calls").read_text().split()
@@ -195,7 +210,13 @@ def test_ap_on_tries_again_at_once(tmp_path):
     r, calls = run_ap_on(tmp_path, "3")
     assert r.returncode == 0, r.stdout + r.stderr
     assert calls == ["ApEnable", "ApDisable", "ApEnable", "ApDisable", "ApEnable"]
-    assert "try 1: unifi1 got no address" in r.stdout and "inet 172.31.254.1 (try 3)" in r.stdout
+    assert "try 1: unifi1 got no address" in r.stdout and "inet 172.31.254.1 (try 3, " in r.stdout
+    # the event log: each try, and after a failure wifimgr's own lines without its noise
+    ev = events(tmp_path)
+    assert [e.split(" (")[0] for e in ev] == [
+        "ap-on: try 1: unifi1 got no address", "  | x wifimgr[1]: BSS-START FAIL",
+        "ap-on: try 2: unifi1 got no address", "  | x wifimgr[1]: BSS-START FAIL",
+        "ap-on: inet 172.31.254.1"]
     # the hotspot's own settings: the SSID and key in the copy, not in wifimgr's file
     assert "ssid=NAC-AndroidAuto" in (tmp_path / "run" / "shim-hostapd.conf").read_text()
     assert "ssid=System_Name" in (tmp_path / "shim-hostapd.conf").read_text()
@@ -204,7 +225,8 @@ def test_ap_on_tries_again_at_once(tmp_path):
 @needs_sh
 def test_ap_on_works_at_once(tmp_path):
     r, calls = run_ap_on(tmp_path, "1")
-    assert r.returncode == 0 and calls == ["ApEnable"] and "(try 1)" in r.stdout
+    assert r.returncode == 0 and calls == ["ApEnable"] and "(try 1, " in r.stdout and not r.stderr
+    assert [e.split(" (")[0] for e in events(tmp_path)] == ["ap-on: inet 172.31.254.1"]
 
 
 @needs_sh
@@ -214,6 +236,38 @@ def test_ap_on_gives_up_after_four_tries(tmp_path):
     assert r.returncode == 1
     assert calls.count("ApEnable") == 4 and calls.count("ApDisable") == 3
     assert "try 4: unifi1 got no address" in r.stdout
+    assert sum(e.startswith("ap-on: try") for e in events(tmp_path)) == 4
+
+
+@needs_sh
+def test_event_log_moves_to_dot_1_at_64_kb(tmp_path):
+    conf = tmp_path / "shim-hostapd.conf"
+    script = helper_script(tmp_path, conf)
+    log = tmp_path / "var" / "events.log"
+
+    def event(text: str) -> None:
+        r = subprocess.run([SH, "-c", script, "helper", "event", text], capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+
+    event("first")  # makes the folder
+    assert events(tmp_path) == ["first"]
+    log.write_bytes(b"x" * 65537 + b"\n")
+    event("66-aawifi.sh: on: MIP port served")
+    assert events(tmp_path) == ["66-aawifi.sh: on: MIP port served"]
+    assert (tmp_path / "var" / "events.log.1").stat().st_size == 65538
+
+
+def test_the_events_go_with_the_app():
+    rm = aw.remove_command(keep_settings=True)
+    assert aw.EVENTS in rm and aw.EVENTS + ".1" in rm
+    assert aw.EVENTS.startswith(aw.CUSTOM + "/var/")
+
+
+def test_66_copies_the_daemons_decisions_to_the_event_log():
+    script = rf.read(aw.START).decode()
+    assert "aawifi-helper.sh event \\\"\\$l\\\"" in script
+    assert "*' daemon: '*|*' rfcomm: done'*)" in script
+    assert 'state() { echo "$*" > "$STATE"; echo "$*"; sh "$BIN/aawifi-helper.sh" event' in script
 
 
 # --- 65-aanav.sh with the wireless hook -----------------------------------------------------
