@@ -778,6 +778,29 @@ sometimes refuses the next connection ("auth: REJECTED EXTERNAL ...") and the
 one after works; nac-appserver keeps its connection and reconnects on a
 failure, so it isn't affected.
 
+### Far turns: TomTom vs Android Auto (bench, 2026-12-09)
+
+The owner saw TomTom's turn page show the next turn from far away (48 km),
+and Android Auto's only near a turn. Findings:
+
+- **TomTom's frames** (`AEE2010_dest_in_2026_12_04_16_45_*.txt`, the last
+  km before turns): `0x169` with the arrow and distance (plus the arrival time
+  and destination distance), the ZOOM pop-up from 300-400 m counting down in
+  PSA's steps, then FIN_CONSIGNE 0. Between instructions it sends pictogram
+  63 with the distance invalid. It also sends `0x0A9` (NAV2), which nothing on
+  the bench acknowledges (the VUC repeats its first frame).
+- **The MATT shows far turns from our frame:** `nac-clustertest --picto 7
+  --meters 48000` (`0x169 87 3F FF 3F FF 02 57 FF`) showed the right arrow and
+  48 km. Pictogram 0 shows an open road; 63 an empty page.
+- **What the phone sends** (Google Maps, Lockito mock route onto the M3,
+  `nac-aanavmon`): a turn and a distance every 1-2 s at any distance, and the
+  real next maneuver where there is one: e.g. off-ramp right "Exit 151 E71 E79
+  M30" from 138 km (`unit` 2, display rounded to km), which the MATT showed
+  with its arrow and 136 km. But where the road changes name or number, Maps
+  reports that as the step: event 2 (name change), side 3, "M3", 5.6 km. That
+  goes out as pictogram 0 (open road) with the distance to that point. Android
+  Auto gives only the current step, so the turn after it can't be shown there.
+
 **Not tested yet:** what a real instrument cluster (`CMB`) shows, and miles/yards
 (the distance is always sent as metres; the NAC's own export has imperial
 encoders for cars set to miles).
