@@ -117,7 +117,7 @@ static void popup_tests(void)
     cluster_popup_update(&p2, &n2, 1000, &s2);
     CHECK(s2.zoom && s2.bar == 3, "and counts down near the turn: %d", s2.bar);
     cluster_state_from(&n2, &s2);
-    s2.segment = s2.junction = 0;  /* CLUSTER_JUNCTION=0: the fixed pictogram */
+    s2.segment = s2.junction = 0;  /* as a U-turn or an unknown side: the fixed pictogram */
     cluster_popup_update(&p2, &n2, 1500, &s2);
     CHECK(s2.zoom && s2.bar == 0, "the fixed pictogram gets no bar: %d", s2.bar);
     n2.meters = 1500;
@@ -310,15 +310,6 @@ int main(void)
     fputs("CLUSTER=1\n", f);
     fclose(f);
     CHECK(cluster_offset(conf) == 0, "no CLUSTER_OFFSET line: 0");
-
-    /* the pop-up style */
-    CHECK(cluster_junction_style(conf) == 1 && cluster_junction_style("/nonexistent") == 1,
-          "no CLUSTER_JUNCTION line, no file: junctions");
-    f = fopen(conf, "w");
-    fputs("CLUSTER=1\nCLUSTER_JUNCTION=0   # fixed arrows\nCLUSTER_JUNCTION=x\n", f);
-    fclose(f);
-    CHECK(cluster_junction_style(conf) == 0 && cluster_enabled(conf) == 1,
-          "CLUSTER_JUNCTION=0 (an invalid one after it ignored), CLUSTER still 1");
     remove(conf);
 
     if (failures) {

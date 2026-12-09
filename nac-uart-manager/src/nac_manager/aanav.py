@@ -38,12 +38,10 @@ HELP = {
     "START": "1 = also ask the phone to start the feed (not needed with the phones tried)",
     "TURN_IMAGE": "1 = also get the phone's own turn pictures (nac-appserver: navturn.json; next phone connect)",
     "CLUSTER": "1 = also show the turns on the car's displays (CAN 0x169, street name; nac-appserver)",
-    "CLUSTER_JUNCTION": "1 = the pop-up draws turns as junctions, with a countdown bar (TomTom's style); "
-                        "0 = the MATT's own pop-up, with fixed arrows",
     "STREET_MAP": "1 = in street names for the displays, replace letters as the MAP lines say",
     "CLUSTER_OFFSET": "added to the displays' signal IDs from 900 up, per firmware: 0 for 42.x, 15 for 44.07",
 }
-SWITCHES = ("ENABLED", "START", "TURN_IMAGE", "CLUSTER", "CLUSTER_JUNCTION", "STREET_MAP")
+SWITCHES = ("ENABLED", "START", "TURN_IMAGE", "CLUSTER", "STREET_MAP")
 # CLUSTER_OFFSET's range: cluster.h's CLUSTER_OFFSET_MAX (nac_src/SENSOR_INJECT_44.md)
 OFFSET_MAX = 200
 
@@ -60,7 +58,6 @@ class AanavSettings:
     START: int = 0
     TURN_IMAGE: int = 1
     CLUSTER: int = 0
-    CLUSTER_JUNCTION: int = 1
     STREET_MAP: int = 1
     CLUSTER_OFFSET: int = 0
     MAP: tuple[tuple[str, str], ...] = DEFAULT_MAP

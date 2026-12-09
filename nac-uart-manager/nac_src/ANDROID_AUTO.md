@@ -823,24 +823,15 @@ showed**; drawn as TomTom's, the bar shrank with SEG_DEC. So the sender now:
   mirrored), straight on (8) plain, no roundabout. U-turns, roundabouts and
   an unknown side keep their previous pop-up.
 
-**The style is a setting:** `CLUSTER_JUNCTION` in `etc/aanav.conf` (1, the
-default: drawn as junctions with the bar; 0: the MATT's own pop-up), on
-the NAC settings page ("Turn pop-up drawn as a junction, with a countdown
-bar") and in the manager's settings Task. nac-appserver re-reads it when the
-file changes, closing or redrawing an open pop-up (`test_cluster_popup_sender`).
-
-**The MATT has a pop-up of its own** (bench, 2026-12-10). It draws no fixed
-pictogram inside a ZOOM: with `CLUSTER_JUNCTION=0` first sending ZOOMs with
-NUM_PICTO_CONS 6/7 (bar empty), and a hand-sent `nac-clustertest --picto 7
---meters 300 --street FIXED --bar 0`, it showed the street and no arrow. But
-with no ZOOM on the bus, only `0x169` (pictogram 2, fork right, closing in
-from ~750 m) and NOMRUE, it opened a pop-up by itself with the fixed fork
-pictogram, probably what the owner first saw "around 2 km and 450 m". A ZOOM
-covers it. So `CLUSTER_JUNCTION=0` sends no ZOOM for ordinary turns and leaves
-them to that pop-up; roundabouts keep their drawn ZOOM. Its distances are the
-MATT's own and not yet measured. Steps that Maps reports as "straight"
-(event 14, side 3; also some motorway junctions, e.g. "Exit 13 M0") get no
-pop-up in either style: the turn page shows the open road.
+**No other style** (bench, 2026-12-10). A `CLUSTER_JUNCTION` setting for the
+old fixed-pictogram pop-up was tried and removed: the MATT draws no fixed
+pictogram inside a ZOOM (NUM_PICTO_CONS 6/7, bar empty, also a hand-sent
+`nac-clustertest --picto 7 --meters 300 --street FIXED --bar 0`: the street,
+no arrow), and with no ZOOM at all it showed no pop-up at a real turn (one
+pop-up with the fork pictogram once appeared from `0x169` alone, but not
+again). So ordinary turns are always drawn as junctions. Steps that Maps
+reports as "straight" (event 14, side 3; also some motorway junctions, e.g.
+"Exit 13 M0") get no pop-up: the turn page shows the open road.
 
 Confirmed with a real Android Auto route (Lockito mock, bench): a right turn
 went out as `6B FF 02 01` at 150 m, `62 07` at 20 m, `60 00` at 0 m, then

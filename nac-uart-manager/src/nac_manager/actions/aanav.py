@@ -49,8 +49,7 @@ def load_settings_values(runner: Any) -> tuple[dict[str, Any] | None, str]:
     if s is None:
         return None, f"{an.CONF} isn't on the NAC (turn-by-turn not installed?): showing the defaults"
     return ({"enabled": bool(s.ENABLED), "start": bool(s.START), "turn_image": bool(s.TURN_IMAGE),
-             "cluster": bool(s.CLUSTER), "cluster_junction": bool(s.CLUSTER_JUNCTION),
-             "cluster_offset": s.CLUSTER_OFFSET,
+             "cluster": bool(s.CLUSTER), "cluster_offset": s.CLUSTER_OFFSET,
              "street_map": bool(s.STREET_MAP), "map": an.map_to_text(s.MAP)},
             f"loaded from the NAC ({an.CONF})")
 
@@ -172,8 +171,6 @@ SETTING_PARAMS = [
     ActionParam("turn_image", f"TURN_IMAGE: {an.HELP['TURN_IMAGE']}", type="bool", required=False,
                 default=True),
     ActionParam("cluster", f"CLUSTER: {an.HELP['CLUSTER']}", type="bool", required=False, default=False),
-    ActionParam("cluster_junction", f"CLUSTER_JUNCTION: {an.HELP['CLUSTER_JUNCTION']}", type="bool",
-                required=False, default=True),
     ActionParam("cluster_offset", f"CLUSTER_OFFSET: {an.HELP['CLUSTER_OFFSET']} (0 to {an.OFFSET_MAX}; "
                 "find a new firmware's with 'Send a test track to the cluster')",
                 type="int", required=False, default=0),
@@ -236,8 +233,6 @@ class AanavSettingsAction(Action):
                               "connect; nac-appserver: navturn.json)") if settings.TURN_IMAGE else "off",
             "car's displays": ("on: nac-appserver sends Android Auto's turns while it guides "
                                "(needs the App service with this feature)") if settings.CLUSTER else "off",
-            "turn pop-up": ("drawn as junctions, with the countdown bar" if settings.CLUSTER_JUNCTION
-                            else "the MATT's own, with fixed arrows, no countdown bar"),
             "signal ID offset": f"+{settings.CLUSTER_OFFSET} (nac-appserver uses it at once)",
             "street names": (f"replaced: {an.map_to_text(settings.MAP) or '(no replacements)'}"
                              if settings.STREET_MAP else "sent as they are"),
