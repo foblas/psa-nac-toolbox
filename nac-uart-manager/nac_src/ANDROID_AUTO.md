@@ -801,6 +801,28 @@ and Android Auto's only near a turn. Findings:
   goes out as pictogram 0 (open road) with the distance to that point. Android
   Auto gives only the current step, so the turn after it can't be shown there.
 
+### The pop-up's countdown bar (bench, 2026-12-09)
+
+TomTom's pop-up (`0x229` ZOOM) lights all 8 `SEG_DEC` segments, then puts
+them out from `SEG_DEC_1` over the last 50 m: `FF` at 50 m, `7F`/`3F` at 40,
+`1F` at 30, `07` at 20, `03`/`01` at 10, `00` at 0. It also draws the turn
+from the segments rather than a fixed pictogram: for Petőfi út (right)
+`6B FF 02 01 00 00 00`, i.e. SEG_ANGLE_4 arrow, SEG_ANGLE_8 plain,
+SEG_MQ_RP 0, NUM_PICTO_CONS 0.
+
+On the bench MATT (`nac-clustertest --picto 7 --meters 40 --bar B
+[--junction 4]`): with our fixed pictogram (NUM_PICTO_CONS 7) **no bar
+showed**; drawn as TomTom's, the bar shrank with SEG_DEC. So the sender now:
+
+- sends the bar while the pop-up is open: 8 segments down to 50 m, then
+  round(metres × 8 / 50) (`cluster_bar`), and the zoom again when it changes.
+  The phone's distance comes every 1-2 s, so at speed the bar drops in a few
+  steps;
+- draws ordinary turns as a junction (`cluster_junction`): the exit an
+  arrow (right: turn 4, slight 6, sharp 2, ramp and fork 6, merge 7; left
+  mirrored), straight on (8) plain, no roundabout. U-turns, roundabouts and
+  an unknown side keep their previous pop-up.
+
 **Not tested yet:** what a real instrument cluster (`CMB`) shows, and miles/yards
 (the distance is always sent as metres; the NAC's own export has imperial
 encoders for cars set to miles).
