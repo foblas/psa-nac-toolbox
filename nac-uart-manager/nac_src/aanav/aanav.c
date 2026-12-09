@@ -23,6 +23,9 @@
  *     size), passes on type 1 "image", IMAGE_SIZE x IMAGE_SIZE, 32 bits. The
  *     phone reads it at its next connect and then sends a PNG with every turn
  *     (the enums too); the latest is kept in IMAGE_PATH.
+ *  6. with NAC_AANAV_LANES=1 (an experiment, off by default), reports protocol
+ *     1.6 instead of 1.5 and logs every navigation message, so the phone may
+ *     send lane guidance (see "lanes" below).
  *
  * It changes nothing else: every other call goes to the real functions. It is
  * a no-op in any process other than the projection service, and when
@@ -38,6 +41,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <link.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <time.h>
@@ -80,6 +85,8 @@ static generic_fn g_real_setcb;
 static focus_fn g_orig_focus;
 static int g_start_enabled;
 static int g_image_enabled;
+static int g_lanes_enabled;
+static void lanes_patch(void);
 static int g_sock = -1;
 static long g_logged;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -292,7 +299,143 @@ static int my_setcallbacks(void *self, void *a1, void *table, void *c)
         }
         emit("status", "\"msg\":\"SetCallbacks\",\"filled\":%d,\"start\":%d", filled, g_start_enabled);
     }
+    if (g_lanes_enabled)
+        lanes_patch();  /* if the library wasn't loaded yet at CinemoCreateAndroidAuto */
     return g_real_setcb(self, a1, table, c);
+}
+
+/* ---- lanes (experiment, NAC_AANAV_LANES=1) ------------------------------- */
+
+/* Newer Android Auto sends lane guidance in NavigationNotification (0x8006),
+ * but only to head units that report protocol 1.6 or later (ANDROID_AUTO.md,
+ * "Lane guidance"). Cinemo's libNmeAndroidAuto.so (42.01) reports 1.5 and its
+ * navigation endpoint drops anything but 0x8003-0x8005. With the switch on:
+ *  - the version request's minor (the "mov r2, #5" in its two builders) is
+ *    patched to LANES_MINOR;
+ *  - the endpoint's dispatch (a vtable slot) goes through ours, which logs
+ *    every navigation message to RAW_LOG_PATH, keeps 0x8006/0x8007 for us
+ *    and passes everything else on.
+ * Every address is checked against the expected bytes first: with any other
+ * build of the library nothing is patched. */
+#define NME_AA_LIB "libNmeAndroidAuto.so"
+#define LANES_MINOR 6
+#define VERSION_MOV_1 0x61754UL       /* e3a02005: mov r2, #5 */
+#define VERSION_MOV_2 0x6180cUL
+#define VERSION_MOV_INSN 0xe3a02005U
+#define NAV_DISPATCH 0x6c48cUL        /* starts with ldr r3, [r3, #4]; movw r1, #0x8004 */
+#define NAV_DISPATCH_SLOT 0x17919cUL  /* in .data.rel.ro (file offset 0x17119c) */
+#define RAW_LOG_PATH "/tmp/nac-aanav-raw.log"
+#define RAW_LOG_MAX (4 * 1024 * 1024)
+#define RAW_HEX_MAX 1500              /* bytes of a payload logged as hex */
+
+typedef int (*dispatch_fn)(void *self, void *a1, unsigned type, void *msg);
+static dispatch_fn g_real_dispatch;
+static long g_raw_logged;
+
+struct find_lib { unsigned long base; };
+static int find_lib_cb(struct dl_phdr_info *info, size_t size, void *data)
+{
+    (void)size;
+    const char *name = info->dlpi_name;
+    size_t n = name ? strlen(name) : 0, k = strlen(NME_AA_LIB);
+    if (n >= k && !strcmp(name + n - k, NME_AA_LIB)) {
+        ((struct find_lib *)data)->base = info->dlpi_addr;
+        return 1;
+    }
+    return 0;
+}
+
+static int make_writable(unsigned long addr, int exec)
+{
+    long page = sysconf(_SC_PAGESIZE);
+    unsigned long start = addr & ~(unsigned long)(page - 1);
+    return mprotect((void *)start, (size_t)page, PROT_READ | PROT_WRITE | (exec ? PROT_EXEC : 0));
+}
+
+static void raw_log(unsigned type, const unsigned char *p, int len)
+{
+    static const char hexd[] = "0123456789abcdef";
+    char line[128 + 2 * RAW_HEX_MAX];
+    int n, shown = len < 0 ? 0 : len;
+
+    if (g_raw_logged >= RAW_LOG_MAX)
+        return;
+    if (type == 0x8004 || shown > RAW_HEX_MAX)  /* 0x8004 carries the turn picture */
+        shown = type == 0x8004 ? 0 : RAW_HEX_MAX;
+    n = snprintf(line, sizeof line, "{\"t\":%ld,\"msg\":%u,\"len\":%d,\"hex\":\"", now_ms(), type, len);
+    for (int i = 0; i < shown && p; i++) {
+        line[n++] = hexd[p[i] >> 4];
+        line[n++] = hexd[p[i] & 15];
+    }
+    n += snprintf(line + n, sizeof line - n, "\"}\n");
+    pthread_mutex_lock(&g_lock);
+    int fd = open(RAW_LOG_PATH, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    if (fd >= 0) {
+        if (write(fd, line, n) == n)
+            g_raw_logged += n;
+        close(fd);
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
+/* The endpoint's dispatch: msg+4 points to a buffer of {data, ?, offset, length};
+ * the payload starts 2 bytes after offset (the message type) */
+static int my_dispatch(void *self, void *a1, unsigned type, void *msg)
+{
+    const unsigned char *payload = NULL;
+    int len = -1;
+    if (msg) {
+        unsigned char *buf = *(unsigned char **)((char *)msg + 4);
+        if (buf) {
+            const unsigned char *data = *(const unsigned char **)buf;
+            int off = *(int *)(buf + 8), total = *(int *)(buf + 12);
+            if (data && total - off >= 2) {
+                payload = data + off + 2;
+                len = total - off - 2;
+            }
+        }
+    }
+    raw_log(type, payload, len);
+    if (type == 0x8006 || type == 0x8007)
+        return 0;  /* Cinemo 1.5 doesn't know them: they are ours (decoded later) */
+    return g_real_dispatch(self, a1, type, msg);
+}
+
+static int g_lanes_patched;
+static void lanes_patch(void)
+{
+    struct find_lib f = {0};
+    if (g_lanes_patched)
+        return;
+    dl_iterate_phdr(find_lib_cb, &f);
+    if (!f.base) {
+        emit("status", "\"msg\":\"lanes: %s not loaded, nothing patched\"", NME_AA_LIB);
+        return;
+    }
+    unsigned *mov1 = (unsigned *)(f.base + VERSION_MOV_1), *mov2 = (unsigned *)(f.base + VERSION_MOV_2);
+    unsigned *disp = (unsigned *)(f.base + NAV_DISPATCH);
+    void **slot = (void **)(f.base + NAV_DISPATCH_SLOT);
+    if (*mov1 != VERSION_MOV_INSN || *mov2 != VERSION_MOV_INSN || disp[0] != 0xe5933004U ||
+        disp[1] != 0xe3081004U || *slot != (void *)disp) {
+        emit("status", "\"msg\":\"lanes: unexpected library build, nothing patched\"");
+        return;
+    }
+    if (make_writable((unsigned long)slot, 0) != 0) {
+        emit("status", "\"msg\":\"lanes: mprotect failed, nothing patched\"");
+        return;
+    }
+    g_real_dispatch = (dispatch_fn)*slot;
+    *slot = (void *)my_dispatch;
+    g_lanes_patched = 1;
+    if (make_writable((unsigned long)mov1, 1) != 0 || make_writable((unsigned long)mov2, 1) != 0) {
+        emit("status", "\"msg\":\"lanes: dispatch logged, version left at 1.5 (mprotect failed)\"");
+        return;
+    }
+    *mov1 = (VERSION_MOV_INSN & ~0xffU) | LANES_MINOR;
+    *mov2 = (VERSION_MOV_INSN & ~0xffU) | LANES_MINOR;
+    __builtin___clear_cache((char *)mov1, (char *)(mov1 + 1));
+    __builtin___clear_cache((char *)mov2, (char *)(mov2 + 1));
+    emit("status", "\"msg\":\"lanes: version 1.%d, navigation messages to %s\"", LANES_MINOR, RAW_LOG_PATH);
 }
 
 static int active(void)
@@ -317,6 +460,8 @@ static int active(void)
     g_start_enabled = s && s[0] == '1';
     s = getenv("NAC_AANAV_IMAGE");
     g_image_enabled = s && s[0] == '1';
+    s = getenv("NAC_AANAV_LANES");
+    g_lanes_enabled = s && s[0] == '1';
     g_active = 1;
     return 1;
 }
@@ -345,8 +490,10 @@ int CinemoCreateAndroidAuto(void **out)
     if (vt == g_orig_vt) {
         *(void ***)*out = &g_vt[2];
         g_aa = *out;
-        emit("status", "\"msg\":\"hooked\",\"version\":\"%s\",\"start\":%d,\"image\":%d", VERSION,
-             g_start_enabled, g_image_enabled);
+        emit("status", "\"msg\":\"hooked\",\"version\":\"%s\",\"start\":%d,\"image\":%d,\"lanes\":%d", VERSION,
+             g_start_enabled, g_image_enabled, g_lanes_enabled);
+        if (g_lanes_enabled)
+            lanes_patch();
     } else {
         emit("status", "\"msg\":\"another vtable, not hooked\"");
     }

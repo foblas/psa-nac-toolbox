@@ -50,6 +50,8 @@ STUB(unsetenv)
 STUB(strcspn)
 STUB(strcmp)
 STUB(readlink)
+/* lanes experiment (aanav.c) */
+STUB(dl_iterate_phdr)
 #endif
 
 #ifdef STUB_LIBDL

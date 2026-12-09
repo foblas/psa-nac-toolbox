@@ -7,7 +7,9 @@
 #
 # Settings: /Data/mnt-wt/custom/etc/aanav.conf (ENABLED=0 leaves the service
 # alone; START=1 also asks the phone to start the feed; TURN_IMAGE=1, the
-# default, makes the hook ask the phone for its turn pictures too).
+# default, makes the hook ask the phone for its turn pictures too; LANES=1,
+# an experiment, makes it report Android Auto 1.6 and log every navigation
+# message to /tmp/nac-aanav-raw.log, to see whether the phone sends lanes).
 # Wireless Android Auto (etc/aawifi.conf, WIRELESS=1) adds libnac-aawifi.so to
 # the same LD_PRELOAD, with AAWIFI_PORT; the rest of it is 66-aawifi.sh.
 # Android Auto full screen adds libnac-aafs.so (its 720p crop) while it is on,
@@ -73,6 +75,7 @@ hooked() {
 ENABLED=$(setting ENABLED); ENABLED=${ENABLED:-0}   # off by default, as every app's switch
 START=$(setting START); START=${START:-0}
 TURN_IMAGE=$(setting TURN_IMAGE); TURN_IMAGE=${TURN_IMAGE:-1}
+LANES=$(setting LANES); LANES=${LANES:-0}   # experiment: protocol 1.6, raw navigation log
 
 WIRELESS=$(setting WIRELESS "$AWC"); WIRELESS=${WIRELESS:-0}
 AW_PORT=$(number PORT "$AWC"); AW_PORT=${AW_PORT:-5288}
@@ -106,6 +109,8 @@ Environment=LD_PRELOAD=$(echo $libs | tr ' ' ':')"
 Environment=NAC_AANAV_START=1"
       [ "$TURN_IMAGE" = 1 ] && want="$want
 Environment=NAC_AANAV_IMAGE=1"
+      [ "$LANES" = 1 ] && want="$want
+Environment=NAC_AANAV_LANES=1"
     fi
     case "$libs" in *libnac-aawifi*) want="$want
 Environment=AAWIFI_PORT=$AW_PORT" ;; esac
