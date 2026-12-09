@@ -794,6 +794,12 @@ daemon`) and `66-aawifi.sh` now do about them:
    (the usual case in a car), nothing and no event. After 2 failed connects
    in a row, the Wi-Fi chip reset (same guards and 10 minutes as above).
 
+   Bench test (same day): the client taken off its network with a connman
+   `Disconnect` at 12:17:43, as `client-off` does. 20 s later it was still
+   `idle` (connman doesn't reconnect it by itself). The daemon's check at
+   12:19:55 connected it ("client-check: not on a network; connected ...:
+   ready"), 136 s after the disconnect, and SSH came back with it.
+
 **The event log** (2026-12-09): `/Data/mnt-wt/custom/var/aawifi-events.log`
 (at 64 KB it moves to `.1`), because the journal here keeps about 2 minutes
 and `/tmp` goes with every reboot, so the morning's failures above could only
