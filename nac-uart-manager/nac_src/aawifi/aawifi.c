@@ -722,6 +722,45 @@ static void phone_remember(const char *mac)
     printf("daemon: phone %s remembered as a wireless Android Auto phone\n", mac);
 }
 
+/* ---- the Wi-Fi chip reset (RESCUE) ---- */
+
+/* At most once in this many seconds: a reset that doesn't help mustn't turn
+ * into a loop that keeps the NAC's Wi-Fi down. */
+#define WIFI_RESET_EVERY 600
+
+/* The hotspot didn't start (aawifi-helper.sh ap-on failed all its tries): may
+ * the Wi-Fi chip be reset now? Not within WIFI_RESET_EVERY of the last reset,
+ * not while a wireless session or any Android Auto session runs, not during a
+ * call or while it rings (all as RESCUE's Bluetooth restart). */
+static int wifi_reset_allowed(struct dbus_bus *bus, time_t last)
+{
+    time_t now = time(NULL);
+    if (last && now - last < WIFI_RESET_EVERY)
+        return 0;
+    if (session_running() || aa_session_any(bus))
+        return 0;
+    int connected = 0, busy = 0;
+    char mac[32];
+    if (phone_state(bus, &connected, mac, sizeof mac, &busy) < 0 || busy)
+        return 0;
+    return 1;
+}
+
+/* Restart wifi.service: wifimgr goes, the CSR chip is powered off and on
+ * (its ExecStopPost), wifimgr comes back. On the bench (2026-12-09) the NAC's
+ * Wi-Fi client was back on its network after 8 s and a hotspot start right
+ * after worked in 4 s; it got the hotspot out of a state where every
+ * BSS-START failed. */
+static void reset_wifi(void)
+{
+    stamp();
+    printf("daemon: the hotspot doesn't start: resetting the Wi-Fi chip (restart of wifi.service)\n");
+    int rc = system("systemctl restart wifi.service");
+    sleep(10);  /* wifimgr up again and the chip ready; the helper's ap-on waits for the rest */
+    stamp();
+    printf("daemon: Wi-Fi chip reset (%d); starting the hotspot again\n", rc == -1 ? -1 : WEXITSTATUS(rc));
+}
+
 static volatile sig_atomic_t stopping;
 static void on_signal(int sig) { (void)sig; stopping = 1; }
 
@@ -757,6 +796,7 @@ static int run_daemon(int argc, char **argv)
     time_t waiting_since = 0, gone_since = 0, last_check = 0, attempt_since = 0;
     int rescued = 0, first_check = 1;
     time_t last_ap_check = 0;   /* hotspot_up, every 5 s while ap_on */
+    time_t last_wifi_reset = 0; /* reset_wifi, at most every WIFI_RESET_EVERY s */
     int ap_missing = 0;
     while (!stopping) {
         if (bus.fd < 0 && dbus_open(&bus) < 0) {
@@ -801,6 +841,14 @@ static int run_daemon(int argc, char **argv)
                 if (ap_on && !hotspot_up())
                     hotspot_lost(&st, &ap_on, &client_off);
                 if (!ap_on) {
+                    if (helper(&st, "ap-on") == 0)
+                        ap_on = 1;
+                    else
+                        helper(&st, "ap-off");
+                }
+                if (!ap_on && st.rescue && wifi_reset_allowed(&bus, last_wifi_reset)) {
+                    last_wifi_reset = time(NULL);
+                    reset_wifi();
                     if (helper(&st, "ap-on") == 0)
                         ap_on = 1;
                     else

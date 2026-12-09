@@ -732,8 +732,9 @@ daemon`) and `66-aawifi.sh` now do about them:
    (`unifi0`) wasn't joined to any network and connman had it scanning
    (D-Bus `Interface.Scan` every 10-30 s); one failure came with a scan
    starting, but the start that worked ran during a scan too, so the scans
-   aren't shown to be the cause. **Now** `aawifi-helper.sh ap-on` tries up
-   to 4 times: `ApDisable`, 3 s, `ApEnable` again, and a try ends as soon as
+   aren't shown to be the cause. **Now** `aawifi-helper.sh ap-on` tries
+   twice (first 4 times; 2 since the chip reset in item 6): `ApDisable`, 3 s,
+   `ApEnable` again, and a try ends as soon as
    `wifimgr` has logged the failure (journal), not after the full 25 s. Each
    try is in the daemon log (`ap-on: try N: ...`, `ap-on: inet ... (try N)`).
 
@@ -763,8 +764,13 @@ daemon`) and `66-aawifi.sh` now do about them:
 
    **Restarting `wifi.service`** (bench, same day) resets the chip without a
    reboot: the client was back on its network after 8 s and a hotspot start
-   right after worked in 4 s. A candidate for the daemon's own recovery after
-   repeated failed starts (not built yet; never during a session or call).
+   right after worked in 4 s. **Now** (`RESCUE=1`) the helper's `ap-on`
+   tries twice, and when both fail the daemon restarts `wifi.service`
+   ("resetting the Wi-Fi chip"), waits 10 s and runs `ap-on` once more. At
+   most every 10 minutes (a reset that doesn't help mustn't keep the NAC's
+   Wi-Fi down), and never while a wireless or any Android Auto session runs
+   or during a call or ringing, like the Bluetooth restart. The reset also
+   drops the NAC's own client for about 8 s.
 
 **The event log** (2026-12-09): `/Data/mnt-wt/custom/var/aawifi-events.log`
 (at 64 KB it moves to `.1`), because the journal here keeps about 2 minutes

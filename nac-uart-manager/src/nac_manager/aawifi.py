@@ -53,7 +53,8 @@ HELP = {
     "CLIENT_OFF": "1 = disconnect the NAC's Wi-Fi client during a session (it shares the radio)",
     "IDLE": "seconds without a phone or session before the hotspot goes off again",
     "PORT": "TCP port the phone connects to",
-    "RESCUE": "1 = restart Bluetooth once when a wireless phone stays stuck (not during a call or session)",
+    "RESCUE": "1 = recover by itself: restart Bluetooth or reset the Wi-Fi chip when wireless stays stuck "
+              "(not during a call or session)",
     "STUCK": "seconds a phone may stay connected or trying without opening Android Auto's channel",
 }
 KEYS = tuple(HELP)

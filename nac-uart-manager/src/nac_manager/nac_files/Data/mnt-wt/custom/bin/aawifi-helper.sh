@@ -42,7 +42,7 @@ mounted() { grep -q " $C " /proc/mounts; }
 ap_address() { ip -4 addr show unifi1 2>/dev/null | grep -q "inet "; }
 # the address alone can be left over from an earlier hotspot
 ap_master() { iwconfig unifi1 2>/dev/null | grep -q "Mode:Master"; }
-AP_TRIES=4
+AP_TRIES=2   # then the daemon resets the Wi-Fi chip (RESCUE=1) and tries again
 # wifimgr logged a failed hotspot start since $1 (seconds since the epoch)
 bss_failed() {
     journalctl -q --no-pager --since -$(( $(date +%s) - $1 + 1 ))s 2>/dev/null |

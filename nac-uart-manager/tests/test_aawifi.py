@@ -207,15 +207,14 @@ def run_ap_on(tmp: Path, ok_at: str) -> tuple[subprocess.CompletedProcess, list[
 def test_ap_on_tries_again_at_once(tmp_path):
     """The chip fails some hotspot starts (bench 2026-12-09): the helper switches it off and on
     again itself, without waiting the full 25 s once wifimgr logged the failure."""
-    r, calls = run_ap_on(tmp_path, "3")
+    r, calls = run_ap_on(tmp_path, "2")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert calls == ["ApEnable", "ApDisable", "ApEnable", "ApDisable", "ApEnable"]
-    assert "try 1: unifi1 got no address" in r.stdout and "inet 172.31.254.1 (try 3, " in r.stdout
+    assert calls == ["ApEnable", "ApDisable", "ApEnable"]
+    assert "try 1: unifi1 got no address" in r.stdout and "inet 172.31.254.1 (try 2, " in r.stdout
     # the event log: each try, and after a failure wifimgr's own lines without its noise
     ev = events(tmp_path)
     assert [e.split(" (")[0] for e in ev] == [
         "ap-on: try 1: unifi1 got no address", "  | x wifimgr[1]: BSS-START FAIL",
-        "ap-on: try 2: unifi1 got no address", "  | x wifimgr[1]: BSS-START FAIL",
         "ap-on: inet 172.31.254.1"]
     # the hotspot's own settings: the SSID and key in the copy, not in wifimgr's file
     assert "ssid=NAC-AndroidAuto" in (tmp_path / "run" / "shim-hostapd.conf").read_text()
@@ -230,13 +229,23 @@ def test_ap_on_works_at_once(tmp_path):
 
 
 @needs_sh
-def test_ap_on_gives_up_after_four_tries(tmp_path):
-    """Then the daemon calls ap-off as before and waits for the phone to ask again."""
+def test_ap_on_gives_up_after_two_tries(tmp_path):
+    """Then the daemon calls ap-off, resets the Wi-Fi chip (RESCUE=1) and tries ap-on once more."""
     r, calls = run_ap_on(tmp_path, "none")
     assert r.returncode == 1
-    assert calls.count("ApEnable") == 4 and calls.count("ApDisable") == 3
-    assert "try 4: unifi1 got no address" in r.stdout
-    assert sum(e.startswith("ap-on: try") for e in events(tmp_path)) == 4
+    assert calls.count("ApEnable") == 2 and calls.count("ApDisable") == 1
+    assert "try 2: unifi1 got no address" in r.stdout
+    assert sum(e.startswith("ap-on: try") for e in events(tmp_path)) == 2
+
+
+def test_daemon_resets_the_wifi_chip_when_the_hotspot_wont_start():
+    """After a failed ap-on: with RESCUE=1, at most every 10 minutes, never during a session, any
+    Android Auto session, a call or ringing: restart wifi.service and ap-on once more."""
+    c = (Path(__file__).resolve().parents[1] / "nac_src" / "aawifi" / "aawifi.c").read_text(encoding="utf-8")
+    assert "if (!ap_on && st.rescue && wifi_reset_allowed(&bus, last_wifi_reset))" in c
+    assert '#define WIFI_RESET_EVERY 600' in c and 'system("systemctl restart wifi.service")' in c
+    allowed = c[c.index("static int wifi_reset_allowed"):c.index("static void reset_wifi")]
+    assert "session_running() || aa_session_any(bus)" in allowed and "|| busy)" in allowed
 
 
 @needs_sh
