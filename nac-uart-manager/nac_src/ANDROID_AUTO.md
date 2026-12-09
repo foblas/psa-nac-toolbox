@@ -823,6 +823,12 @@ showed**; drawn as TomTom's, the bar shrank with SEG_DEC. So the sender now:
   mirrored), straight on (8) plain, no roundabout. U-turns, roundabouts and
   an unknown side keep their previous pop-up.
 
+Confirmed with a real Android Auto route (Lockito mock, bench): a right turn
+went out as `6B FF 02 01` at 150 m, `62 07` at 20 m, `60 00` at 0 m, then
+`5B` (closed); the owner saw the drawn junction and the bar shrink. Note:
+force-stopping Google Maps (adb) cuts its turn feed to the car although the
+map stays projected; only reconnecting Android Auto brought it back.
+
 **Not tested yet:** what a real instrument cluster (`CMB`) shows, and miles/yards
 (the distance is always sent as metres; the NAC's own export has imperial
 encoders for cars set to miles).
