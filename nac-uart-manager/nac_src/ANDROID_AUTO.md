@@ -824,11 +824,21 @@ showed**; drawn as TomTom's, the bar shrank with SEG_DEC. So the sender now:
   an unknown side keep their previous pop-up.
 
 **The style is a setting:** `CLUSTER_JUNCTION` in `etc/aanav.conf` (1, the
-default: drawn as junctions with the bar; 0: the fixed pictogram, no bar), on
+default: drawn as junctions with the bar; 0: the MATT's own pop-up), on
 the NAC settings page ("Turn pop-up drawn as a junction, with a countdown
 bar") and in the manager's settings Task. nac-appserver re-reads it when the
-file changes and sends an open pop-up again in the new style
-(`test_cluster_popup_sender`). Steps that Maps reports as "straight"
+file changes, closing or redrawing an open pop-up (`test_cluster_popup_sender`).
+
+**The MATT has a pop-up of its own** (bench, 2026-12-10). It draws no fixed
+pictogram inside a ZOOM: with `CLUSTER_JUNCTION=0` first sending ZOOMs with
+NUM_PICTO_CONS 6/7 (bar empty), and a hand-sent `nac-clustertest --picto 7
+--meters 300 --street FIXED --bar 0`, it showed the street and no arrow. But
+with no ZOOM on the bus, only `0x169` (pictogram 2, fork right, closing in
+from ~750 m) and NOMRUE, it opened a pop-up by itself with the fixed fork
+pictogram, probably what the owner first saw "around 2 km and 450 m". A ZOOM
+covers it. So `CLUSTER_JUNCTION=0` sends no ZOOM for ordinary turns and leaves
+them to that pop-up; roundabouts keep their drawn ZOOM. Its distances are the
+MATT's own and not yet measured. Steps that Maps reports as "straight"
 (event 14, side 3; also some motorway junctions, e.g. "Exit 13 M0") get no
 pop-up in either style: the turn page shows the open road.
 
