@@ -174,7 +174,10 @@ def helper_script(tmp: Path, conf: Path) -> str:
               .replace("C=/Data/mnt-wt/public/efs/wifi/shim-hostapd.conf", f"C={p(conf)}")
               .replace(f"EVENTS={aw.EVENTS}", f"EVENTS={p(tmp / 'var' / 'events.log')}"))
     assert script.count(p(tmp)) == 3, "the helper's paths changed: update the test"
-    return script
+    # from a file, as on the NAC: a long script through sh -c gets its quotes mangled on Windows
+    f = tmp / "helper.sh"
+    f.write_text(script, encoding="utf-8", newline="\n")
+    return p(f)
 
 
 def events(tmp: Path) -> list[str]:
@@ -198,7 +201,7 @@ def run_ap_on(tmp: Path, ok_at: str) -> tuple[subprocess.CompletedProcess, list[
     key.write_text("0123456789abcdef\n")
     p = lambda x: x.as_posix()  # noqa: E731
     script = helper_script(tmp, conf)
-    r = subprocess.run([SH, "-c", script, "helper", "ap-on", "NAC-AndroidAuto", p(key)], capture_output=True,
+    r = subprocess.run([SH, script, "ap-on", "NAC-AndroidAuto", p(key)], capture_output=True,
                        text=True, env={"PATH": f"{p(b)}:/usr/bin:/bin", "T": p(tmp)})
     return r, (tmp / "calls").read_text().split()
 
@@ -262,7 +265,7 @@ def test_ap_lost_leaves_the_nacs_own_hotspot_alone(tmp_path):
     (tmp_path / "run" / "shim-hostapd.conf").write_text("ssid=NAC-AndroidAuto\n")
     p = lambda x: x.as_posix()  # noqa: E731
     script = helper_script(tmp_path, tmp_path / "shim-hostapd.conf")
-    r = subprocess.run([SH, "-c", script, "helper", "ap-lost", "NAC-AndroidAuto", "key"], capture_output=True,
+    r = subprocess.run([SH, script, "ap-lost", "NAC-AndroidAuto", "key"], capture_output=True,
                        text=True, env={"PATH": f"{p(b)}:/usr/bin:/bin", "T": p(tmp_path)})
     assert r.returncode == 0, r.stdout + r.stderr
     assert (tmp_path / "calls").read_text() == ""  # no wifimgr call at all
@@ -273,8 +276,20 @@ def test_ap_lost_leaves_the_nacs_own_hotspot_alone(tmp_path):
 # connman: $T/services lists the services in range (the best first); $T/svc/NAME holds its
 # State, $T/svc/NAME.fav marks it saved, $T/svc/NAME.ok makes a Connect bring it online
 FAKE_CONNMAN = r"""#!/bin/sh
-for a in "$@"; do prev=$path; path=$m; m=$a; done
-echo "${m##*.} ${path##*/}" >> "$T/calls"
+m=""; path=""; val=""
+for a in "$@"; do
+  case "$a" in
+    net.connman.*.*) m=$a ;;
+    variant:*) val=${a##*:} ;;
+    --*|string:*) ;;
+    *) [ -z "$m" ] && path=$a ;;
+  esac
+done
+if [ "${m##*.}" = SetProperty ]; then
+  echo "SetProperty ${path##*/} AutoConnect=$val" >> "$T/calls"
+else
+  echo "${m##*.} ${path##*/}" >> "$T/calls"
+fi
 case "$m" in
   *.GetServices) for s in $(cat "$T/services"); do echo "  object path \"/net/connman/service/$s\""; done ;;
   *.GetProperties)
@@ -282,19 +297,22 @@ case "$m" in
     echo '  string "State"'; echo "  variant string \"$(cat "$T/svc/$n")\""
     echo '  string "Favorite"'; [ -f "$T/svc/$n.fav" ] && echo '  variant boolean true' || echo '  variant boolean false' ;;
   *.Connect) n=${path##*/}; [ -f "$T/svc/$n.ok" ] && echo online > "$T/svc/$n" || echo failure > "$T/svc/$n" ;;
+  *.Disconnect) echo idle > "$T/svc/${path##*/}" ;;
 esac
 exit 0
 """
 
 
-def run_client_check(tmp: Path, services: dict[str, tuple[str, bool, bool]]) -> tuple[int, list[str]]:
-    """services: name -> (State, saved, a Connect works), in connman's order"""
+def run_client_check(tmp: Path, services: dict[str, tuple[str, bool, bool]],
+                     command: str = "client-check") -> tuple[int, list[str]]:
+    """services: name -> (State, saved, a Connect works), in connman's order; runs the
+    helper's command (client-check by default)"""
     b = tmp / "bin"
-    b.mkdir()
+    b.mkdir(exist_ok=True)
     for name, body in (("dbus-send", FAKE_CONNMAN), ("sleep", "#!/bin/sh\nexit 0\n")):
         (b / name).write_text(body, newline="\n")
         (b / name).chmod(0o755)
-    (tmp / "svc").mkdir()
+    (tmp / "svc").mkdir(exist_ok=True)
     (tmp / "services").write_text("\n".join(services) + "\n", newline="\n")
     for name, (state, fav, ok) in services.items():
         (tmp / "svc" / name).write_text(state + "\n", newline="\n")
@@ -304,7 +322,7 @@ def run_client_check(tmp: Path, services: dict[str, tuple[str, bool, bool]]) -> 
             (tmp / "svc" / f"{name}.ok").write_text("")
     (tmp / "calls").write_text("")
     p = lambda x: x.as_posix()  # noqa: E731
-    r = subprocess.run([SH, "-c", helper_script(tmp, tmp / "shim-hostapd.conf"), "helper", "client-check"],
+    r = subprocess.run([SH, helper_script(tmp, tmp / "shim-hostapd.conf"), command],
                        capture_output=True, text=True, env={"PATH": f"{p(b)}:/usr/bin:/bin", "T": p(tmp)})
     assert not r.stderr, r.stderr
     return r.returncode, [c for c in (tmp / "calls").read_text().splitlines() if not c.startswith("Get")]
@@ -341,6 +359,39 @@ def test_client_check_does_nothing_without_a_saved_network(tmp_path):
     assert rc == 2 and connects == [] and not (tmp_path / "var" / "events.log").exists()
 
 
+@needs_sh
+def test_client_off_takes_autoconnect_away_until_client_on(tmp_path):
+    """A Disconnect alone lasted seconds: connman's AutoConnect brought the client back onto
+    the radio the hotspot uses, and every session stalled (2026-12-09)."""
+    services = {"wifi_home": ("online", True, True), "wifi_other": ("idle", True, True)}
+    rc, calls = run_client_check(tmp_path, services, "client-off")
+    assert rc == 0 and calls == ["SetProperty wifi_home AutoConnect=false", "Disconnect wifi_home"]
+    keep = tmp_path / "var" / "aawifi-client.off"
+    assert keep.read_text().split() == ["/net/connman/service/wifi_home"]
+    rc, calls = run_client_check(tmp_path, services, "client-on")
+    assert rc == 0 and calls[:2] == ["SetProperty wifi_home AutoConnect=true", "Connect wifi_home"]
+    assert not keep.exists() and not (tmp_path / "run" / "client.services").exists()
+
+
+@needs_sh
+def test_client_restore_gives_autoconnect_back_after_a_reboot(tmp_path):
+    """/run is gone after a reboot, the record on /Data isn't: AutoConnect back, once."""
+    services = {"wifi_home": ("online", True, True)}
+    run_client_check(tmp_path, services, "client-off")
+    (tmp_path / "run" / "client.services").unlink()  # the reboot
+    rc, calls = run_client_check(tmp_path, services, "client-restore")
+    assert rc == 0 and calls == ["SetProperty wifi_home AutoConnect=true"]
+    assert not (tmp_path / "var" / "aawifi-client.off").exists()
+    rc, calls = run_client_check(tmp_path, services, "client-restore")
+    assert rc == 0 and calls == []
+
+
+def test_66_restores_the_client_after_a_reboot():
+    s = rf.read(aw.START).decode()
+    assert '[ -f "$R/client.services" ] || sh "$BIN/aawifi-helper.sh" client-restore' in s
+    assert s.index("client-restore") < s.index('if [ "$WIRELESS" != 1 ]')
+
+
 def test_daemon_watches_the_client_while_idle():
     c = (Path(__file__).resolve().parents[1] / "nac_src" / "aawifi" / "aawifi.c").read_text(encoding="utf-8")
     assert ("if (st.rescue && !ap_on && !client_off && !session && !last && now - started >= CLIENT_CHECK_AFTER &&"
@@ -365,7 +416,7 @@ def test_event_log_moves_to_dot_1_at_64_kb(tmp_path):
     log = tmp_path / "var" / "events.log"
 
     def event(text: str) -> None:
-        r = subprocess.run([SH, "-c", script, "helper", "event", text], capture_output=True, text=True)
+        r = subprocess.run([SH, script, "event", text], capture_output=True, text=True)
         assert r.returncode == 0, r.stdout + r.stderr
 
     event("first")  # makes the folder

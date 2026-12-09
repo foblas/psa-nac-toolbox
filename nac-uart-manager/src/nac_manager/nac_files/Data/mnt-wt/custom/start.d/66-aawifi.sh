@@ -102,6 +102,10 @@ put_back() {
     return 0
 }
 
+# After a reboot (/run is empty, so no daemon has the client off): the client's
+# networks get back the AutoConnect a client-off before it took
+[ -f "$R/client.services" ] || sh "$BIN/aawifi-helper.sh" client-restore > /dev/null
+
 if [ "$WIRELESS" != 1 ]; then
     stop_daemon
     put_back

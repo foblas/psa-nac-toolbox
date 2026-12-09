@@ -7,8 +7,11 @@
 #   aawifi-helper.sh ap-off               the hotspot off, its own settings back
 #   aawifi-helper.sh ap-lost              the hotspot went away by itself: only our config out
 #   aawifi-helper.sh client-off           the NAC's Wi-Fi client off (it shares the
-#                                         radio and its scans stall the session)
+#                                         radio and its scans stall the session),
+#                                         its networks without AutoConnect meanwhile
 #   aawifi-helper.sh client-on            the client back on the networks it had
+#   aawifi-helper.sh client-restore       at boot: AutoConnect back where a client-off
+#                                         before the reboot took it
 #   aawifi-helper.sh client-check         the client on a network? if not, a saved one in range
 #   aawifi-helper.sh event TEXT           a line in the event log (below)
 #
@@ -27,6 +30,9 @@ W="dbus-send --system --print-reply --dest=com.contiautomotive.WIFI.MgrService /
 CM="dbus-send --system --print-reply --dest=net.connman"
 
 EVENTS=/Data/mnt-wt/custom/var/aawifi-events.log
+# The client's networks client-off took AutoConnect from, kept across a reboot
+# (/run isn't): client-restore gives it back at boot (66-aawifi.sh).
+KEEP=${EVENTS%/*}/aawifi-client.off
 
 event() {
     mkdir -p "${EVENTS%/*}"
@@ -49,6 +55,7 @@ bss_failed() {
     journalctl -q --no-pager --since -$(( $(date +%s) - $1 + 1 ))s 2>/dev/null |
         grep -qE "BSS-START FAIL|'BSS-START' command timed out"
 }
+autoconnect() { $CM "$1" net.connman.Service.SetProperty string:AutoConnect variant:boolean:"$2" > /dev/null 2>&1; }
 service_state() {
     $CM "$1" net.connman.Service.GetProperties 2>/dev/null |
         grep -A1 '"State"' | sed -n 's/.*string "\([a-z]*\)".*/\1/p' | tail -n 1
@@ -121,13 +128,20 @@ event)
     exit 0
     ;;
 client-off)
+    # A Disconnect alone lasts seconds: connman's AutoConnect brings the client
+    # back, and it shares the radio with the hotspot again (2026-12-09: the
+    # phone went quiet ~7 s into every session, "No PingResponse"). So the
+    # networks lose AutoConnect until client-on (or client-restore).
     : > "$R/client.services"
     for s in $($CM / net.connman.Manager.GetServices 2>/dev/null |
                sed -n 's/.*object path "\(\/net\/connman\/service\/wifi_[^"]*\)".*/\1/p'); do
         case "$(service_state "$s")" in
         online|ready|association|configuration)
-            $CM "$s" net.connman.Service.Disconnect > /dev/null 2>&1
             echo "$s" >> "$R/client.services"
+            mkdir -p "${KEEP%/*}"
+            grep -qxF "$s" "$KEEP" 2>/dev/null || echo "$s" >> "$KEEP"
+            autoconnect "$s" false
+            $CM "$s" net.connman.Service.Disconnect > /dev/null 2>&1
             echo "client-off: $s"
             event "client-off: $s"
             ;;
@@ -135,10 +149,22 @@ client-off)
     done
     exit 0
     ;;
+client-restore)
+    # At boot: networks a client-off before the reboot left without AutoConnect
+    # get it back (connman then joins them itself)
+    [ -f "$KEEP" ] || exit 0
+    for s in $(cat "$KEEP"); do
+        autoconnect "$s" true
+        event "client-restore: $s"
+    done
+    rm -f "$KEEP"
+    exit 0
+    ;;
 client-on)
     [ -f "$R/client.services" ] || exit 0
     rc=0
     for s in $(cat "$R/client.services"); do
+        autoconnect "$s" true
         i=0
         while [ $i -lt 6 ]; do
             $CM "$s" net.connman.Service.Connect > /dev/null 2>&1
@@ -151,7 +177,7 @@ client-on)
         event "client-on: $s $st"
         case "$st" in online|ready) ;; *) rc=1 ;; esac
     done
-    rm -f "$R/client.services"
+    rm -f "$R/client.services" "$KEEP"
     exit $rc
     ;;
 client-check)
@@ -181,7 +207,7 @@ client-check)
     exit 1
     ;;
 *)
-    echo "usage: $0 ap-on SSID KEYFILE | ap-off | ap-lost | client-off | client-on | client-check | event TEXT"
+    echo "usage: $0 ap-on SSID KEYFILE | ap-off | ap-lost | client-off | client-on | client-restore | client-check | event TEXT"
     exit 2
     ;;
 esac
