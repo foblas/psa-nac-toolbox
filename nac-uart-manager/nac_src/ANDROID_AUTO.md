@@ -823,6 +823,15 @@ showed**; drawn as TomTom's, the bar shrank with SEG_DEC. So the sender now:
   mirrored), straight on (8) plain, no roundabout. U-turns, roundabouts and
   an unknown side keep their previous pop-up.
 
+**The style is a setting:** `CLUSTER_JUNCTION` in `etc/aanav.conf` (1, the
+default: drawn as junctions with the bar; 0: the fixed pictogram, no bar), on
+the NAC settings page ("Turn pop-up drawn as a junction, with a countdown
+bar") and in the manager's settings Task. nac-appserver re-reads it when the
+file changes and sends an open pop-up again in the new style
+(`test_cluster_popup_sender`). Steps that Maps reports as "straight"
+(event 14, side 3; also some motorway junctions, e.g. "Exit 13 M0") get no
+pop-up in either style: the turn page shows the open road.
+
 Confirmed with a real Android Auto route (Lockito mock, bench): a right turn
 went out as `6B FF 02 01` at 150 m, `62 07` at 20 m, `60 00` at 0 m, then
 `5B` (closed); the owner saw the drawn junction and the bar shrink. Note:
