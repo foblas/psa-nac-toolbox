@@ -116,6 +116,10 @@ static void popup_tests(void)
     cluster_state_from(&n2, &s2);
     cluster_popup_update(&p2, &n2, 1000, &s2);
     CHECK(s2.zoom && s2.bar == 3, "and counts down near the turn: %d", s2.bar);
+    cluster_state_from(&n2, &s2);
+    s2.segment = s2.junction = 0;  /* CLUSTER_JUNCTION=0: the fixed pictogram */
+    cluster_popup_update(&p2, &n2, 1500, &s2);
+    CHECK(s2.zoom && s2.bar == 0, "the fixed pictogram gets no bar: %d", s2.bar);
     n2.meters = 1500;
     cluster_state_from(&n2, &s2);
     cluster_popup_update(&p2, &n2, 2000, &s2);

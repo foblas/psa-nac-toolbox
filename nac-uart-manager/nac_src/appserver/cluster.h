@@ -75,7 +75,8 @@ struct cluster_state {
     int segment;  /* the zoom's arrow: cluster_segment(), else cluster_junction();
                    * 0 also when the turn is over 2.4 km away */
     unsigned zoom;  /* 0 outside the pop-up, otherwise the maneuver's ID */
-    int bar;        /* the pop-up's countdown bar: SEG_DEC segments lit, 0-8 */
+    int bar;        /* the pop-up's countdown bar: SEG_DEC segments lit, 0-8; only
+                     * with a drawn junction (the MATT shows no fixed pictogram with it) */
     int junction;   /* segment is a junction's exit, not a roundabout's: no SEG_MQ_RP,
                      * segment 8 (straight on) plain, as TomTom draws a turn */
 };

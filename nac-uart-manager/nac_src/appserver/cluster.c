@@ -203,7 +203,9 @@ void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *n
     if (state->distance <= ZOOM_DISTANCE_MAX &&
         (popup->approaching || (popup->preview_started && now - popup->preview_ms < PREVIEW_MS))) {
         state->zoom = popup->maneuver;
-        state->bar = cluster_bar(new_distance ? nav->meters : turn->meters);
+        /* Only with a drawn junction: with the fixed pictogram and a lit bar the
+         * bench MATT showed no turn at all (2026-12-09) */
+        state->bar = state->junction ? cluster_bar(new_distance ? nav->meters : turn->meters) : 0;
     }
 }
 

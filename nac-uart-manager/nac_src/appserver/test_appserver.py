@@ -1458,7 +1458,8 @@ def test_cluster_popup_sender():
             check(wait_for(lambda: len(zooms()) == 5, 4), "CLUSTER_JUNCTION=0: the pop-up sent again")
             fixed = (zooms() + [{}] * 5)[4]
             check(fixed.get("947") == "01" and fixed.get("973") == "07" and fixed.get("960") == "00" and
-                  fixed.get("964") == "00", f"as the fixed pictogram: {fixed}")
+                  fixed.get("964") == "00" and all(fixed.get(str(949 + i)) == "00" for i in range(8)),
+                  f"as the fixed pictogram, without the bar: {fixed}")
 
             guidance(1500)
             check(wait_for(lambda: len(zooms()) == 6), "same-looking turn with a distance jump dismisses the zoom")
