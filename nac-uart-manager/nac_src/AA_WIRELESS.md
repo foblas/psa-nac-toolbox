@@ -782,3 +782,11 @@ stream is safe.
 Still open: the jerky 2.4 GHz sessions (20 MHz on the client's channel
 didn't help on the bench; not kept), and short sessions on the bench while
 the client stays connected (`CLIENT_OFF=0`).
+
+Measured on 2026-12-09 (hook log, same phone, same place): with the client
+connected (`CLIENT_OFF=0`) sessions of 41, 21, 11 and 44 s, each ending with
+the phone going quiet; with `CLIENT_OFF=1` one session of 3 min 45 s (5.1 MB
+from the phone) that ended only when Android Auto was switched off on the
+phone. Afterwards the hotspot went off after `IDLE` and the client was back
+online 25 s later. So `CLIENT_OFF=1` stays the default; the bench runs `0` for
+SSH and has short sessions.
