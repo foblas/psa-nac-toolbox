@@ -772,6 +772,16 @@ daemon`) and `66-aawifi.sh` now do about them:
    or during a call or ringing, like the Bluetooth restart. The reset also
    drops the NAC's own client for about 8 s.
 
+   Bench test (same day; the helper's `ap-on` made to fail on purpose until
+   the reset had run, then put back): the phone opened `MIP` at 12:07:01,
+   `ap-on` failed, `ap-off`, "resetting the Wi-Fi chip" at 12:07:04, "Wi-Fi
+   chip reset (0)" 10 s later, `ap-on` again (failed, as forced). The phone's
+   next try 4 s later got no second reset (the 10 minutes). With the real
+   helper back, the try after: hotspot up in 5 s, the phone joined, a session
+   ran. The NAC's client was on its network again afterwards. Before the test
+   the Bluetooth rescue fired once ("trying to connect for 90 s without
+   getting connected"), and the phone connected 3 s after it.
+
 **The event log** (2026-12-09): `/Data/mnt-wt/custom/var/aawifi-events.log`
 (at 64 KB it moves to `.1`), because the journal here keeps about 2 minutes
 and `/tmp` goes with every reboot, so the morning's failures above could only
