@@ -99,6 +99,27 @@ static void popup_tests(void)
     CHECK(popup_at(&popup, &nav, 200, 22500), "the new turn enters the approach directly");
     nav.active = 0;
     CHECK(!popup_at(&popup, &nav, 0, 23000), "guidance end clears the prompt");
+
+    /* the countdown bar, as TomTom's: FF at 50 m, 7F/3F at 40, 1F at 30, 07 at 20, 03/01 at 10, 00 at 0 */
+    CHECK(cluster_bar(400) == 8 && cluster_bar(50) == 8 && cluster_bar(-1) == 8, "full above 50 m");
+    CHECK(cluster_bar(40) == 6 && cluster_bar(30) == 5 && cluster_bar(20) == 3 && cluster_bar(10) == 2 &&
+          cluster_bar(3) == 0 && cluster_bar(0) == 0, "then in proportion: %d %d %d %d", cluster_bar(40),
+          cluster_bar(30), cluster_bar(20), cluster_bar(10));
+    struct cluster_popup p2 = {0};
+    struct nav_state n2 = {.active = 1, .event = 4, .side = 2, .distance_for_turn = 1, .road = "Bar Street"};
+    struct cluster_state s2;
+    n2.meters = 300;
+    cluster_state_from(&n2, &s2);
+    cluster_popup_update(&p2, &n2, 0, &s2);
+    CHECK(s2.zoom && s2.bar == 8, "the pop-up opens with a full bar: %d", s2.bar);
+    n2.meters = 20;
+    cluster_state_from(&n2, &s2);
+    cluster_popup_update(&p2, &n2, 1000, &s2);
+    CHECK(s2.zoom && s2.bar == 3, "and counts down near the turn: %d", s2.bar);
+    n2.meters = 1500;
+    cluster_state_from(&n2, &s2);
+    cluster_popup_update(&p2, &n2, 2000, &s2);
+    CHECK(!s2.zoom && !s2.bar, "no pop-up, no bar");
 }
 
 int main(void)
@@ -195,6 +216,15 @@ int main(void)
         CHECK(strstr(got, sig), "zoom signal %d = %d", 946 + i, want_zoom[i]);
     }
     CHECK(strstr(got, "ce030000000000000900000052") && !strstr(got, "af030000"), "NOM_RUE in 974, no NOMRUE");
+    st.bar = 6;  /* SEG_DEC_1-2 out, 3-8 lit: 3F on the bus */
+    cluster_body(&st, CLUSTER_ZOOM, &body);
+    hex(&body, got);
+    for (int i = 0; i < 8; i++) {
+        char sig[40];
+        sprintf(sig, "%02x%02x00000000000001000000%02x", (949 + i) & 0xff, (949 + i) >> 8, i >= 2);
+        CHECK(strstr(got, sig), "SEG_DEC_%d with 6 segments lit", i + 1);
+    }
+    st.bar = 0;
     cluster_body(&st, CLUSTER_ZOOM_END, &body);
     hex(&body, got);
     CHECK(strstr(got, "b303000000000000010000000000") && strstr(got, "b403000000000000010000001b") &&

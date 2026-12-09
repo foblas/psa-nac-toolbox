@@ -132,10 +132,18 @@ void cluster_state_from(const struct nav_state *nav, struct cluster_state *out)
     }
 }
 
+int cluster_bar(int meters)
+{
+    if (meters < 0 || meters >= CLUSTER_BAR_METERS)
+        return 8;
+    return (meters * 8 + CLUSTER_BAR_METERS / 2) / CLUSTER_BAR_METERS;
+}
+
 void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *nav,
                           uint32_t now, struct cluster_state *state)
 {
     state->zoom = 0;
+    state->bar = 0;
     /* A roundabout without an exit angle still has its basic 0x169
      * instruction. The fixed ZOOM pictogram 5 would show a U-turn. */
     if (!nav->active || !state->picto || (state->picto == 5 && !state->segment)) {
@@ -171,8 +179,10 @@ void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *n
     }
 
     if (state->distance <= ZOOM_DISTANCE_MAX &&
-        (popup->approaching || (popup->preview_started && now - popup->preview_ms < PREVIEW_MS)))
+        (popup->approaching || (popup->preview_started && now - popup->preview_ms < PREVIEW_MS))) {
         state->zoom = popup->maneuver;
+        state->bar = cluster_bar(new_distance ? nav->meters : turn->meters);
+    }
 }
 
 static void put_signal(struct dbus_buffer *b, int id, const unsigned char *value, size_t count)
@@ -276,8 +286,8 @@ static void put_zoom(struct dbus_buffer *b, const struct cluster_state *s, int e
     put1(b, SIG_ZOOM_TYPE, TYPE_INFONAV_ZOOM);
     put1(b, SIG_ZOOM_FIN_CONSIGNE, end ? 0 : 1);  /* 0: end of instruction, 1: ongoing */
     put1(b, SIG_ZOOM_DISTANCE, end ? ZOOM_DISTANCE_INVALID : s->distance);
-    for (int i = 0; i < 8; i++)
-        put1(b, SIG_ZOOM_SEG_DEC_1 + i, 0);
+    for (int i = 0; i < 8; i++)  /* the countdown bar goes out from SEG_DEC_1 */
+        put1(b, SIG_ZOOM_SEG_DEC_1 + i, !end && i >= 8 - s->bar);
     for (int i = 1; i <= 15; i++)
         put1(b, SIG_ZOOM_SEG_ANGLE_1 + i - 1, !end && i == s->segment ? SEGMENT_ARROW : 0);
     put1(b, SIG_ZOOM_SEG_MQ_RP, !end && s->segment != 0);
@@ -552,7 +562,7 @@ int cluster_test_inject(int offset, const char *song, const char *artist)
     return send_signals(&body);  /* connects first */
 }
 
-int cluster_test_nav(int offset, int picto, int meters, const char *street)
+int cluster_test_nav(int offset, int picto, int meters, const char *street, int bar)
 {
     g_sig_offset = offset;
     struct cluster_state s;
@@ -561,9 +571,18 @@ int cluster_test_nav(int offset, int picto, int meters, const char *street)
     s.picto = picto >= 0 ? picto : 0;
     s.distance = s.active ? cluster_distance_code(meters) : DISTANCE_UNKNOWN;
     s.street_len = cluster_street(s.active ? street : "", s.street);
-    /* two calls, as the sender makes them: the street goes out only alone */
-    static const int parts[] = {CLUSTER_INFO, CLUSTER_STREET};
-    for (int i = 0; i < 2; i++) {
+    /* separate calls, as the sender makes them: the street or zoom goes out only alone */
+    int parts[3] = {CLUSTER_INFO, CLUSTER_STREET, 0}, n = 2;
+    if (!s.active) {
+        parts[1] = CLUSTER_ZOOM_END;
+        parts[2] = CLUSTER_STREET;
+        n = 3;
+    } else if (bar >= 0) {
+        s.zoom = 1;
+        s.bar = bar > 8 ? 8 : bar;
+        parts[1] = CLUSTER_ZOOM;
+    }
+    for (int i = 0; i < n; i++) {
         struct dbus_buffer body;
         cluster_body(&s, parts[i], &body);
         if (body.bad) {
@@ -720,7 +739,8 @@ static void *sender_thread(void *arg)
         int detail = !detail_valid || want.active != last_detail.active || want.zoom != last_detail.zoom ||
                      !same_street(&want, &last_detail) ||
                      (want.zoom && (want.distance != last_detail.distance ||
-                                    want.picto != last_detail.picto || want.segment != last_detail.segment));
+                                    want.picto != last_detail.picto || want.segment != last_detail.segment ||
+                                    want.bar != last_detail.bar));
         if ((!info && !detail) || (failing && (int32_t)(now - retry_at) < 0))
             continue;
 

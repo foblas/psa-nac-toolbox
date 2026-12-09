@@ -6,11 +6,12 @@
  * too. The MATT shows it only while Android Auto is the NAC's audio source.
  *
  *   nac-clustertest --offset N --text "Title" [--artist "Artist"]
- *   nac-clustertest --offset N --picto P --meters M [--street "Name"]
+ *   nac-clustertest --offset N --picto P --meters M [--street "Name"] [--bar B]
  *
  * The second form sends a next turn instead, as the Android Auto sender does
  * (0x169 with pictogram P and the distance, then the street name in 0x229);
- * --picto -1 sends "guidance ended". For trying what the MATT shows, e.g. a
+ * --bar B shows the zoom pop-up instead of the street, with B of its 8
+ * countdown segments lit. --picto -1 sends "guidance ended". For trying what the MATT shows, e.g. a
  * far turn. Don't use it while Android Auto guides (the sender would
  * overwrite it at the next change).
  *
@@ -36,13 +37,13 @@
 static void usage(const char *prog)
 {
     fprintf(stderr, "usage: %s --offset N --text \"title\" [--artist \"artist\"]\n"
-                    "       %s --offset N --picto P --meters M [--street \"name\"]   (P -1: guidance ended)\n",
+                    "       %s --offset N --picto P --meters M [--street \"name\"] [--bar 0-8]   (P -1: guidance ended)\n",
             prog, prog);
 }
 
 int main(int argc, char **argv)
 {
-    int offset = 0, picto = -2, meters = -1;
+    int offset = 0, picto = -2, meters = -1, bar = -1;
     const char *text = NULL, *artist = "", *street = "";
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--offset") && i + 1 < argc)
@@ -55,6 +56,8 @@ int main(int argc, char **argv)
             picto = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--meters") && i + 1 < argc)
             meters = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--bar") && i + 1 < argc)
+            bar = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--street") && i + 1 < argc)
             street = argv[++i];
         else {
@@ -63,12 +66,15 @@ int main(int argc, char **argv)
         }
     }
     if (picto >= -1 && !text) {
-        int rc = cluster_test_nav(offset, picto, meters, street);
-        if (picto < 0)
+        int rc = cluster_test_nav(offset, picto, meters, street, bar);
+        if (picto < 0) {
             printf("nac-clustertest: guidance ended");
-        else
+        } else {
             printf("nac-clustertest: picto %d, %d m (DISTANCE_PRECONS 0x%04X), street \"%s\"", picto, meters,
                    cluster_distance_code(meters), street);
+            if (bar >= 0)
+                printf(", pop-up with %d bar segments", bar);
+        }
         printf(" -> setSignals %s%s%s\n", rc == 0 ? "ACCEPTED" : "FAILED", rc == 0 ? "" : ": ",
                rc == 0 ? "" : cluster_last_error());
         return rc == 0 ? 0 : 1;
