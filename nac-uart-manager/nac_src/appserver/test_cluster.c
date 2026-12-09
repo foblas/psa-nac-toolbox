@@ -36,17 +36,25 @@ static const char *media_body =
 static void media_tests(void)
 {
     unsigned char t[CLUSTER_MEDIA_TEXT];
-    size_t n = cluster_media_text("Wake Me Up", "Avicii", t);
-    CHECK(n == 10 && !memcmp(t, "Wake Me Up", 10), "the title");
-    n = cluster_media_text("", "Kredenc", t);
-    CHECK(n == 7 && !memcmp(t, "Kredenc", 7), "no title: the artist");
-    n = cluster_media_text("", "", t);
-    CHECK(n == 12 && !memcmp(t, "Android Auto", 12), "nothing known yet");
+    /* "title" 0 "artist" 0 "album", an empty part a space (the NAC's own USB frame) */
+    size_t n = cluster_media_text("Wake Me Up", "Avicii", "True", t);
+    CHECK(n == 22 && !memcmp(t, "Wake Me Up\0Avicii\0True", 22), "title, artist, album");
+    n = cluster_media_text("Wake Me Up", "Avicii", "", t);
+    CHECK(n == 19 && !memcmp(t, "Wake Me Up\0Avicii\0 ", 19), "no album: a space");
+    n = cluster_media_text("", "Kredenc", "", t);
+    CHECK(n == 11 && !memcmp(t, "Kredenc\0 \0 ", 11), "no title: the artist as the title");
+    n = cluster_media_text("", "", "", t);
+    CHECK(n == 16 && !memcmp(t, "Android Auto\0 \0 ", 16), "nothing known yet");
     char longer[200];
-    memset(longer, 'a', 89);
-    strcpy(longer + 89, "\xc3\xa1rvizt\xc5\xb1r\xc5\x91");  /* "a" x 89, then "árvíztűrő": á is cut whole */
-    n = cluster_media_text(longer, "", t);
-    CHECK(n == 89 && t[88] == 'a', "cut at 90 bytes, not inside a character: %zu", n);
+    memset(longer, 'a', 85);
+    strcpy(longer + 85, "\xc3\xa1rvizt\xc5\xb1r\xc5\x91");  /* "a" x 85, then "árvíztűrő": á is cut whole */
+    n = cluster_media_text(longer, "Avicii", "True", t);
+    CHECK(n == CLUSTER_MEDIA_TEXT && t[84] == 'a' && t[85] == 0 && !memcmp(t + 86, "Av", 2) && t[88] == 0 &&
+          t[89] == 'T',
+          "a long title leaves a byte for each later part, not cut inside a character: %zu", n);
+    n = cluster_media_text("Wake Me Up", longer, "True", t);
+    CHECK(n == CLUSTER_MEDIA_TEXT && t[10] == 0 && t[88] == 0 && t[89] == 'T',
+          "a long artist leaves a byte for the album: %zu", n);
 
     struct dbus_buffer body;
     char h[2 * sizeof body.data + 1];

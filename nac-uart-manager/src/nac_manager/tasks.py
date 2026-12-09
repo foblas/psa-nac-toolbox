@@ -240,13 +240,16 @@ TASKS: list[Task] = [
         params=[
             _P_NAC_IP,
             ActionParam("ssh_port", "SSH port", type="int", required=False, default=2222),
-            ActionParam("text", "Text to show on the cluster", type="str", required=False,
+            ActionParam("text", "Title to show on the cluster", type="str", required=False,
                         default="Claude test"),
+            ActionParam("artist", "Artist (empty: none)", type="str", required=False, default="Claude"),
+            ActionParam("album", "Album (empty: none)", type="str", required=False, default=""),
             ActionParam("offset", "Signal-ID offset (0 for 42.x, 15 for 44.07.05.22)", type="int",
                         required=False, default=0),
         ],
         steps=[TaskStep("cluster_test", "Send to cluster",
-                        params=lambda v: {k: v[k] for k in ("nac_ip", "ssh_port", "text", "offset")})],
+                        params=lambda v: {k: v[k] for k in ("nac_ip", "ssh_port", "text", "artist", "album",
+                                                            "offset")})],
     ),
     Task(
         id="screenshot",

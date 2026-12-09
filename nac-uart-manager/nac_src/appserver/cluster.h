@@ -116,22 +116,28 @@ void cluster_apply_map(const struct cluster_map *map, const char *in, char *out,
  * layout, as the NAC's ExportController does for USB:
  *   1069 type 2 (media), 1070 media type 3 (USB), 1071 mute 0, 1072-1075 0,
  *   1076 track number and 1077 track count 0xFFFF (unknown), 1078 the text.
- * The text is the title (the artist when there is no title, "Android Auto"
- * before the first track is known), with the street name table applied,
- * UTF-8, at most CLUSTER_MEDIA_TEXT bytes cut at a character boundary, no 0.
- * Sent when it changes; the NAC's own export takes the MATT back with the next
- * source. Under the same CLUSTER=1 switch. */
+ * The text is laid out as the NAC's own USB export has it (bench, 2026-12-09):
+ * "title" 0 "artist" 0 "album", an empty part as one space. The title is the
+ * artist when there is no title (the artist part then a space), "Android
+ * Auto" before the first track is known. The street name table is applied;
+ * UTF-8, at most CLUSTER_MEDIA_TEXT bytes in all, each part cut at a character
+ * boundary so the later parts keep at least one byte. Sent when it changes;
+ * the NAC's own export takes the MATT back with the next source. Under the
+ * same CLUSTER=1 switch. */
 #define CLUSTER_MEDIA_TEXT 90
 #define CLUSTER_MEDIA_USB 3
-size_t cluster_media_text(const char *song, const char *artist, unsigned char *out);
+size_t cluster_media_text(const char *song, const char *artist, const char *album, unsigned char *out);
 void cluster_media_body(const unsigned char *text, size_t len, struct dbus_buffer *body);
 
-/* Testing (nac-clustertest): send one 0x328 media frame with an arbitrary text
- * at a chosen signal-ID offset (the media base 1069 + offset, the text at
- * 1078 + offset), regardless of CLUSTER_OFFSET. Lets a new firmware's offset
- * be found by trial before it goes into the settings. Returns 0 when
- * setSignals accepted the frame. See SENSOR_INJECT_44.md. */
-int cluster_test_inject(int offset, const char *text, size_t len);
+/* Testing (nac-clustertest): send one 0x328 media frame at a chosen signal-ID
+ * offset (the media base 1069 + offset, the text at 1078 + offset),
+ * regardless of CLUSTER_OFFSET: the text as cluster_media_text builds it, or
+ * with title_only the title alone (the format before 2026-12-09); flag is
+ * signal 1075 (the NAC's own USB frame has 1 there, the sender 0). Lets a new
+ * firmware's offset, and the text layout, be tried without a rebuild. Returns
+ * 0 when setSignals accepted the frame. See SENSOR_INJECT_44.md. */
+int cluster_test_inject(int offset, const char *song, const char *artist, const char *album,
+                        int flag, int title_only);
 
 /* Why the last connection to SensorFramework or setSignals call failed: the
  * step (system bus, getSockAddress, the peer socket, setSignals) and the
