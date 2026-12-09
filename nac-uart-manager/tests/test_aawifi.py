@@ -141,6 +141,81 @@ def test_scripts_parse(path, tmp_path):
     assert subprocess.run([SH, "-n", f.as_posix()], capture_output=True).returncode == 0
 
 
+# --- the helper's hotspot start ----------------------------------------------------------------
+
+# wifimgr: the ApEnable numbered $T/ok_at (or none) starts the hotspot; the others fail and log it
+FAKE_DBUS = r"""#!/bin/sh
+for a in "$@"; do m=$a; done
+echo "${m##*.}" >> "$T/calls"
+case "$m" in
+  *.ApEnable)
+    n=$(grep -c ApEnable "$T/calls")
+    if [ "$n" = "$(cat "$T/ok_at")" ]; then : > "$T/master"; else echo "BSS-START FAIL" > "$T/journal"; fi ;;
+  *.ApDisable) rm -f "$T/master" "$T/journal" ;;
+esac
+exit 0
+"""
+HELPER_FAKES = (
+    ("dbus-send", FAKE_DBUS),
+    ("iwconfig", '#!/bin/sh\n[ -f "$T/master" ] && echo "unifi1 Mode:Master"\nexit 0\n'),
+    ("ip", '#!/bin/sh\n[ -f "$T/master" ] && echo "    inet 172.31.254.1/24 scope global unifi1"\nexit 0\n'),
+    ("journalctl", '#!/bin/sh\ncat "$T/journal" 2>/dev/null\nexit 0\n'),
+    ("mount", "#!/bin/sh\nexit 0\n"),
+    ("umount", "#!/bin/sh\nexit 0\n"),
+    ("sleep", "#!/bin/sh\nexit 0\n"),
+)
+
+
+def run_ap_on(tmp: Path, ok_at: str) -> tuple[subprocess.CompletedProcess, list[str]]:
+    b = tmp / "bin"
+    b.mkdir()
+    for name, body in HELPER_FAKES:
+        (b / name).write_text(body, newline="\n")
+        (b / name).chmod(0o755)
+    (tmp / "ok_at").write_text(ok_at + "\n")
+    (tmp / "calls").write_text("")
+    conf = tmp / "shim-hostapd.conf"
+    conf.write_text("ssid=System_Name\nhw_mode=g\nwpa_passphrase=old\n")
+    key = tmp / "key"
+    key.write_text("0123456789abcdef\n")
+    p = lambda x: x.as_posix()  # noqa: E731
+    script = (rf.read(aw.HELPER).decode()
+              .replace("R=/run/nac-aawifi", f"R={p(tmp / 'run')}")
+              .replace("C=/Data/mnt-wt/public/efs/wifi/shim-hostapd.conf", f"C={p(conf)}"))
+    assert script.count(p(tmp)) == 2, "the helper's paths changed: update the test"
+    r = subprocess.run([SH, "-c", script, "helper", "ap-on", "NAC-AndroidAuto", p(key)], capture_output=True,
+                       text=True, env={"PATH": f"{p(b)}:/usr/bin:/bin", "T": p(tmp)})
+    return r, (tmp / "calls").read_text().split()
+
+
+@needs_sh
+def test_ap_on_tries_again_at_once(tmp_path):
+    """The chip fails some hotspot starts (bench 2026-12-09): the helper switches it off and on
+    again itself, without waiting the full 25 s once wifimgr logged the failure."""
+    r, calls = run_ap_on(tmp_path, "3")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert calls == ["ApEnable", "ApDisable", "ApEnable", "ApDisable", "ApEnable"]
+    assert "try 1: unifi1 got no address" in r.stdout and "inet 172.31.254.1 (try 3)" in r.stdout
+    # the hotspot's own settings: the SSID and key in the copy, not in wifimgr's file
+    assert "ssid=NAC-AndroidAuto" in (tmp_path / "run" / "shim-hostapd.conf").read_text()
+    assert "ssid=System_Name" in (tmp_path / "shim-hostapd.conf").read_text()
+
+
+@needs_sh
+def test_ap_on_works_at_once(tmp_path):
+    r, calls = run_ap_on(tmp_path, "1")
+    assert r.returncode == 0 and calls == ["ApEnable"] and "(try 1)" in r.stdout
+
+
+@needs_sh
+def test_ap_on_gives_up_after_four_tries(tmp_path):
+    """Then the daemon calls ap-off as before and waits for the phone to ask again."""
+    r, calls = run_ap_on(tmp_path, "none")
+    assert r.returncode == 1
+    assert calls.count("ApEnable") == 4 and calls.count("ApDisable") == 3
+    assert "try 4: unifi1 got no address" in r.stdout
+
+
 # --- 65-aanav.sh with the wireless hook -----------------------------------------------------
 
 # Restarting maps every library of the drop-in's LD_PRELOAD into the new pid

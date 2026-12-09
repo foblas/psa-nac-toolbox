@@ -723,6 +723,19 @@ daemon`) and `66-aawifi.sh` now do about them:
    `oip-pi-androidauto.service` (the hook comes back with it: its drop-in is
    in `/run`) and connects again. Bench: "refuses a session but has none:
    restarting it", then `connect` 0 and sessions again.
+4. **The chip not starting the hotspot** (2026-12-09). For 10 minutes every
+   `ApEnable` failed: `wifimgr` logged `'BSS-START' command timed out` or
+   `BSS-START FAIL`, `unifi1` stayed "Managed" (`ap-on: unifi1 got no
+   address`), the daemon switched it off again and the phone asked again a
+   minute or two later. The seventh try, with nothing changed, started the
+   hotspot in 2 s and the phone joined. At the time the NAC's Wi-Fi client
+   (`unifi0`) wasn't joined to any network and connman had it scanning
+   (D-Bus `Interface.Scan` every 10-30 s); one failure came with a scan
+   starting, but the start that worked ran during a scan too, so the scans
+   aren't shown to be the cause. **Now** `aawifi-helper.sh ap-on` tries up
+   to 4 times: `ApDisable`, 3 s, `ApEnable` again, and a try ends as soon as
+   `wifimgr` has logged the failure (journal), not after the full 25 s. Each
+   try is in the daemon log (`ap-on: try N: ...`, `ap-on: inet ... (try N)`).
 
 ### Session froze when the phone left the hotspot (2026-12-04)
 

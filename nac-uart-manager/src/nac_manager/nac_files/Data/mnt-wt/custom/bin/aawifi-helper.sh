@@ -22,6 +22,12 @@ mounted() { grep -q " $C " /proc/mounts; }
 ap_address() { ip -4 addr show unifi1 2>/dev/null | grep -q "inet "; }
 # the address alone can be left over from an earlier hotspot
 ap_master() { iwconfig unifi1 2>/dev/null | grep -q "Mode:Master"; }
+AP_TRIES=4
+# wifimgr logged a failed hotspot start since $1 (seconds since the epoch)
+bss_failed() {
+    journalctl -q --no-pager --since -$(( $(date +%s) - $1 + 1 ))s 2>/dev/null |
+        grep -qE "BSS-START FAIL|'BSS-START' command timed out"
+}
 service_state() {
     $CM "$1" net.connman.Service.GetProperties 2>/dev/null |
         grep -A1 '"State"' | sed -n 's/.*string "\([a-z]*\)".*/\1/p' | tail -n 1
@@ -40,12 +46,29 @@ ap-on)
     sed -e "s/^ssid=.*/ssid=$SSID/" -e "/^wpa_passphrase=/d" -e "/^wpa_psk=/d" "$C" > "$R/shim-hostapd.conf" &&
         echo "wpa_passphrase=$KEY" >> "$R/shim-hostapd.conf" || exit 1
     mount --bind "$R/shim-hostapd.conf" "$C" || exit 1
-    $W.ApEnable > /dev/null 2>&1
-    i=0
-    while [ $i -lt 25 ] && ! { ap_master && ap_address; }; do sleep 1; i=$((i + 1)); done
-    ap_master && ap_address && { echo "ap-on: $(ip -4 addr show unifi1 | grep -o 'inet [0-9.]*')"; exit 0; }
-    echo "ap-on: unifi1 got no address"
-    exit 1
+    # The chip doesn't always start the hotspot: wifimgr logs "BSS-START FAIL" or
+    # "'BSS-START' command timed out" and unifi1 stays Managed, and a later try
+    # can work with nothing changed (bench 2026-12-09: six tries failed, the
+    # seventh worked in 2 s). So try again at once, off and on, rather than wait
+    # for the phone to ask again a minute or two later.
+    try=1
+    while :; do
+        t0=$(date +%s)
+        $W.ApEnable > /dev/null 2>&1
+        i=0
+        while [ $i -lt 25 ] && ! { ap_master && ap_address; }; do
+            [ $i -ge 3 ] && bss_failed "$t0" && break
+            sleep 1
+            i=$((i + 1))
+        done
+        ap_master && ap_address &&
+            { echo "ap-on: $(ip -4 addr show unifi1 | grep -o 'inet [0-9.]*') (try $try)"; exit 0; }
+        echo "ap-on: try $try: unifi1 got no address"
+        [ $try -ge $AP_TRIES ] && exit 1
+        $W.ApDisable > /dev/null 2>&1
+        sleep 3
+        try=$((try + 1))
+    done
     ;;
 ap-off)
     $W.ApDisable > /dev/null 2>&1
