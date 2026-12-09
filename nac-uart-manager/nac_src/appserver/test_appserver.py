@@ -1455,15 +1455,12 @@ def test_cluster_popup_sender():
             time.sleep(1.1)  # a new mtime for the settings file
             with open(conf, "w") as f:
                 f.write("CLUSTER=1\nCLUSTER_JUNCTION=0\n")
-            check(wait_for(lambda: len(zooms()) == 5, 4), "CLUSTER_JUNCTION=0: the pop-up sent again")
-            fixed = (zooms() + [{}] * 5)[4]
-            check(fixed.get("947") == "01" and fixed.get("973") == "07" and fixed.get("960") == "00" and
-                  fixed.get("964") == "00" and all(fixed.get(str(949 + i)) == "00" for i in range(8)),
-                  f"as the fixed pictogram, without the bar: {fixed}")
-
-            guidance(1500)
-            check(wait_for(lambda: len(zooms()) == 6), "same-looking turn with a distance jump dismisses the zoom")
-            check((zooms() + [{}] * 6)[5].get("947") == "00", "approach dismissal sent")
+            check(wait_for(lambda: len(zooms()) == 5, 4), "CLUSTER_JUNCTION=0: our pop-up closed")
+            check((zooms() + [{}] * 5)[4].get("947") == "00", f"for the MATT's own: {zooms()[-1:]}")
+            guidance(10)
+            time.sleep(1.5)
+            check(len(zooms()) == 5 and any(call.get("97") == "00,01" for call in sink_calls(sink)),
+                  "no ZOOM for the turn, 0x169 still counts down")
         finally:
             p.terminate()
             p.wait(5)

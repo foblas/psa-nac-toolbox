@@ -52,8 +52,9 @@ int cluster_junction(int event, int side);
 
 /* CLUSTER_JUNCTION=0|1 from the settings file: 1 (also when missing) draws
  * ordinary turns in the pop-up as junctions, with the countdown bar
- * (cluster_junction); 0 shows them as the fixed pictogram, without a bar, as
- * before 2026-12-09. Read again whenever the file changes. */
+ * (cluster_junction); 0 sends no ZOOM for them, so the MATT opens its own
+ * pop-up from 0x169, with the fixed arrow and no bar (it draws no fixed
+ * pictogram inside a ZOOM). Read again whenever the file changes. */
 int cluster_junction_style(const char *conf_path);
 
 /* DISTANCE_PRECONS (13 bits) for a distance in metres: the nearest value of

@@ -237,7 +237,7 @@ class AanavSettingsAction(Action):
             "car's displays": ("on: nac-appserver sends Android Auto's turns while it guides "
                                "(needs the App service with this feature)") if settings.CLUSTER else "off",
             "turn pop-up": ("drawn as junctions, with the countdown bar" if settings.CLUSTER_JUNCTION
-                            else "fixed arrows, no countdown bar"),
+                            else "the MATT's own, with fixed arrows, no countdown bar"),
             "signal ID offset": f"+{settings.CLUSTER_OFFSET} (nac-appserver uses it at once)",
             "street names": (f"replaced: {an.map_to_text(settings.MAP) or '(no replacements)'}"
                              if settings.STREET_MAP else "sent as they are"),

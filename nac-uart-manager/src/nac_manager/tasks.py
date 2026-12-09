@@ -447,7 +447,7 @@ TASKS: list[Task] = [
             "moves the street, zoom and media signal IDs: 0 for 42.x, 15 for 44.07 (find a new "
             "firmware's with 'Send a test track to the cluster'). CLUSTER_JUNCTION picks the turn pop-up's "
             "style: drawn as a junction with a countdown bar over the last 50 m, as TomTom does (on), or "
-            "the fixed arrow without a bar (off). STREET_MAP replaces letters a display can't draw in the "
+            "the MATT's own pop-up with the fixed arrow, without a bar (off). STREET_MAP replaces letters a display can't draw in the "
             "street names, as MAP says (from>to, e.g. ő>ö: the bench MATT shows ő as _); off, "
             "names go as they are. The form is filled from the NAC's settings."
         ),

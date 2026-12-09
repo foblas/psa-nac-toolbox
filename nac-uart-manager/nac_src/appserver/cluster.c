@@ -761,7 +761,8 @@ static void *sender_thread(void *arg)
             int style = cluster_junction_style(conf_file);
             if (style != junction_style)
                 fprintf(stderr, "cluster: pop-up turns %s (CLUSTER_JUNCTION)\n",
-                        style ? "drawn as junctions, with the countdown bar" : "as fixed arrows");
+                        style ? "drawn as junctions, with the countdown bar"
+                              : "left to the MATT's own pop-up (fixed arrows)");
             junction_style = style;
             cluster_read_map(conf_file, &map);
             seen = st;
@@ -774,9 +775,15 @@ static void *sender_thread(void *arg)
         if (!enabled)
             nav.active = 0;
         cluster_state_from(&nav, &want);
-        if (!junction_style && want.junction)  /* CLUSTER_JUNCTION=0: the fixed pictogram */
+        /* CLUSTER_JUNCTION=0: no ZOOM for ordinary turns. The MATT draws no fixed
+         * pictogram in a ZOOM, but opens a pop-up of its own from 0x169 with the
+         * fixed arrow (bench, 2026-12-10); a ZOOM would cover it. */
+        int own_popup = !junction_style && want.junction;
+        if (own_popup)
             want.segment = want.junction = 0;
         cluster_popup_update(&popup, &nav, now, &want);
+        if (own_popup)
+            want.zoom = want.bar = 0;
         if (want.active) {
             cluster_apply_map(&map, nav.road, road, sizeof road);
             want.street_len = cluster_street(road, want.street);
