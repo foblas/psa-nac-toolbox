@@ -161,6 +161,33 @@ int cluster_bar(int meters)
     return (meters * 8 + CLUSTER_BAR_METERS / 2) / CLUSTER_BAR_METERS;
 }
 
+int cluster_meters_now(const struct cluster_popup *popup, int meters, uint32_t meters_ms, uint32_t now)
+{
+    uint32_t since = now - meters_ms;
+    if (meters < 0 || !popup->speed || (int32_t)since <= 0)
+        return meters;
+    if (since > CLUSTER_GUESS_MS)
+        since = CLUSTER_GUESS_MS;
+    int covered = (int)((int64_t)popup->speed * since / 1000000);
+    return meters > covered ? meters - covered : 0;
+}
+
+/* The speed from two distances to the same turn: only for a plausible pair
+ * (at least 0.5 s apart, at most 70 m/s), else unknown */
+static void popup_speed(struct cluster_popup *popup, int meters, uint32_t meters_ms)
+{
+    if (meters_ms == popup->last_ms)
+        return;  /* the same datagram */
+    uint32_t dt = meters_ms - popup->last_ms;
+    if (popup->last_ms && dt < 500)
+        return;  /* too close: keep the older one to measure from */
+    int dm = popup->last_meters - meters;
+    popup->speed = popup->last_ms && dt <= 5000 && dm >= 0 && (int64_t)dm * 1000 <= (int64_t)70 * dt
+                   ? (int)((int64_t)dm * 1000000 / dt) : 0;
+    popup->last_meters = meters;
+    popup->last_ms = meters_ms;
+}
+
 void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *nav,
                           uint32_t now, struct cluster_state *state)
 {
@@ -187,8 +214,13 @@ void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *n
         if (++popup->maneuver == 0)
             popup->maneuver = 1;
         popup->preview_started = popup->approaching = 0;
+        popup->last_ms = 0;
+        popup->speed = 0;
+        popup->bar = 8;
     }
 
+    if (new_distance && nav->meters_ms)
+        popup_speed(popup, nav->meters, nav->meters_ms);
     if (new_distance) {
         if (turn->meters < 0 || nav->meters < turn->meters)
             turn->meters = nav->meters;
@@ -205,7 +237,13 @@ void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *n
         state->zoom = popup->maneuver;
         /* Only with a drawn junction: with the fixed pictogram and a lit bar the
          * bench MATT showed no turn at all (2026-12-09) */
-        state->bar = state->junction ? cluster_bar(new_distance ? nav->meters : turn->meters) : 0;
+        state->bar = !state->junction ? 0
+                     : cluster_bar(new_distance ? cluster_meters_now(popup, nav->meters, nav->meters_ms, now)
+                                                : turn->meters);
+        /* never back up: a distance a little above the estimate keeps the bar */
+        if (state->bar > popup->bar)
+            state->bar = popup->bar;
+        popup->bar = state->bar;
     }
 }
 
@@ -725,7 +763,8 @@ static void *sender_thread(void *arg)
     uint32_t retry_at = 0;
     struct stat seen = {0};
     for (;;) {
-        usleep(500 * 1000);
+        /* faster while the bar counts down: at 50 km/h a segment is 0.45 s */
+        usleep(last_detail.zoom && last_detail.bar < 8 ? 150 * 1000 : 500 * 1000);
         uint32_t now = now_ms();
 
         struct stat st;

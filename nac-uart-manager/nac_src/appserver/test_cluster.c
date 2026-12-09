@@ -116,6 +116,33 @@ static void popup_tests(void)
     cluster_state_from(&n2, &s2);
     cluster_popup_update(&p2, &n2, 1000, &s2);
     CHECK(s2.zoom && s2.bar == 3, "and counts down near the turn: %d", s2.bar);
+    {
+        /* between the phone's distances (every 1-2 s) the bar counts down at the speed
+         * of the last two: 64 m, then 50 m a second later, 14 m/s */
+        struct cluster_popup p3 = {0};
+        struct cluster_state s3;
+        struct nav_state n3 = {.active = 1, .event = 4, .side = 2, .distance_for_turn = 1,
+                               .road = "Speed Street", .meters = 64, .meters_ms = 10000};
+        cluster_state_from(&n3, &s3);
+        cluster_popup_update(&p3, &n3, 10000, &s3);
+        n3.meters = 50;
+        n3.meters_ms = 11000;
+        cluster_state_from(&n3, &s3);
+        cluster_popup_update(&p3, &n3, 11000, &s3);
+        CHECK(p3.speed == 14000 && s3.zoom && s3.bar == 8, "speed %d mm/s, bar %d", p3.speed, s3.bar);
+        cluster_popup_update(&p3, &n3, 12000, &s3);
+        CHECK(s3.bar == 6, "1 s later, 36 m: bar 6, not 8: %d", s3.bar);
+        cluster_popup_update(&p3, &n3, 13500, &s3);
+        CHECK(s3.bar == 2, "2.5 s later, 15 m: bar 2: %d", s3.bar);
+        CHECK(cluster_meters_now(&p3, 50, 11000, 20000) == 8 && cluster_meters_now(&p3, 20, 11000, 20000) == 0,
+              "the guess covers at most 3 s, never below 0");
+        n3.meters = 30;  /* the phone's next distance, above the guess, 10 s later */
+        n3.meters_ms = 21000;
+        cluster_state_from(&n3, &s3);
+        cluster_popup_update(&p3, &n3, 21000, &s3);
+        CHECK(p3.speed == 0 && s3.bar == 2, "a gap over 5 s: speed unknown; the bar doesn't grow back: %d",
+              s3.bar);
+    }
     cluster_state_from(&n2, &s2);
     s2.segment = s2.junction = 0;  /* as a U-turn or an unknown side: the fixed pictogram */
     cluster_popup_update(&p2, &n2, 1500, &s2);

@@ -212,6 +212,7 @@ void nav_snapshot(struct nav_state *s, uint32_t now)
     int distance_fresh = distance.set && now - distance.ms < NAV_STALE_MS;
     s->meters = distance_fresh ? json_int(distance.json, "meters") : -1;
     s->distance_for_turn = distance_fresh && (int32_t)(distance.ms - turn.ms) >= 0;
+    s->meters_ms = distance_fresh ? distance.ms : 0;
     s->road[0] = 0;
     if (turn.set)
         json_str(turn.json, "road", s->road, sizeof s->road);

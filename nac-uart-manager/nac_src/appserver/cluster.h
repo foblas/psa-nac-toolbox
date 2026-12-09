@@ -89,7 +89,19 @@ struct cluster_popup {
     int preview_started;
     int approaching;
     uint32_t preview_ms;
+    /* The speed from the phone's last two distances (it sends one every 1-2 s),
+     * to count the bar down between them: mm/s, 0 while unknown */
+    int last_meters;
+    uint32_t last_ms;
+    int speed;
+    int bar;  /* the bar last sent for this maneuver */
 };
+
+/* The distance to the turn now: the phone's last one, less what the car has
+ * covered since at the estimated speed (at most CLUSTER_GUESS_MS of it, and
+ * not below 0) */
+#define CLUSTER_GUESS_MS 3000
+int cluster_meters_now(const struct cluster_popup *popup, int meters, uint32_t meters_ms, uint32_t now);
 void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *nav,
                           uint32_t now, struct cluster_state *state);
 
