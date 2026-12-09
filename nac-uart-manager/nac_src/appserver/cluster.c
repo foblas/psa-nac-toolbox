@@ -197,36 +197,62 @@ static void put2(struct dbus_buffer *b, int id, unsigned value)
     put_signal(b, id, v, 2);
 }
 
-/* Appends text (" " when empty) at out[n], at most room bytes, cut at a
- * character boundary; the new length */
-static size_t media_part(unsigned char *out, size_t n, const char *text, size_t room)
+/* UTF-8 characters in text */
+static size_t chars(const char *text)
 {
-    if (!*text)
-        text = " ";
-    size_t len = strlen(text);
-    if (len > room) {
-        len = room;
-        while (len > 0 && ((unsigned char)text[len] & 0xc0) == 0x80)  /* don't cut a character */
+    size_t n = 0;
+    for (; *text; text++)
+        n += ((unsigned char)*text & 0xc0) != 0x80;
+    return n;
+}
+
+/* The bytes of text's first max characters */
+static size_t first_chars(const char *text, size_t max)
+{
+    size_t i = 0;
+    for (size_t n = 0; text[i]; i++)
+        if (((unsigned char)text[i] & 0xc0) != 0x80 && n++ == max)
+            break;
+    return i;
+}
+
+/* Appends len bytes of text at out[n], within CLUSTER_MEDIA_TEXT, not
+ * cutting a character; the new length */
+static size_t append(unsigned char *out, size_t n, const char *text, size_t len)
+{
+    if (len > CLUSTER_MEDIA_TEXT - n) {
+        len = CLUSTER_MEDIA_TEXT - n;
+        while (len > 0 && ((unsigned char)text[len] & 0xc0) == 0x80)
             len--;
     }
     memcpy(out + n, text, len);
     return n + len;
 }
 
-size_t cluster_media_text(const char *song, const char *artist, const char *album, unsigned char *out)
+size_t cluster_media_text(const char *song, const char *artist, unsigned char *out)
 {
-    const char *title = *song ? song : *artist ? artist : "Android Auto";
-    if (!*song)
-        artist = "";  /* already the title */
-    /* Each part keeps room for the ones after it: a 0 and at least one byte each. */
-    size_t n = media_part(out, 0, title, CLUSTER_MEDIA_TEXT - 4);
-    out[n++] = 0;
-    n = media_part(out, n, artist, CLUSTER_MEDIA_TEXT - 2 - n);
-    out[n++] = 0;
-    return media_part(out, n, album, CLUSTER_MEDIA_TEXT - n);
+    if (!*song || !*artist) {
+        const char *text = *song ? song : *artist ? artist : "Android Auto";
+        return append(out, 0, text, strlen(text));
+    }
+    /* "Title - Artist"; too long for the display, the title is shortened with
+     * ".." so the artist (at most CLUSTER_MEDIA_ARTIST characters) still shows */
+    size_t artist_len = chars(artist) > CLUSTER_MEDIA_ARTIST ? CLUSTER_MEDIA_ARTIST : chars(artist);
+    size_t n;
+    if (chars(song) + 3 + artist_len <= CLUSTER_MEDIA_SHOWN && artist_len == chars(artist)) {
+        n = append(out, 0, song, strlen(song));
+    } else {
+        size_t room = CLUSTER_MEDIA_SHOWN - 3 - artist_len;  /* for the title, ".." included */
+        if (chars(song) <= room) {
+            n = append(out, 0, song, strlen(song));
+        } else {
+            n = append(out, 0, song, first_chars(song, room - 2));
+            n = append(out, n, "..", 2);
+        }
+    }
+    n = append(out, n, " - ", 3);
+    return append(out, n, artist, first_chars(artist, artist_len));
 }
-
-static int g_media_flag = 0;  /* 1075; nac-clustertest may set it (cluster_test_inject) */
 
 void cluster_media_body(const unsigned char *text, size_t len, struct dbus_buffer *body)
 {
@@ -238,7 +264,7 @@ void cluster_media_body(const unsigned char *text, size_t len, struct dbus_buffe
     put1(body, SIG_AUDIO_MEDIA_TYPE, CLUSTER_MEDIA_USB);
     put1(body, SIG_AUDIO_MEDIA_MUTE, 0);
     for (int id = SIG_AUDIO_MEDIA_MUTE + 1; id <= SIG_AUDIO_MEDIA_MUTE + 4; id++)
-        put1(body, id, id == SIG_AUDIO_MEDIA_MUTE + 4 ? (unsigned)g_media_flag : 0);
+        put1(body, id, 0);
     put2(body, SIG_AUDIO_MEDIA_MUTE + 5, 0xFFFF);  /* track number: unknown */
     put2(body, SIG_AUDIO_MEDIA_MUTE + 6, 0xFFFF);  /* track count */
     put_signal(body, SIG_AUDIO_MEDIA_TEXT, text, len);
@@ -511,20 +537,12 @@ static int send_signals(const struct dbus_buffer *body)
 }
 
 /* Testing (nac-clustertest): one media frame at the offset given (not the
- * CLUSTER_OFFSET setting), with the texts and 1075 given. */
-int cluster_test_inject(int offset, const char *song, const char *artist, const char *album,
-                        int flag, int title_only)
+ * CLUSTER_OFFSET setting), with the title and artist given. */
+int cluster_test_inject(int offset, const char *song, const char *artist)
 {
     g_sig_offset = offset;
-    g_media_flag = flag;
     unsigned char text[CLUSTER_MEDIA_TEXT];
-    size_t len;
-    if (title_only) {  /* the old text field: the title alone, no 0s */
-        len = strlen(song) < CLUSTER_MEDIA_TEXT ? strlen(song) : CLUSTER_MEDIA_TEXT;
-        memcpy(text, song, len);
-    } else {
-        len = cluster_media_text(song, artist, album, text);
-    }
+    size_t len = cluster_media_text(song, artist, text);
     struct dbus_buffer body;
     cluster_media_body(text, len, &body);
     if (body.bad) {
@@ -594,12 +612,11 @@ static void media_step(int enabled, int resend, uint32_t now)
         shown = failing = 0;
         return;
     }
-    char song[MEDIA_TEXT], artist[MEDIA_TEXT], album[MEDIA_TEXT];
+    char song[MEDIA_TEXT], artist[MEDIA_TEXT];
     cluster_apply_map(&map, m.song, song, sizeof song);
     cluster_apply_map(&map, m.artist, artist, sizeof artist);
-    cluster_apply_map(&map, m.album, album, sizeof album);
     unsigned char text[CLUSTER_MEDIA_TEXT];
-    size_t n = cluster_media_text(song, artist, album, text);
+    size_t n = cluster_media_text(song, artist, text);
     if ((shown && n == last_len && !memcmp(text, last, n)) || (int32_t)(now - retry_at) < 0)
         return;
     struct dbus_buffer body;

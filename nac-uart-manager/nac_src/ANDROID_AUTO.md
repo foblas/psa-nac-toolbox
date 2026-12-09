@@ -928,10 +928,13 @@ hex digits is read as one byte.
 **Built in** (`cluster.c`, under the same `CLUSTER=1` switch as the turns):
 while `media.json`'s source is Android Auto, the cluster sender's loop gives
 SensorFramework the media layout (1069 = 2, 1070 = 3 USB, 1071-1075 = 0,
-1076/1077 = FF FF, 1078 the text) each time the text changes. The text is the
-title (the artist without one, "Android Auto" before the first track after a
-restart), with the street name table applied (ő → ö), UTF-8, cut at 90 bytes
-on a character boundary. For other sources nothing is sent; the NAC's export
+1076/1077 = FF FF, 1078 the text) each time the text changes. The text is
+"Title - Artist" (just the one known, "Android Auto" before the first track
+after a restart), with the street name table applied (ő → ö), UTF-8. The MATT
+shows 46 characters of it (see below), so a longer one gets its title
+shortened with ".." and keeps the artist, cut to 20 characters:
+"A much longer song title that will .. - Avicii". (Until 2026-12-09 the title
+alone.) For other sources nothing is sent; the NAC's export
 takes the MATT back. Log lines: `cluster: Android Auto's track on the MATT`,
 `cluster: track no longer sent (another source)`.
 
@@ -958,6 +961,13 @@ so it most likely comes from the VUC. Where the MATT learns the source was not
 found. The NAC's own USB export differs from ours: byte 1 `01` (ours `00`),
 track `00 01` / count `00 02`, and the text as three NUL-separated strings
 (`title 00 artist 00 album`, a space for an empty one).
+
+**What the MATT shows of the text (same bench, Android Auto playing):** only
+the part before the first NUL. Sent in the NAC's layout, "A Title" `00`
+"A Artist" `00` "A Album" showed "A Title", with byte 1 `00` and `01` alike
+(signal 1075 changes nothing visible). Of a 70-character text it showed the
+first 46 and "..", without scrolling. So the artist has to go into the
+first part, within 46 characters: the sender's "Title - Artist".
 
 ## Reading the logs (DLT)
 

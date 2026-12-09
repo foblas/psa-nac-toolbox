@@ -421,7 +421,6 @@ void media_now(struct media_now *out)
     if (aa.metadata_set) {
         snprintf(out->song, sizeof out->song, "%s", aa.song);
         snprintf(out->artist, sizeof out->artist, "%s", aa.artist);
-        snprintf(out->album, sizeof out->album, "%s", aa.album);
     }
     pthread_mutex_unlock(&lock);
 }

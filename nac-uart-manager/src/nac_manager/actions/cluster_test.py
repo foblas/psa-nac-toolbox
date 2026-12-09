@@ -30,7 +30,6 @@ class ClusterTest(Action):
         ActionParam("text", "Title to show on the cluster", type="str", required=False,
                     default="Claude test"),
         ActionParam("artist", "Artist (empty: none)", type="str", required=False, default="Claude"),
-        ActionParam("album", "Album (empty: none)", type="str", required=False, default=""),
         ActionParam("offset", "Signal-ID offset (0 for 42.x, 15 for 44.07.05.22)", type="int",
                     required=False, default=0),
     ]
@@ -48,10 +47,10 @@ class ClusterTest(Action):
     def plan(self, **kwargs: Any) -> ActionPlan:
         offset = int(kwargs.get("offset", 0))
         text = str(kwargs.get("text", ""))
-        artist, album = str(kwargs.get("artist", "")), str(kwargs.get("album", ""))
+        artist = str(kwargs.get("artist", ""))
         return ActionPlan(
             nac_commands=[
-                f"nac-clustertest --offset {offset} --text {text!r} --artist {artist!r} --album {album!r} "
+                f"nac-clustertest --offset {offset} --text {text!r} --artist {artist!r} "
                 f"(copied to {cluster_test.BIN} if missing or changed)",
                 f"-> one setSignals of the 0x328 media frame "
                 f"(base {1069 + offset}, text ID {1078 + offset})",
@@ -75,8 +74,7 @@ class ClusterTest(Action):
         text = str(kwargs.get("text", ""))
         try:
             ssh = NacSsh(validate_ip(kwargs["nac_ip"]), int(kwargs.get("ssh_port", DEFAULT_PORT)))
-            out = cluster_test.inject(ssh, offset, text, str(kwargs.get("artist", "")),
-                                      str(kwargs.get("album", "")))
+            out = cluster_test.inject(ssh, offset, text, str(kwargs.get("artist", "")))
             journal.after_state = {"result": out}
             if "ACCEPTED" in out:
                 journal.status = ActionStatus.VERIFIED

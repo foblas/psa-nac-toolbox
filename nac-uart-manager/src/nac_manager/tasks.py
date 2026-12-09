@@ -243,12 +243,11 @@ TASKS: list[Task] = [
             ActionParam("text", "Title to show on the cluster", type="str", required=False,
                         default="Claude test"),
             ActionParam("artist", "Artist (empty: none)", type="str", required=False, default="Claude"),
-            ActionParam("album", "Album (empty: none)", type="str", required=False, default=""),
             ActionParam("offset", "Signal-ID offset (0 for 42.x, 15 for 44.07.05.22)", type="int",
                         required=False, default=0),
         ],
         steps=[TaskStep("cluster_test", "Send to cluster",
-                        params=lambda v: {k: v[k] for k in ("nac_ip", "ssh_port", "text", "artist", "album",
+                        params=lambda v: {k: v[k] for k in ("nac_ip", "ssh_port", "text", "artist",
                                                             "offset")})],
     ),
     Task(

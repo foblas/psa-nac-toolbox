@@ -43,12 +43,12 @@ def ensure_agent(ssh: NacSsh) -> None:
         raise ClusterTestError(f"copying {BIN} to the NAC failed")
 
 
-def inject(ssh: NacSsh, offset: int, text: str, artist: str = "", album: str = "") -> str:
-    """Send one media frame with *text* (the title), *artist* and *album* at
-    *offset*; return nac-clustertest's output line. The tool exits non-zero when
-    the frame is rejected, so "|| true" keeps that from raising - the printed line
-    (ACCEPTED, or FAILED: why) is the result."""
+def inject(ssh: NacSsh, offset: int, text: str, artist: str = "") -> str:
+    """Send one media frame with *text* (the title) and *artist* at *offset*, as
+    "Title - Artist"; return nac-clustertest's output line. The tool exits non-zero
+    when the frame is rejected, so "|| true" keeps that from raising - the printed
+    line (ACCEPTED, or FAILED: why) is the result."""
     ensure_agent(ssh)
     cmd = (f"{shlex.quote(BIN)} --offset {int(offset)} --text {shlex.quote(text)} "
-           f"--artist {shlex.quote(artist)} --album {shlex.quote(album)} 2>&1 || true")
+           f"--artist {shlex.quote(artist)} 2>&1 || true")
     return ssh.run(cmd).decode(errors="replace").strip()

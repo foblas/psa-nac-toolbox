@@ -69,7 +69,7 @@ char *media_art_reply(const char *dir);
 struct media_now {
     int android_auto;
     int metadata;
-    char song[MEDIA_TEXT], artist[MEDIA_TEXT], album[MEDIA_TEXT];
+    char song[MEDIA_TEXT], artist[MEDIA_TEXT];
 };
 void media_now(struct media_now *out);
 

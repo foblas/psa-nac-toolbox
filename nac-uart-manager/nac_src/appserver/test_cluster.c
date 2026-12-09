@@ -36,25 +36,30 @@ static const char *media_body =
 static void media_tests(void)
 {
     unsigned char t[CLUSTER_MEDIA_TEXT];
-    /* "title" 0 "artist" 0 "album", an empty part a space (the NAC's own USB frame) */
-    size_t n = cluster_media_text("Wake Me Up", "Avicii", "True", t);
-    CHECK(n == 22 && !memcmp(t, "Wake Me Up\0Avicii\0True", 22), "title, artist, album");
-    n = cluster_media_text("Wake Me Up", "Avicii", "", t);
-    CHECK(n == 19 && !memcmp(t, "Wake Me Up\0Avicii\0 ", 19), "no album: a space");
-    n = cluster_media_text("", "Kredenc", "", t);
-    CHECK(n == 11 && !memcmp(t, "Kredenc\0 \0 ", 11), "no title: the artist as the title");
-    n = cluster_media_text("", "", "", t);
-    CHECK(n == 16 && !memcmp(t, "Android Auto\0 \0 ", 16), "nothing known yet");
-    char longer[200];
-    memset(longer, 'a', 85);
-    strcpy(longer + 85, "\xc3\xa1rvizt\xc5\xb1r\xc5\x91");  /* "a" x 85, then "árvíztűrő": á is cut whole */
-    n = cluster_media_text(longer, "Avicii", "True", t);
-    CHECK(n == CLUSTER_MEDIA_TEXT && t[84] == 'a' && t[85] == 0 && !memcmp(t + 86, "Av", 2) && t[88] == 0 &&
-          t[89] == 'T',
-          "a long title leaves a byte for each later part, not cut inside a character: %zu", n);
-    n = cluster_media_text("Wake Me Up", longer, "True", t);
-    CHECK(n == CLUSTER_MEDIA_TEXT && t[10] == 0 && t[88] == 0 && t[89] == 'T',
-          "a long artist leaves a byte for the album: %zu", n);
+#define TEXT_IS(want, what) CHECK(n == strlen(want) && !memcmp(t, want, n), what ": %.*s", (int)n, t)
+    size_t n = cluster_media_text("Wake Me Up", "Avicii", t);
+    TEXT_IS("Wake Me Up - Avicii", "title - artist");
+    n = cluster_media_text("Wake Me Up", "", t);
+    TEXT_IS("Wake Me Up", "no artist: the title");
+    n = cluster_media_text("", "Kredenc", t);
+    TEXT_IS("Kredenc", "no title: the artist");
+    n = cluster_media_text("", "", t);
+    TEXT_IS("Android Auto", "nothing known yet");
+    /* 46 characters show on the MATT: exactly that fits as it is */
+    n = cluster_media_text("Title of thirty-four characters ok", "Artist 9", t);
+    TEXT_IS("Title of thirty-four characters ok - Artist 9", "45 characters: as it is");
+    n = cluster_media_text("A much longer song title that will not fit at all", "Avicii", t);
+    TEXT_IS("A much longer song title that will .. - Avicii", "a long title is shortened, the artist kept");
+    CHECK(n == CLUSTER_MEDIA_SHOWN, "the shortened text fills the display: %zu", n);
+    n = cluster_media_text("Short", "An artist with a very long name indeed", t);
+    TEXT_IS("Short - An artist with a ver", "a long artist is cut to 20 characters");
+    n = cluster_media_text("A much longer song title that will not fit at all", "An artist with a very long name", t);
+    TEXT_IS("A much longer song ti.. - An artist with a ver", "both long");
+    /* characters, not bytes: 46 characters shown, more bytes */
+    n = cluster_media_text("\xc3\x81rv\xc3\xadzt\xc5\xb1r\xc5\x91 t\xc3\xbck\xc3\xb6rf\xc3\xbar\xc3\xb3g\xc3\xa9p "
+                           "egy nagyon hossz\xc3\xba c\xc3\xadm", "K\xc5\x91\xc3\xa9r", t);
+    TEXT_IS("\xc3\x81rv\xc3\xadzt\xc5\xb1r\xc5\x91 t\xc3\xbck\xc3\xb6rf\xc3\xbar\xc3\xb3g\xc3\xa9p "
+            "egy nagyon hos.. - K\xc5\x91\xc3\xa9r", "accented: counted in characters, cut between them");
 
     struct dbus_buffer body;
     char h[2 * sizeof body.data + 1];
