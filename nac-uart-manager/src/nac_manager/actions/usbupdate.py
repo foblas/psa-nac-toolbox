@@ -25,7 +25,6 @@ def _fail(journal: JournalEntry, start: float, error: str) -> JournalEntry:
 
 PACKAGE_PARAMS = [
     ActionParam("source", "Release, package or folder on this PC", type="package_path"),
-    ActionParam("install_all", "Install all apps in a release", type="bool", required=False, default=False),
 ]
 
 
@@ -47,22 +46,20 @@ def review_package_release(values: dict[str, Any], runner: Any) -> str:
     status = uu.parse_status(result.stdout)
     if not status.release_ready:
         raise ValueError("Set up the USB updater in Apps & updates before applying a release")
-    return describe_package_release(packages, status.apps, values.get("install_all", False))
+    return describe_package_release(packages, status.apps)
 
 
-def describe_package_release(packages: list[uu.Package], installed: dict[str, str], install_all: bool) -> str:
-    targets = uu.release_targets(packages, installed, install_all)
+def describe_package_release(packages: list[uu.Package], installed: dict[str, str]) -> str:
+    """A release installs every app in it; a new one starts switched off."""
     lines = [f"NAC release {packages[0].version}"]
     for package in packages:
         old = installed.get(package.app)
-        if package not in targets:
-            operation = "skip (not installed)"
-        elif old == package.version:
+        if old == package.version:
             operation = f"already at {old}"
         elif old:
             operation = f"update {old} to {package.version}"
         else:
-            operation = f"install {package.version}"
+            operation = f"install {package.version}" + (" (switched off)" if package.app in uu.SWITCHED else "")
         lines.append(f"  {uu.APP_NAMES.get(package.app, package.app)}: {operation}")
     return "\n".join(lines)
 
@@ -86,8 +83,7 @@ class UpdatePackages(Action):
         description = "Install or update versioned packages and retain existing app settings"
         commands = [f"upload and check {package.name} over SSH" for package in packages]
         if packages[0].member:
-            mode = "install all apps" if kwargs.get("install_all") else "update installed apps"
-            description = f"NAC release {packages[0].version} · {mode}"
+            description = f"NAC release {packages[0].version} · every app (new ones switched off)"
             commands = [f"{uu.APP_NAMES.get(package.app, package.app)} {package.version}" for package in packages]
         commands.append("submit the selected packages to the running updater and read its result")
         return ActionPlan(
@@ -140,7 +136,6 @@ class UpdatePackages(Action):
         if not updater.manager_ready:
             return _fail(journal, start, "Set up the USB updater in Apps & updates before applying packages")
         release = packages[0].version if packages[0].member else ""
-        install_all = kwargs.get("install_all", False)
         if release and not updater.release_ready:
             return _fail(journal, start, "Set up the USB updater in Apps & updates before applying a release")
 
@@ -157,10 +152,6 @@ class UpdatePackages(Action):
             if release:
                 path = packages[0].path
                 upload(f"{stage}/{path.name}", path.read_bytes(), f"release {release}")
-                if install_all:
-                    marker = self._runner.run(f"touch {shell_quote(f'{stage}/{uu.INSTALL_ALL}')}")
-                    if not marker.success:
-                        return _fail(journal, start, "Could not set the release to install all apps")
             else:
                 for index, package in enumerate(packages, 1):
                     upload(f"{stage}/{package.name}", package.read(),
@@ -191,9 +182,7 @@ class UpdatePackages(Action):
             lines = [line.strip() for line in result.stdout.splitlines()]
             if release:
                 journal.after_state["release"] = release
-            unconfirmed = [p.name for p in packages if not p.confirmed(lines) and not (
-                release and not install_all and f"{p.app}: skipped (not installed)" in lines
-            )]
+            unconfirmed = [p.name for p in packages if not p.confirmed(lines)]
             if unconfirmed:
                 return _fail(journal, start, "Updater did not confirm: " + ", ".join(unconfirmed))
         except (OSError, ValueError, remote_files.CopyError) as exc:

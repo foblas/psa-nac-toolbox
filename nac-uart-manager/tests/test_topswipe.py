@@ -45,7 +45,7 @@ def test_settings_description_matches_the_program():
     assert "\r" not in text
     head = dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
     assert head == {"title": "Swipe volume", "file": "etc/topswipe.conf",
-                    "apply": f"hup {ts.PIDFILE}"}
+                    "apply": "restart start.d/70-topswipe.sh"}   # a SIGHUP can't start it
     assert ts.CONF.endswith("/" + head["file"])
     rows = {}
     for line in text.splitlines():
@@ -108,7 +108,7 @@ def test_settings_are_read_from_the_nac():
 @pytest.mark.parametrize("conf, expect", [
     ("ENABLED=0   # off\n", "disabled in"),
     ("ENABLED=1\n", "missing"),
-    ("STEP_PX=90\n", "missing"),          # no ENABLED line: enabled by default
+    ("STEP_PX=90\n", "disabled in"),      # no ENABLED line: off by default
     ("ENABLED=0\nENABLED=1\n", "missing"),  # the last one wins
 ])
 def test_start_script_honours_enabled(tmp_path, conf, expect):

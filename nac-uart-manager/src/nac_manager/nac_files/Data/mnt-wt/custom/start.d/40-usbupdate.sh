@@ -37,11 +37,12 @@ HANDLED=$STATE/nac-usbupdate.handled
 RES=$STATE/nac-usbupdate.result
 PIDFILE=$STATE/nac-usbupdate.pid
 MANAGER_PIDFILE=$STATE/nac-usbupdate-manager.pid
-RELEASE_PIDFILE=$STATE/nac-usbupdate-release.pid
+# "-release2": takes a release's apps from the archive. An older updater
+# (the -release.pid) only knew a fixed list, so the manager sets it up first.
+RELEASE_PIDFILE=$STATE/nac-usbupdate-release2.pid
 INBOX=$CUSTOM/.update-inbox
 RESULT_NAME=nac-update-result.txt
 ME=usbupdate
-RELEASE_APPS='aanav aawifi appserver topswipe usbupdate'
 
 # --- small helpers -----------------------------------------------------------
 
@@ -273,17 +274,44 @@ unpack() {
     echo "$i $app $base" >> "$WORK/pkgs"
 }
 
+# release_apps VERSION: the apps of a release, from its file list
+# (WORK/release.list), sorted; nothing if a name isn't an app's or the updater
+# isn't among them. The list is the archive's own, not one written here, so an
+# app added later doesn't make an older updater refuse the release.
+release_apps() {
+    local p app apps
+    apps=
+    while IFS= read -r p; do
+        case $p in
+        RELEASE) continue ;;
+        nac-update-?*-"$1".tar.gz) app=${p#nac-update-}; app=${app%-"$1".tar.gz} ;;
+        *) return ;;
+        esac
+        valid_name "$app" || return
+        apps="$apps $app"
+    done < "$WORK/release.list"
+    case " $apps " in *" $ME "*) ;; *) return ;; esac
+    for app in $apps; do echo "$app"; done | sort -u
+}
+
 # A release contains one package per bundled app, all stamped with its version.
-# Validate the whole bundle before any of its packages can be installed.
-unpack_release() {           # unpack_release ARCHIVE [all]
-    local f base ver app names i pkg
+# Validate the whole bundle before any of its packages can be installed. Every
+# app in it is installed: one new to this NAC comes with its settings file,
+# which has it switched off until the NAC settings page switches it on.
+unpack_release() {           # unpack_release ARCHIVE
+    local f base ver app apps names i pkg
     f=$1
     base=${f##*/}
     ver=${base#nac-release-}
     ver=${ver%.tar.gz}
-    names=$(for app in $RELEASE_APPS; do printf 'nac-update-%s-%s.tar.gz\n' "$app" "$ver"; done)
-    if ! valid_version "$ver" || ! gzip -t "$f" 2>/dev/null ||
-        ! gzip -dc "$f" 2>/dev/null | tar -tf - > "$WORK/release.list" 2>/dev/null ||
+    apps=
+    names=
+    if valid_version "$ver" && gzip -t "$f" 2>/dev/null &&
+        gzip -dc "$f" 2>/dev/null | tar -tf - > "$WORK/release.list" 2>/dev/null; then
+        apps=$(release_apps "$ver")
+        names=$(for app in $apps; do printf 'nac-update-%s-%s.tar.gz\n' "$app" "$ver"; done)
+    fi
+    if [ -z "$apps" ] ||
         [ "$(sort "$WORK/release.list")" != "$(printf 'RELEASE\n%s\n' "$names" | sort)" ] ||
         ! gzip -dc "$f" 2>/dev/null | tar -tvf - > "$WORK/release.types" 2>/dev/null ||
         grep -qv '^-' "$WORK/release.types"; then
@@ -297,7 +325,7 @@ unpack_release() {           # unpack_release ARCHIVE [all]
         return 1
     fi
     i=0
-    for app in $RELEASE_APPS; do
+    for app in $apps; do
         i=$((i + 1))
         pkg=nac-update-$app-$ver.tar.gz
         unpack "$WORK/release/$pkg" "$i" release
@@ -307,17 +335,6 @@ unpack_release() {           # unpack_release ARCHIVE [all]
         fi
     done
     say "NAC release $ver"
-    if [ "$2" != all ]; then
-        : > "$WORK/release.selected"
-        while read -r i app pkg; do
-            if [ "$app" = "$ME" ] || [ -d "$APPS/$app" ]; then
-                printf '%s %s %s\n' "$i" "$app" "$pkg" >> "$WORK/release.selected"
-            else
-                say "$app: skipped (not installed)"
-            fi
-        done < "$WORK/pkgs"
-        mv -f "$WORK/release.selected" "$WORK/pkgs"
-    fi
 }
 
 # --- installing --------------------------------------------------------------------
@@ -458,7 +475,7 @@ write_result() {             # write_result SOURCE [manager]
 }
 
 collect_packages() {         # collect_packages DIR [manager]
-    local stick f release mode n i
+    local stick f release n i
     stick=$1
     release=
     for f in "$stick"/nac-release-*.tar.gz; do
@@ -475,9 +492,7 @@ collect_packages() {         # collect_packages DIR [manager]
             say "Use the NAC release archive by itself, without individual updates or removal files"
             return 1
         done
-        mode=
-        [ -f "$stick/nac-release-install-all.txt" ] && mode=all
-        unpack_release "$release" "$mode" || return 1
+        unpack_release "$release" || return 1
         : > "$WORK/release.start"
         return
     fi

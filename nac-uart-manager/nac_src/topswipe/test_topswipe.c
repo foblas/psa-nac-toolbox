@@ -52,7 +52,7 @@ static void test_defaults_and_missing_file(void)
 {
     struct ts_config c;
     ts_config_defaults(&c);
-    CHECK(c.enabled == 1 && c.zone_x1 == 1700 && c.zone_y1 == 85 && c.axis == 'x' && c.step_px == 80);
+    CHECK(c.enabled == 0 && c.zone_x1 == 1700 && c.zone_y1 == 85 && c.axis == 'x' && c.step_px == 80);
     CHECK(ts_config_load(&c, "/nonexistent/topswipe.conf", count_warning) == -1);
     CHECK(c.step_px == 80);
 }
@@ -100,6 +100,7 @@ static void test_drag_in_zone_steps(void)
     struct ts_config c;
     struct ts_gesture g;
     ts_config_defaults(&c);
+    c.enabled = 1;   /* off by default */
     memset(&g, 0, sizeof g);
     /* 20 px dead zone, then 80 px per step: 300 px right -> 3 steps */
     CHECK(drag_x(&g, &c, 600, 900, 40) == 3);
@@ -113,6 +114,7 @@ static void test_dead_zone_and_taps(void)
     struct ts_config c;
     struct ts_gesture g;
     ts_config_defaults(&c);
+    c.enabled = 1;   /* off by default */
     memset(&g, 0, sizeof g);
     CHECK(drag_x(&g, &c, 600, 600, 40) == 0);   /* tap */
     CHECK(drag_x(&g, &c, 600, 690, 40) == 0);   /* 90 px: 20 dead zone + 70 < one step */
@@ -124,6 +126,7 @@ static void test_start_outside_zone_is_ignored(void)
     struct ts_config c;
     struct ts_gesture g;
     ts_config_defaults(&c);
+    c.enabled = 1;   /* off by default */
     memset(&g, 0, sizeof g);
     CHECK(drag_x(&g, &c, 600, 900, 300) == 0);   /* below the bar */
     CHECK(drag_x(&g, &c, 1750, 1900, 40) == 0);  /* over the clock */
@@ -141,6 +144,7 @@ static void test_max_steps_per_report(void)
     struct ts_config c;
     struct ts_gesture g;
     ts_config_defaults(&c);
+    c.enabled = 1;   /* off by default */
     memset(&g, 0, sizeof g);
     CHECK(ts_gesture_frame(&g, &c, 1, 100, 40) == 0);
     CHECK(ts_gesture_frame(&g, &c, 1, 130, 40) == 0);   /* past the dead zone */
@@ -153,6 +157,7 @@ static void test_vertical_axis(void)
     struct ts_config c;
     struct ts_gesture g;
     ts_config_defaults(&c);
+    c.enabled = 1;
     c.axis = 'y';
     c.zone_x0 = 0; c.zone_x1 = 320; c.zone_y0 = 200; c.zone_y1 = 620;  /* left panel */
     memset(&g, 0, sizeof g);

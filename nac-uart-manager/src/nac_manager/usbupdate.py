@@ -29,10 +29,11 @@ APPS_DIR = CUSTOM + "/apps"
 UPDATE_LOG = CUSTOM + "/update.log"
 PIDFILE = "/tmp/nac-usbupdate.pid"
 MANAGER_PIDFILE = "/tmp/nac-usbupdate-manager.pid"
-RELEASE_PIDFILE = "/tmp/nac-usbupdate-release.pid"
+# An updater that takes a release's apps from the archive. Older ones wrote
+# nac-usbupdate-release.pid and refuse a release with an app they don't know.
+RELEASE_PIDFILE = "/tmp/nac-usbupdate-release2.pid"
 INBOX = CUSTOM + "/.update-inbox"
 RESULT_NAME = "nac-update-result.txt"
-INSTALL_ALL = "nac-release-install-all.txt"
 LOG = "/tmp/nac-custom/40-usbupdate.log"
 ME = "usbupdate"
 
@@ -66,6 +67,11 @@ APP_NAMES = {
     "topswipe": "Swipe volume",
     "usbupdate": "USB updater",
 }
+# The apps with an on/off switch, the first setting of share/<app>/settings,
+# off by default (tests/test_usbupdate.py checks it): a release installs every
+# app, and the NAC settings page switches them on. The App service (which
+# serves that page) and the USB updater have none: they are the platform.
+SWITCHED = tuple(app for app, files in APPS.items() if f"share/{app}/settings" in files)
 
 # The version recorded for an app the manager installed: not a number, so any
 # package on a stick counts as different and installs.
@@ -166,13 +172,6 @@ def select_packages(source: str) -> list[Package]:
             raise ValueError(f"Select one package for {app}: {packages[app].path.name} and {file.name}")
         packages[app] = Package(file, app, version)
     return list(packages.values())
-
-
-def release_targets(packages: list[Package], installed: dict[str, str], install_all: bool) -> list[Package]:
-    if install_all or not packages[0].member:
-        return packages
-    # The running updater is installed even if an older install did not write a record.
-    return [p for p in packages if p.app == ME or p.app in installed]
 
 
 def files_of(app: str) -> list[str]:

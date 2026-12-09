@@ -169,7 +169,13 @@ def test_boot_script(tmp_path):
     nac = Nac(tmp_path)
     nac.lib.write_bytes(b"\x7fELF build 1")
 
-    # no settings file: on by default, the drop-in written, one restart, hooked
+    # no settings file: off by default, nothing written or restarted
+    r = nac.run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not nac.dropin.exists() and nac.restarts() == 0 and nac.state.read_text().startswith("off:")
+
+    # ENABLED=1: the drop-in written, one restart, hooked
+    nac.conf.write_text("ENABLED=1\n")
     r = nac.run()
     assert r.returncode == 0, r.stdout + r.stderr
     assert nac.dropin.read_text() == (f"[Service]\nEnvironment=LD_PRELOAD={nac.lib.as_posix()}\n"
@@ -202,12 +208,15 @@ def test_boot_script(tmp_path):
     nac.run()
     assert nac.restarts() == 0
 
-    # a broken settings file: the defaults (on)
+    # a broken settings file: the defaults (off)
     nac.conf.write_text("garbage\nENABLED=maybe\n")
     nac.run()
-    assert nac.dropin.exists() and nac.state.read_text().startswith("on:")
+    assert not nac.dropin.exists() and nac.state.read_text().startswith("off:")
 
     # the library missing: off, the drop-in taken out
+    nac.conf.write_text("ENABLED=1\n")
+    nac.run()
+    assert nac.dropin.exists() and nac.state.read_text().startswith("on:")
     nac.lib.unlink()
     nac.run()
     assert not nac.dropin.exists() and nac.state.read_text().startswith("off:") and "missing" in nac.state.read_text()
@@ -223,6 +232,7 @@ def test_boot_script_adds_the_full_screen_crop(tmp_path):
     aafs = tmp_path / "libnac-aafs.so"
     aafs.write_bytes(b"\x7fELF aafs")
     (tmp_path / "aafs-dropin.conf").write_text("[Service]\n")
+    nac.conf.write_text("ENABLED=1\n")
 
     nac.run()
     assert f"LD_PRELOAD={nac.lib.as_posix()}:{aafs.as_posix()}\n" in nac.dropin.read_text()
@@ -245,6 +255,7 @@ def test_boot_script_takes_the_hook_out_when_the_service_fails(tmp_path):
     nac = Nac(tmp_path)
     nac.lib.write_bytes(b"\x7fELF bad build")
     (tmp_path / "crash").write_text("")
+    nac.conf.write_text("ENABLED=1\n")
 
     r = nac.run()
     assert r.returncode == 1

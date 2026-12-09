@@ -4,12 +4,15 @@
 # nac_src/topswipe/gesture.c (tests/test_topswipe.py checks they agree).
 # Installed by nac-uart-manager or a USB stick from
 # src/nac_manager/nac_files/Data/mnt-wt/custom/share/topswipe/settings.
+# Every app's on/off switch is its first setting and off by default.
+# A change runs start.d/70-topswipe.sh: it starts the program, makes it re-read
+# its settings, or stops it (a SIGHUP alone can't start one switched off at boot).
 # Must keep LF line endings.
 title=Swipe volume
 file=etc/topswipe.conf
-apply=hup /tmp/nac-topswipe.pid
+apply=restart start.d/70-topswipe.sh
 # KEY        TYPE  RANGE      DEFAULT  LABEL
-ENABLED      bool  -          1        "Swipe volume on"
+ENABLED      bool  -          0        "Swipe volume on"
 AXIS         enum  x|y        x        "Drag direction (x: left and right, y: up and down)"
 INVERT       bool  -          0        "Swap the directions"
 ZONE_X0      int   0..1919    0        "Swipe area: left edge (pixels)"

@@ -9,7 +9,7 @@
 
 void ts_config_defaults(struct ts_config *c)
 {
-    c->enabled = 1;
+    c->enabled = 0;   /* off by default, as every app's switch */
     c->zone_x0 = 0;
     c->zone_x1 = 1700; /* the clock at the top right is left alone */
     c->zone_y0 = 0;

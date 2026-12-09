@@ -637,13 +637,14 @@ TASKS: list[Task] = [
         name="NAC packages: install or update",
         category="Custom",
         description=("Apply a NAC release, an individual package or a folder of packages over SSH. "
-                     "A release updates installed apps by default and preserves their settings. "
+                     "A release installs or updates every app and keeps their settings; an app it "
+                     "adds starts switched off, to be switched on from the NAC settings page. "
                      "For older updaters, run USB updates: install first."),
         params=PACKAGE_PARAMS,
         validate=package_source_errors,
         review=review_package_release,
         steps=[TaskStep("usbupdate_packages", "Upload and apply packages",
-                        params=lambda v: {"source": v["source"], "install_all": v.get("install_all", False)})],
+                        params=lambda v: {"source": v["source"]})],
     ),
     Task(
         id="usbupdate_remove",

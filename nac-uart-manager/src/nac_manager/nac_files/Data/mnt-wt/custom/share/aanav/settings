@@ -5,7 +5,7 @@ title=Android Auto turns
 file=etc/aanav.conf
 apply=restart start.d/65-aanav.sh
 # KEY        TYPE  RANGE  DEFAULT  LABEL
-ENABLED      bool  -      1        "Android Auto turns on"
+ENABLED      bool  -      0        "Android Auto turns on"
 START        bool  -      0        "Ask the phone to start sending directions"
 TURN_IMAGE   bool  -      1        "Receive turn images from the phone"
 CLUSTER      bool  -      0        "Show turns on the car's displays"

@@ -259,8 +259,7 @@ def test_package_task_checks_updater_support_before_uploading(monkeypatch, tmp_p
     assert not copied and runner.commands == [uu.status_command()]
 
 
-@pytest.mark.parametrize("install_all", [False, True])
-def test_release_task_reviews_installed_apps_and_sends_one_archive(monkeypatch, tmp_path, install_all):
+def test_release_task_reviews_installed_apps_and_sends_one_archive(monkeypatch, tmp_path):
     from nac_manager.tasks import get_task
 
     release = tmp_path / "nac-release-5.tar.gz"
@@ -273,21 +272,21 @@ def test_release_task_reviews_installed_apps_and_sends_one_archive(monkeypatch, 
         archive.addfile(version, io.BytesIO(b"5\n"))
     lines = ["NAC release 5", "topswipe: installed 5 (was 4)", "usbupdate: 5 is already installed"]
     for app in ("aanav", "aawifi", "aafs", "appserver"):
-        lines.append(f"{app}: installed 5" if install_all else f"{app}: skipped (not installed)")
+        lines.append(f"{app}: installed 5")
     runner = PackageRunner("\n".join(lines), release=True)
     action, copied = _action(monkeypatch, "usbupdate_packages", runner)
     action.uploader = object()
 
-    values = {"source": str(release), "install_all": install_all}
+    values = {"source": str(release)}
     task = get_task("usbupdate_packages")
     review = task.review(values, runner)
     assert "Swipe volume: update 4 to 5" in review and "USB updater: already at 5" in review
-    assert ("Android Auto turns: install 5" if install_all else "Android Auto turns: skip (not installed)") in review
+    assert "Android Auto turns: install 5 (switched off)" in review   # every app, a new one off
+    assert "App service: install 5\n" in review + "\n"
     journal = action.apply(JournalEntry(action_name=action.id), **task.steps[0].params(values))
     assert journal.status == ActionStatus.VERIFIED, journal.error
     assert journal.after_state["release"] == "5"
     assert len(copied) == 1 and copied[0].endswith(release.name)
-    assert any(uu.INSTALL_ALL in command for command in runner.commands) == install_all
 
 
 # --- the other installs record their apps --------------------------------------------------
@@ -332,3 +331,18 @@ def test_manager_installs_record_and_removes_forget(monkeypatch, app, install, r
     journal = action.apply(JournalEntry(action_name=remove))
     assert journal.status == ActionStatus.VERIFIED, journal.error
     assert any("USB_FORGOTTEN" in c and f"apps/{app}" in c for c in runner.commands)
+
+
+def test_every_app_but_the_platform_has_a_switch_off_by_default():
+    """A release installs every app, so each one must come switched off: its
+    first setting is a bool, 0 in its description and in its settings file.
+    The NAC settings page switches it on."""
+    custom = Path(uu.__file__).parent / "nac_files" / "Data" / "mnt-wt" / "custom"
+    assert set(uu.APPS) - set(uu.SWITCHED) == {"appserver", "usbupdate"}
+    for app in uu.SWITCHED:
+        rows = [line.split() for line in (custom / "share" / app / "settings").read_text(encoding="utf-8").splitlines()
+                if line and not line.startswith("#") and "=" not in line.split()[0]]
+        key, kind, _, default = rows[0][:4]
+        assert (kind, default) == ("bool", "0"), app
+        conf = (custom / "etc" / f"{app}.conf").read_text(encoding="utf-8")
+        assert f"\n{key}=0 " in conf, (app, key)

@@ -563,12 +563,13 @@ cp "$WS/releases/nac-release-5.tar.gz" "$C/pkgs/"
 plug nac-release-5.tar.gz
 run_once
 ''')
-def test_release_from_usb_updates_installed_apps(r: Result) -> None:
+def test_release_from_usb_installs_every_app(r: Result) -> None:
     has(r.stick_result(), "NAC release 5", "topswipe: installed 5 (was 4)", "usbupdate: installed 5",
-        "aanav: skipped (not installed)", "appserver: skipped (not installed)")
-    assert r.file("custom/etc/topswipe.conf") == "custom"
-    assert r.file("custom/apps/aanav/VERSION") is None
-    assert r.file("custom/apps/topswipe/VERSION") == "5"
+        "aanav: installed 5", "appserver: installed 5", "newer: installed 5")
+    assert "skipped" not in r.stick_result()
+    assert r.file("custom/etc/topswipe.conf") == "custom"     # an installed app keeps its settings
+    for app in RELEASE_APPS:
+        assert r.file(f"custom/apps/{app}/VERSION") == "5"
     assert r.file("custom/update.log").count("NAC release 5") == 1
 
 
@@ -576,24 +577,42 @@ def test_release_from_usb_updates_installed_apps(r: Result) -> None:
 job=$CUSTOM/.update-inbox/job-release
 mkdir -p "$job"
 cp "$WS/releases/nac-release-5.tar.gz" "$job/"
-touch "$job/nac-release-install-all.txt"
 run_once; run_once
 ''')
-def test_release_from_manager_can_install_all_apps(r: Result) -> None:
+def test_release_from_manager_installs_every_app(r: Result) -> None:
     result = r.file("custom/.update-inbox/job-release/nac-update-result.txt")
     has(result, "NAC manager package update", "NAC release 5")
-    from nac_manager.usbupdate import APPS
-    for app in APPS:
+    for app in RELEASE_APPS:
         assert r.file(f"custom/apps/{app}/VERSION") == "5"
         has(result, f"{app}: installed 5")
+    assert r.file("custom/bin/test-newer") == "newer"   # an app this updater never heard of
     assert r.file("custom/release-start-order") == "aanav\naawifi"
     assert r.file("custom/update.log").count("NAC release 5") == 1
 
 
 @case('''
+cp "$WS/releases/noself/nac-release-5.tar.gz" "$C/pkgs/"
+plug nac-release-5.tar.gz
+run_once
+''')
+def test_release_refuses_one_without_the_updater(r: Result) -> None:
+    has(r.stick_result(), "nac-release-5.tar.gz: invalid NAC release archive")
+    assert not any(name.startswith("custom/apps/") for name in r.files)
+
+
+@case('''
+cp "$WS/releases/odd/nac-release-5.tar.gz" "$C/pkgs/"
+plug nac-release-5.tar.gz
+run_once
+''')
+def test_release_refuses_a_file_that_is_not_a_package(r: Result) -> None:
+    has(r.stick_result(), "nac-release-5.tar.gz: invalid NAC release archive")
+    assert not any(name.startswith("custom/apps/") for name in r.files)
+
+
+@case('''
 cp "$WS/releases/bad/nac-release-5.tar.gz" "$C/pkgs/"
 plug nac-release-5.tar.gz
-touch "$S/nac-release-install-all.txt"
 run_once
 ''')
 def test_release_refuses_a_bad_inner_version_before_installing(r: Result) -> None:
@@ -601,17 +620,28 @@ def test_release_refuses_a_bad_inner_version_before_installing(r: Result) -> Non
     assert not any(name.startswith("custom/apps/") for name in r.files)
 
 
-def synthetic_release(archive_bytes, *, broken=False):
-    """Use harmless start scripts and the real updater in a temporary CUSTOM tree."""
+RELEASE_APPS = ("aanav", "aawifi", "appserver", "newer", "topswipe", "usbupdate")
+
+
+def synthetic_release(archive_bytes, *, broken=False, noself=False, odd=False):
+    """Use harmless start scripts and the real updater in a temporary CUSTOM tree.
+    "newer" stands for an app added after the updater was written: the updater
+    takes a release's apps from the archive, not from a list of its own."""
     apps = {
         "aanav": {"start.d/65-aanav.sh": 'test -f "$CUSTOM/bin/test-wireless" && echo aanav > "$CUSTOM/release-start-order"\n'},
         "aawifi": {"bin/test-wireless": "wireless\n",
                    "start.d/66-aawifi.sh": 'echo aawifi >> "$CUSTOM/release-start-order"\n'},
         "appserver": {"bin/test-appserver": "appserver\n"},
+        "newer": {"bin/test-newer": "newer\n"},
         "topswipe": {"etc/topswipe.conf": "default\n"},
         "usbupdate": {"start.d/40-usbupdate.sh": updater_text()},
     }
+    assert tuple(sorted(apps)) == RELEASE_APPS
+    if noself:
+        del apps["usbupdate"]
     entries = [("RELEASE", b"5\n", 0o644)]
+    if odd:
+        entries.append(("notes.txt", b"hello\n", 0o644))
     for app, files in apps.items():
         version = b"4\n" if broken and app == "topswipe" else b"5\n"
         package = [("APP", f"{app}\n".encode(), 0o644), ("VERSION", version, 0o644)]
@@ -638,6 +668,15 @@ def test_real_packages(r: Result) -> None:
     has(r.out, "running the new updater")
 
 
+@case("cp $WS/realrelease/* $C/pkgs/; plug $(cd $C/pkgs && ls); run_once", vm_only=True)
+def test_real_release(r: Result) -> None:
+    """The release make_usb_update.py builds, with every app it knows, is one
+    the updater accepts (release 12 wasn't: it had an app the updater's own
+    list lacked), and every app in it is installed."""
+    from nac_manager.usbupdate import APPS
+    has(r.stick_result(), "NAC release 3", *(f"{app}: installed 3" for app in sorted(APPS)))
+
+
 # --- running ------------------------------------------------------------------------------
 
 def workspace_tar() -> bytes:
@@ -662,11 +701,15 @@ def workspace_tar() -> bytes:
         spec.loader.exec_module(mk)
         add("releases/nac-release-5.tar.gz", synthetic_release(mk.archive_bytes))
         add("releases/bad/nac-release-5.tar.gz", synthetic_release(mk.archive_bytes, broken=True))
+        add("releases/noself/nac-release-5.tar.gz", synthetic_release(mk.archive_bytes, noself=True))
+        add("releases/odd/nac-release-5.tar.gz", synthetic_release(mk.archive_bytes, odd=True))
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             for app, version in REAL.items():
                 pkg = mk.build_package(app, version, Path(d), mtime=1_700_000_000)
                 add(f"real/{pkg.name}", pkg.read_bytes())
+            release = mk.build_release("3", Path(d), mtime=1_700_000_000)
+            add(f"realrelease/{release.name}", release.read_bytes())
         for c in CASES:
             script = f". ./lib.sh\ncase_init {c.name}\n{c.body}\ndump\ncleanup\n"
             add(f"cases/{c.name}.sh", script.encode())

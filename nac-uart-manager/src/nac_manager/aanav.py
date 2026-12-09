@@ -54,7 +54,7 @@ MAP_TEXT_BYTES = 15   # CLUSTER_MAP_TEXT - 1
 
 @dataclass
 class AanavSettings:
-    ENABLED: int = 1
+    ENABLED: int = 0   # off by default, as every app's switch
     START: int = 0
     TURN_IMAGE: int = 1
     CLUSTER: int = 0

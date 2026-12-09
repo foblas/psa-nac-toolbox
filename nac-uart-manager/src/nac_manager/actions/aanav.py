@@ -166,7 +166,7 @@ class InstallAanav(Action):
 
 
 SETTING_PARAMS = [
-    ActionParam("enabled", f"ENABLED: {an.HELP['ENABLED']}", type="bool", required=False, default=True),
+    ActionParam("enabled", f"ENABLED: {an.HELP['ENABLED']}", type="bool", required=False, default=False),
     ActionParam("start", f"START: {an.HELP['START']}", type="bool", required=False, default=False),
     ActionParam("turn_image", f"TURN_IMAGE: {an.HELP['TURN_IMAGE']}", type="bool", required=False,
                 default=True),

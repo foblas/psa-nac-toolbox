@@ -23,23 +23,33 @@ don't need a laptop in the car or any cables.
 ## Updating the NAC with one release
 
 A `nac-release-<version>.tar.gz` archive contains the App service, Swipe
-volume, Android Auto turns, Wireless Android Auto, and the USB updater.
-The release updates apps already installed and keeps their settings.
+volume, Android Auto turns, Wireless Android Auto, Android Auto full
+screen, and the USB updater.
+The release installs or updates every app in it. Apps already on the NAC
+keep their settings. An app the release adds starts switched off, and does
+nothing until you switch it on in the NAC settings page (the **NAC** button
+in the bridge app). Each app's switch is its first setting there. The App
+service and the USB updater have no switch: they run the page and the
+updates.
 
 In **Tasks → Apps & updates → Update NAC apps**, select the release
 with **Browse…**. Click **Review changes** to check each app's current and target
-version on the NAC, then click **Apply release**. Enable **Install all apps in a release**
-to include apps that are still missing.
+version on the NAC, then click **Apply release**.
 
 For USB, copy just the release archive to the top folder of the FAT32 stick.
-To install every app, also put an empty `nac-release-install-all.txt` file
-there. The results appear in `nac-update-result.txt`. Keep the NAC running
+The results appear in `nac-update-result.txt`. Keep the NAC running
 until the update finishes, especially when it restarts Android Auto.
 
 An older updater needs a one-time upgrade. In the manager, click **Set up
 updater** in the update task or open **Apps & updates → USB updater → Install**.
-For USB, install `nac-update-usbupdate-5.tar.gz` by itself and use the
+For USB, install `nac-update-usbupdate-<version>.tar.gz` by itself and use the
 release archive on the next plug-in.
+
+Updaters from release 12 and older only accept a release with exactly the
+apps they knew, so they refuse a release that also contains Android Auto full
+screen with "invalid NAC release archive". Upgrade the updater once, as
+described above, with a package from release 13 or later. Newer updaters take
+the list of apps from the release itself.
 
 ## Installing or updating an individual app
 

@@ -531,8 +531,7 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         if task.id == UPDATE_TASK:
             packages = uu.select_packages(values["source"])
             if packages[0].member and self._inventory is not None:
-                lines.append(escape(describe_package_release(packages, self._inventory.apps,
-                                                             values.get("install_all", False))))
+                lines.append(escape(describe_package_release(packages, self._inventory.apps)))
             elif packages[0].member:
                 lines.append(f"[bold]NAC release {escape(packages[0].version)}[/]")
                 lines.extend(escape(uu.APP_NAMES[p.app]) for p in packages)

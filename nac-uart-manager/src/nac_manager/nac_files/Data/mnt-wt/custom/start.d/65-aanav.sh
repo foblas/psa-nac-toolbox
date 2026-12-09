@@ -70,7 +70,7 @@ hooked() {
   return 0
 }
 
-ENABLED=$(setting ENABLED); ENABLED=${ENABLED:-1}
+ENABLED=$(setting ENABLED); ENABLED=${ENABLED:-0}   # off by default, as every app's switch
 START=$(setting START); START=${START:-0}
 TURN_IMAGE=$(setting TURN_IMAGE); TURN_IMAGE=${TURN_IMAGE:-1}
 

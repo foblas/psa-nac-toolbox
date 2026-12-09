@@ -253,7 +253,7 @@ async def test_release_picker_reviews_changes_and_shows_progress(tmp_path, monke
                 return CommandResult(command, 0, "COPY=written")
             if uu.RESULT_NAME in command:
                 result = "\n".join(("topswipe: installed 5", "usbupdate: 5 is already installed",
-                                    *(f"{app}: skipped (not installed)" for app in ("aanav", "aawifi", "aafs", "appserver"))))
+                                    *(f"{app}: installed 5" for app in ("aanav", "aawifi", "aafs", "appserver"))))
                 return CommandResult(command, 0, result if installed.is_set() else "")
             return CommandResult(command, 0, "UU_MANAGER_READY\nUU_RELEASE_READY\nUU_APP=topswipe 4\nUU_APP=usbupdate 5\n")
 
@@ -280,7 +280,7 @@ async def test_release_picker_reviews_changes_and_shows_progress(tmp_path, monke
             await pilot.pause(0.02)
         assert isinstance(app.screen, ConfirmScreen)
         assert "Swipe volume: update 4 to 5" in app.screen._message
-        assert "Android Auto turns: skip (not installed)" in app.screen._message
+        assert "Android Auto turns: install 5 (switched off)" in app.screen._message
         await pilot.pause()
         assert str(app.screen.query_one("#confirm-yes", Button).label) == "Apply release"
         await pilot.click("#confirm-yes")

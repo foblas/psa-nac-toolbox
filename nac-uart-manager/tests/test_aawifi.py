@@ -503,7 +503,8 @@ def test_65_loads_the_wireless_hook(tmp_path):
     nac.wlib.write_bytes(b"\x7fELF aawifi")
     p = lambda x: x.as_posix()  # noqa: E731
 
-    # wireless off (no file): only turn-by-turn, as before
+    # wireless off (no file): only turn-by-turn (switched on: off by default), as before
+    nac.conf.write_text("ENABLED=1\n")
     r = nac.run()
     assert r.returncode == 0, r.stdout + r.stderr
     assert "aawifi" not in nac.dropin.read_text() and nac.restarts() == 1
