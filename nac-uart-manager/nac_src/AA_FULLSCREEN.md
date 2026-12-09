@@ -161,6 +161,91 @@ reconnects. A ×1.5 wrapper of the service's `wl_touch` listener in
 was right only for the stale 1280x720 surface and threw taps far down and
 right once the service had restarted.
 
+### The 720p/480p fallbacks: their margins too
+
+AndroidAutoApp offers the phone a list of configurations, built by
+`CAAPVideoScreenSize::getListOfAllPossibleVideoConfigurations()`
+(`libAndroidAutoAppLogic.so`, `0x2ee57d80`): the configured one first, then
+for 720p a 480p one (stock: `720p/80`, `480p/0`), for 1080p a 720p and a
+480p one. Those copy the 1080p margins: DLT `onSetMultipleVideoConfigurations
+listSize 3` then `1080p/360`, `720p/360`, `480p/360`. Over the cable the
+phone took 1080p; **over Wi-Fi it took 720p** (`onVideoConfig config_id 1`),
+and with 360 rows of margin in a 720-row frame it drew 1280x360 of picture,
+scaled x1.5 into the 1920x1080 surface: letterboxed (bars ~90 px top and
+bottom), too big and squashed (owner's screenshot 2026-12-09).
+
+The fix, in `libnac-aafs.so` beside the getVisibleArea patch: three words of
+the 1080p branch store the height margin per fallback, from registers that
+already hold the right numbers there (`r3 = 0xf0`, `r2 = 0xa0`):
+
+| at | stock | patched |
+|---|---|---|
+| `+0xec` | `mov r4, #0` | `str r3, [sp, #0xc]` (720p: margin 240) |
+| `+0xfc` | `str r4, [sp, #0x20]` (additional depth 0) | `nop` (inherits 0) |
+| `+0x118` | `str r4, [sp, #0x20]` | `str r2, [sp, #0xc]` (480p: margin 160) |
+
+(`CE_CONF_VideoProperties`: `+0` resolution, `+4` width margin, `+8` height
+margin, `+0x10` DPI, `+0x14` frame rate, `+0x18` real DPI, `+0x1c`
+additional depth; the list entry is built at `sp+4`.) Now the list is
+`1080p/360`, `720p/240`, `480p/160`: the right picture size, 1280x480 for a
+720p phone. The surface stays 1920x1080 at `y = -178` (`getHMIScreenSize`
+takes it from the screen settings, not from the chosen entry), so the AA
+service still has to scale that picture up and the touches down: the next
+section. The numbers fit the cfg's margin 360 only. The log line says
+`fallbacks=patched|already|mismatch|...`; a mismatch there leaves full
+screen on (1080p phones are fine).
+
+### The 720p picture and touches in the AA service
+
+With the margins right, a 720p phone's picture still sat unscaled in the
+top left (owner: "still wrong"), and then most taps did nothing. Both are in
+the AA service, `/usr/bin/conn_AndroidAutoProjection.out` (stripped, not
+position independent, SHA-256 `50a5b763…d8`), which assumes its surface is
+as big as the frame (stock: 1280x720 surface for a 720p cfg).
+
+**The picture.** `CGraphic::onSetVideoParams` (`0x762c4`, found through its
+log strings) crops a 720p frame to its picture and places it at the same
+coordinates in the surface: DLT `720P source ltrb 0 120 1280 600 target ltrb
+0 120 1280 600`. Eight words of its 720p branch (`cmp r1, #2` at `+0xb4`)
+become six `mov`s and one `stm` that write source `0,120,1280,600` and
+target `0,180,1920,900`: the picture x1.5 on the visible rows of the
+surface. The log then says `target ltrb 0 180 1920 900`.
+
+**The touches.** `CInputHandler::sendTouchEvent` (`0x78638`) sends a
+finger's surface position minus half the margins. It scales only one
+case, an 800x480 frame on a 1280x720 surface (`CorrectionFactor 1.5`);
+everything else goes 1:1. The phone reads touches in pixels of its picture
+(the frame minus margins), whatever touch screen size it was told
+(`CINEMO_METANAME_ANDROIDAUTO_TOUCHSCREEN_X/Y`, from the cfg's screen:
+1920x1080). So a 720p phone got coordinates up to 1920 for a 1280-wide
+picture and ignored most taps. A first try that only changed the y offset
+(8a97b22) was wrong for that reason. Now 13 words from `+0x98` compute
+
+    k = 0xaaab / 65536 (2/3) for a 1280-wide frame, else 1
+    x = x_surface * k        y = (y_surface - 180) * k
+
+(180 = the 1080p margin 360 / 2 in surface pixels, the same rows the crop
+shows). The 800x480 branch they replace can't happen with the 1080p cfg
+(its surface is 1920 wide). A 480p phone is not scaled yet; none chose it.
+
+**Patching it.** Both changes are made by `libnac-aafs.so` too, preloaded
+into the service by `65-aanav.sh`, which owns that service's `LD_PRELOAD`
+(turn-by-turn and wireless libraries). It adds ours while `64-aafs.sh`'s
+drop-in exists, and `64-aafs.sh` restarts the service through it
+(`NAC_AA_LOCKED=1 NAC_AA_RESTART=1`). The constructor runs before `main()`,
+checks every word first and reports `pid=<pid> crop=<…> touch=<…>` in
+`/tmp/nac-aafs-crop.log`. **Don't patch the running service** through
+`/proc/<pid>/mem`: a test write of the crop crashed it (signal 11 at
+`0x763b0`) when the phone connected, likely a thread running half-old,
+half-new code.
+
+Bench (2026-12-09, wireless phone at 720p): full screen, normal-sized UI,
+taps under the finger.
+
+The library also takes itself out of `LD_PRELOAD` after patching: before,
+every `AAPMediaPlugin` AndroidAutoApp starts (one per session) loaded it and
+logged `nosymbol` (774 lines after two hours of wireless reconnects).
+
 ## Wired Android Auto doesn't work on the bench's USB socket
 
 The phone on the bench's socket (bus 3, behind the hub, port 1.2) is seen by

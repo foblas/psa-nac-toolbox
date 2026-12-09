@@ -800,6 +800,23 @@ daemon`) and `66-aawifi.sh` now do about them:
    12:19:55 connected it ("client-check: not on a network; connected ...:
    ready"), 136 s after the disconnect, and SSH came back with it.
 
+8. **The client back on its network during sessions** (2026-12-09
+   afternoon, `CLIENT_OFF=1`). Every session ended about 7 s after the
+   picture came up: the phone went quiet, then Cinemo's "No PingResponse
+   within time" and `onEndSession reason: 102`. SSH answered all along,
+   although `client-off` had run at 15:15 and `client.services` listed the
+   network. connman had it `online` again (`CTRL-EVENT-CONNECTED` at
+   15:31:41, for one), so the radio served the hotspot on channel 1 and the
+   client on channel 7 at once. So the `Disconnect` of item 7 doesn't always
+   hold: here connman reconnected within minutes. **Now** `client-off` also
+   sets the network's `AutoConnect` to false, and `client-on` sets it back.
+   The networks are also listed in `/Data/mnt-wt/custom/var/aawifi-client.off`,
+   because connman keeps `AutoConnect` across a reboot and `/run` is lost.
+   `66-aawifi.sh` runs `client-restore` when `/run/nac-aawifi/client.services`
+   is missing (so after a reboot): `AutoConnect` back, file removed. Bench:
+   with that, a wireless session stayed up (owner, 15:5x), and SSH is gone
+   while the hotspot is on, as intended.
+
 **The event log** (2026-12-09): `/Data/mnt-wt/custom/var/aawifi-events.log`
 (at 64 KB it moves to `.1`), because the journal here keeps about 2 minutes
 and `/tmp` goes with every reboot, so the morning's failures above could only
