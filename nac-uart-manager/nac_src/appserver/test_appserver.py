@@ -1429,8 +1429,10 @@ def test_cluster_popup_sender():
             guidance(1000)
             check(wait_for(lambda: len(zooms()) == 1), "at 1000 m: preview")
             preview = (zooms() + [{}])[0]
-            check(preview.get("947") == "01" and preview.get("948") == "13" and preview.get("973") == "07" and
-                  preview.get("972") == "00", f"right-turn preview: {preview}")
+            # drawn as a junction (the right exit an arrow, straight on plain), the bar full
+            check(preview.get("947") == "01" and preview.get("948") == "13" and preview.get("973") == "00" and
+                  preview.get("960") == "02" and preview.get("964") == "01" and preview.get("972") == "00" and
+                  all(preview.get(str(949 + i)) == "01" for i in range(8)), f"right-turn preview: {preview}")
             guidance(1000)
             check(wait_for(lambda: len(zooms()) == 2, 6), "preview expires")
             check((zooms() + [{}, {}])[1].get("947") == "00", "preview dismissal sent")
