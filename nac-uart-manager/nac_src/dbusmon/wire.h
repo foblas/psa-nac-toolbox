@@ -11,6 +11,7 @@ struct dbus_message {
     unsigned type;
     uint32_t reply_serial;
     char member[128], interface[128], path[256], sender[128], signature[128];
+    char error[128];  /* an error reply's name */
     unsigned char *data;
     struct rd body;
 };
@@ -24,6 +25,13 @@ int dbus_add_match(struct dbus_bus *bus, const char *rule);
 int dbus_call(struct dbus_bus *bus, const char *destination, const char *path,
               const char *interface, const char *member, const char *signature,
               const struct dbus_buffer *body, struct dbus_message *reply);
+/* dbus_call that also says why it failed, in why (when not NULL): the send
+ * failed, no reply within 3 s, the connection closed, or the error reply's name
+ * and message. why is "" after a success. */
+int dbus_call_why(struct dbus_bus *bus, const char *destination, const char *path,
+                  const char *interface, const char *member, const char *signature,
+                  const struct dbus_buffer *body, struct dbus_message *reply,
+                  char *why, size_t why_size);
 /* Returns 1 for a message, 0 at the deadline, or -1 for a failed connection. */
 int dbus_read(struct dbus_bus *bus, struct dbus_message *message, int timeout_ms);
 void dbus_free(struct dbus_message *message);

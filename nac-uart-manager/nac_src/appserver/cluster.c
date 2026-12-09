@@ -428,34 +428,66 @@ static uint32_t now_ms(void)
     return (uint32_t)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000u);
 }
 
+/* Why the last connect or setSignals failed ("" after a success) */
+static char last_error[320];
+
+const char *cluster_last_error(void)
+{
+    return last_error;
+}
+
 static int connect_sensor(void)
 {
     struct dbus_bus bus;
     struct dbus_message reply;
-    char address[128];
-    if (dbus_open(&bus) < 0)
+    char address[128], why[256];
+    if (dbus_open(&bus) < 0) {
+        snprintf(last_error, sizeof last_error, "can't connect to the system bus");
         return -1;
-    int rc = dbus_call(&bus, "com.contiautomotive.sensor", "/com/contiautomotive/sensor",
-                       "com.contiautomotive.sensor.ISensorConnection", "getSockAddress", NULL, NULL, &reply);
+    }
+    int rc = dbus_call_why(&bus, "com.contiautomotive.sensor", "/com/contiautomotive/sensor",
+                           "com.contiautomotive.sensor.ISensorConnection", "getSockAddress", NULL, NULL,
+                           &reply, why, sizeof why);
     dbus_close(&bus);
-    if (rc < 0)
+    if (rc < 0) {
+        snprintf(last_error, sizeof last_error, "getSockAddress: %s", why);
         return -1;
+    }
     const char *a = dbus_string(&reply.body);
     snprintf(address, sizeof address, "%s", a && !reply.body.bad ? a : "");
     dbus_free(&reply);
-    return dbus_open_peer(&peer, address);
+    if (dbus_open_peer(&peer, address) < 0) {
+        snprintf(last_error, sizeof last_error, "can't connect to SensorFramework at \"%s\"", address);
+        return -1;
+    }
+    return 0;
 }
 
 /* One setSignals call; on a failed connection, connects again once */
 static int send_signals(const struct dbus_buffer *body)
 {
+    char why[256], first[320] = "";
     for (int attempt = 0; attempt < 2; attempt++) {
-        if (peer.fd < 0 && connect_sensor() < 0)
+        if (peer.fd < 0 && connect_sensor() < 0) {
+            if (!attempt)
+                snprintf(first, sizeof first, "%s", last_error);
             continue;
-        if (dbus_call(&peer, NULL, "/com/contiautomotive/sensorserver", "com.contiautomotive.sensor.ISensorServer",
-                      "setSignals", "a(iiay)", body, NULL) == 0)
+        }
+        if (dbus_call_why(&peer, NULL, "/com/contiautomotive/sensorserver",
+                          "com.contiautomotive.sensor.ISensorServer", "setSignals", "a(iiay)", body, NULL,
+                          why, sizeof why) == 0) {
+            last_error[0] = 0;
             return 0;
+        }
+        snprintf(last_error, sizeof last_error, "setSignals: %s", why);
+        if (!attempt)
+            snprintf(first, sizeof first, "%s", last_error);
         dbus_close(&peer);
+    }
+    if (first[0] && strcmp(first, last_error)) {  /* both attempts, when they differ */
+        char both[sizeof last_error];
+        snprintf(both, sizeof both, "%.150s; again: %.150s", first, last_error);
+        snprintf(last_error, sizeof last_error, "%s", both);
     }
     return -1;
 }
@@ -465,13 +497,13 @@ static int send_signals(const struct dbus_buffer *body)
 int cluster_test_inject(int offset, const char *text, size_t len)
 {
     g_sig_offset = offset;
-    if (connect_sensor() < 0)
-        return -1;
     struct dbus_buffer body;
     cluster_media_body((const unsigned char *)text, len, &body);
-    if (body.bad)
+    if (body.bad) {
+        snprintf(last_error, sizeof last_error, "the frame doesn't fit in a request");
         return -1;
-    return send_signals(&body);
+    }
+    return send_signals(&body);  /* connects first */
 }
 
 /* Tests: the call as a text line, "setSignals <id>:<hex>,<hex> ..." */
@@ -545,7 +577,7 @@ static void media_step(int enabled, int resend, uint32_t now)
     cluster_media_body(text, n, &body);
     if (body.bad || (sink_file ? write_sink(&body) : send_signals(&body)) < 0) {
         if (!failing)
-            fprintf(stderr, "cluster: setSignals failed for the track\n");
+            fprintf(stderr, "cluster: setSignals failed for the track (%s)\n", last_error);
         failing = 1;
         if (++fails >= 5) {  /* unknown catalogue: stop churning sockets, keep nav working */
             if (fails == 5)
@@ -655,7 +687,7 @@ static void *sender_thread(void *arg)
         }
         if (!ok) {
             if (!failing)
-                fprintf(stderr, "cluster: setSignals failed, retrying every 2 s\n");
+                fprintf(stderr, "cluster: setSignals failed, retrying every 2 s (%s)\n", last_error);
             failing = 1;
             retry_at = now + 2000;
             continue;

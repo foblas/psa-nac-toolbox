@@ -12,9 +12,11 @@
  * set it as CLUSTER_OFFSET in etc/aanav.conf (see SENSOR_INJECT_44.md,
  * "Deriving the offset for a NEW firmware").
  *
- * Prints the resulting IDs and whether setSignals accepted the frame. Accepted
- * means SensorFramework took the values; whether the MATT shows them is what
- * you are testing by eye. Exit 0 on accepted, 1 on rejected, 2 on bad usage. */
+ * Prints the resulting IDs and whether setSignals accepted the frame, or why
+ * not (which step failed: connecting, no reply, or SensorFramework's error).
+ * Accepted means SensorFramework took the values - on 42.x other offsets are
+ * accepted too, as other signals; whether the MATT shows them is what you are
+ * testing by eye. Exit 0 on accepted, 1 on failed, 2 on bad usage. */
 #include "../appserver/cluster.h"
 
 #include <stdio.h>
@@ -50,8 +52,8 @@ int main(int argc, char **argv)
         len = CLUSTER_MEDIA_TEXT;  /* the field holds at most this many bytes */
 
     int rc = cluster_test_inject(offset, text, len);
-    printf("nac-clustertest: offset %+d (media base %d, text ID %d), text \"%.*s\" -> setSignals %s\n",
+    printf("nac-clustertest: offset %+d (media base %d, text ID %d), text \"%.*s\" -> setSignals %s%s%s\n",
            offset, 1069 + offset, 1078 + offset, (int)len, text,
-           rc == 0 ? "ACCEPTED" : "rejected");
+           rc == 0 ? "ACCEPTED" : "FAILED", rc == 0 ? "" : ": ", rc == 0 ? "" : cluster_last_error());
     return rc == 0 ? 0 : 1;
 }

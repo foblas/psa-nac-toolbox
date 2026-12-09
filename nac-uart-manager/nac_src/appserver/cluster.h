@@ -133,6 +133,12 @@ void cluster_media_body(const unsigned char *text, size_t len, struct dbus_buffe
  * setSignals accepted the frame. See SENSOR_INJECT_44.md. */
 int cluster_test_inject(int offset, const char *text, size_t len);
 
+/* Why the last connection to SensorFramework or setSignals call failed: the
+ * step (system bus, getSockAddress, the peer socket, setSignals) and the
+ * reason (no reply within 3 s, connection closed, or the error reply's name
+ * and message); "" after a success. */
+const char *cluster_last_error(void);
+
 /* Starts the sender thread. sink_path: write each setSignals as a text line
  * there instead of sending it (tests); NULL to send. */
 void cluster_start(const char *conf_path, const char *sink_path);

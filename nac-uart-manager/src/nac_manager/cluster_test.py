@@ -46,7 +46,7 @@ def ensure_agent(ssh: NacSsh) -> None:
 def inject(ssh: NacSsh, offset: int, text: str) -> str:
     """Send one media frame with *text* at *offset*; return nac-clustertest's
     output line. The tool exits non-zero when the frame is rejected, so "|| true"
-    keeps that from raising - the printed line (ACCEPTED / rejected) is the result."""
+    keeps that from raising - the printed line (ACCEPTED, or FAILED: why) is the result."""
     ensure_agent(ssh)
     cmd = (f"{shlex.quote(BIN)} --offset {int(offset)} --text {shlex.quote(text)} 2>&1 || true")
     return ssh.run(cmd).decode(errors="replace").strip()

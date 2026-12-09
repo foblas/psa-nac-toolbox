@@ -223,6 +223,7 @@ static void read_fields(struct dbus_message *m, struct rd *r)
         case 1: snprintf(m->path, sizeof m->path, "%s", value); break;
         case 2: snprintf(m->interface, sizeof m->interface, "%s", value); break;
         case 3: snprintf(m->member, sizeof m->member, "%s", value); break;
+        case 4: snprintf(m->error, sizeof m->error, "%s", value); break;
         case 7: snprintf(m->sender, sizeof m->sender, "%s", value); break;
         case 8: snprintf(m->signature, sizeof m->signature, "%s", value); break;
         }
@@ -269,15 +270,21 @@ int dbus_read(struct dbus_bus *bus, struct dbus_message *m, int timeout_ms)
     return 1;
 }
 
-int dbus_call(struct dbus_bus *bus, const char *destination, const char *path,
-              const char *interface, const char *member, const char *sig,
-              const struct dbus_buffer *body, struct dbus_message *reply)
+#define WHY(...) do { if (why) snprintf(why, why_size, __VA_ARGS__); } while (0)
+
+int dbus_call_why(struct dbus_bus *bus, const char *destination, const char *path,
+                  const char *interface, const char *member, const char *sig,
+                  const struct dbus_buffer *body, struct dbus_message *reply,
+                  char *why, size_t why_size)
 {
     struct dbus_buffer request = {0};
     const unsigned char header[] = {'l', 1, 0, 1};
     uint32_t serial = bus->serial++;
-    if (body && body->bad)
+    WHY("%s", "");
+    if (body && body->bad) {
+        WHY("the request body is too large");
         return -1;
+    }
     append(&request, header, sizeof header);
     dbus_put_u32(&request, body ? (uint32_t)body->size : 0);
     dbus_put_u32(&request, serial);
@@ -296,15 +303,21 @@ int dbus_call(struct dbus_bus *bus, const char *destination, const char *path,
         append(&request, body->data, body->size);
     int sent = request.bad ? -1 : send_all(bus->fd, request.data, request.size);
     explicit_bzero(request.data, request.size);
-    if (sent < 0)
+    if (sent < 0) {
+        WHY("sending the call failed (the connection is closed)");
         return -1;
+    }
 
     long long deadline = milliseconds() + 3000;
     long long left;
     while ((left = deadline - milliseconds()) > 0) {
         struct dbus_message m;
-        if (dbus_read(bus, &m, (int)left) != 1)
+        int got = dbus_read(bus, &m, (int)left);
+        if (got != 1) {
+            if (got < 0)
+                WHY("the connection closed before a reply");
             break;
+        }
         if (m.reply_serial == serial && m.type == 2) {
             if (reply)
                 *reply = m;
@@ -312,13 +325,26 @@ int dbus_call(struct dbus_bus *bus, const char *destination, const char *path,
                 dbus_free(&m);
             return 0;
         }
-        unsigned type = m.type;
-        uint32_t responded = m.reply_serial;
-        dbus_free(&m);
-        if (type == 3 && responded == serial)
+        if (m.type == 3 && m.reply_serial == serial) {
+            struct rd b = m.body;
+            const char *text = m.signature[0] == 's' ? dbus_string(&b) : NULL;
+            WHY("error reply %s%s%s", m.error[0] ? m.error : "(no name)",
+                text && !b.bad ? ": " : "", text && !b.bad ? text : "");
+            dbus_free(&m);
             return -1;
+        }
+        dbus_free(&m);
     }
+    if (why && !why[0])
+        WHY("no reply within 3 s");
     return -1;
+}
+
+int dbus_call(struct dbus_bus *bus, const char *destination, const char *path,
+              const char *interface, const char *member, const char *sig,
+              const struct dbus_buffer *body, struct dbus_message *reply)
+{
+    return dbus_call_why(bus, destination, path, interface, member, sig, body, reply, NULL, 0);
 }
 
 #define BUS_NAME "org.freedesktop.DBus"

@@ -161,9 +161,11 @@ When the MATT track stops working after a firmware update, the log shows
    `CANid`.)
 2. **Confirm on the NAC** with the `nac-clustertest` tool (manager task "Send a
    test track to the cluster"): `nac-clustertest --offset <offset> --text "..."`
-   sends the media frame at `1069 + offset` and prints ACCEPTED / rejected (it is
-   rejected at the wrong base). Step the offset until it is ACCEPTED and the text
-   appears on the MATT. The tool reuses the appserver's own frame
+   sends the media frame at `1069 + offset` and prints ACCEPTED, or FAILED with
+   the step and the reason (connecting, no reply within 3 s, or SensorFramework's
+   error reply). A wrong base can still be ACCEPTED when its IDs are other valid
+   signals (on 42.01, offset 15 is), so the MATT is the real test: step the
+   offset until the text appears there. The tool reuses the appserver's own frame
    (`cluster_test_inject` in cluster.c), so what it shows matches the live
    Android Auto track.
 3. **Set it** as `CLUSTER_OFFSET` (manager task, NAC settings page, or
