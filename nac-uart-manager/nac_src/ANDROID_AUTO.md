@@ -344,6 +344,63 @@ service at every start: about 8 restarts in 40 s before the drop-in was removed.
 The recovery unit (`recovery@oip-pi-androidauto:5`) counted them and took no
 action ("No action executed"; system restarts are off for this unit).
 
+## Lane guidance: what a patch would take (research, 2026-12-10)
+
+Not tried on the bench yet. The question: can the hook make the phone send
+lanes, which Android Auto 1.5 doesn't carry?
+
+**Where the lanes are.** In newer Android Auto the phone sends
+`NavigationNotification` (0x8006) on the navigation channel: a list of steps,
+each with the maneuver, the instruction text, the **lanes** (each lane a list
+of directions: a shape, STRAIGHT / SLIGHT_LEFT ... U_TURN_RIGHT, and an
+`is_recommended` flag) and road names; and `NavigationNextTurnDistanceEvent`
+in a new layout (0x8007). The old turn (0x8004) and distance (0x8005) messages
+are the ones the NAC gets now. Source: the community-reversed protocol
+definitions in github.com/mrmees/open-android-auto (`docs/channels/nav.md`,
+`oaa/navigation/NavigationNotificationMessage.proto`), not a Google spec.
+That reference says the phone sends 0x8006 only to head units with "CarInfo
+PDK >= 1.6" and keeps 0x8004/0x8005 for older ones. Whether "PDK" is the
+protocol version the head unit reports isn't stated; it is the obvious
+candidate. Some notes there doubt that current Maps puts lanes on the wire at
+all (16.x: "semantic-only").
+
+**What the NAC reports.** `libNmeAndroidAuto.so` (Cinemo, its sources under
+`src/NmeAndroidAuto/v1.5/`) builds the version request as six fixed bytes,
+`00 01 | 00 01 | 00 05` (message 1, major 1, minor 5), in two functions
+(file offsets 0x61734 and 0x617f4; the minor is the `mov r2, #5` at
+**0x61754** and **0x6180c**, bytes `05 20 a0 e3`). The phone answers 1.7
+("Phone reported version major=1 minor=7" in the DLT log), so the link runs
+at 1.5. Patching those two immediates to 6 or 7 (in memory from the hook:
+mprotect the page, write one byte) would make the NAC claim the newer version.
+
+**What Cinemo does with the new messages.** The navigation endpoint's message
+dispatch (0x6c48c, the vtable slot at file offset 0x17119c in
+`.data.rel.ro`) handles 0x8003, 0x8004 and 0x8005 and returns -252 for
+anything else: 0x8006/0x8007 would be dropped. Its arguments: `r2` the
+message type, `r3` the message buffer (data pointer at +0, offset at +8,
+length at +12; the payload starts 2 bytes in, after the type). The hook could
+put its own function in that vtable slot (mprotect, as it already does for
+SetCallbacks), decode 0x8006/0x8007 itself (plain protobuf) and pass every
+other type to the original.
+
+**The plan, as an experiment behind a switch (off by default):**
+
+1. In `libnac-aanav.so`: patch the minor version to 6, and wrap the
+   navigation endpoint's dispatch to log the raw type and payload of every
+   message it gets.
+2. Bench: connect the phone, run a route, see whether 0x8006 arrives, with
+   lanes, and whether 0x8004/0x8005 stop. Watch for side effects of the
+   higher version on the other channels (video, audio, input, media, the
+   phone's behaviour at connect); the switch off must restore 1.5.
+3. If lanes arrive: decode them into `navigation.json`, and send them to the
+   MATT as `ID_EXPORT_NAV_LANE` (0x229 TYPE_INFONAV + LANE_GUID_1..8, signals
+   919-927, see above). If 0x8004/0x8005 stop, the turn and distance must come
+   from 0x8006/0x8007 too.
+
+Risks: the phone may also change other channels at 1.6+, which Cinemo's 1.5
+code can't follow (the link could fail; the switch then has to stay off), and
+Maps may send no lanes even then.
+
 ## In nac-appserver: GET navigation.json
 
 nac-appserver (`appserver/nav.c`) is the one reader of `/tmp/nac-aanav.sock`
