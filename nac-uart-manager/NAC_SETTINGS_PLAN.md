@@ -225,13 +225,14 @@ STEP_PX      int   5..1000    80       "Movement per volume step (pixels)"
     and reports that it is applying the saved change.
   - At most four scripts, each `start.d/<name>.sh`; anything else makes
     the description invalid.
-- **Wireless Android Auto** (`share/aawifi/settings`) has only the on/off
-  switch, `WIRELESS`, with
+- **Wireless Android Auto** (`share/aawifi/settings`) has the on/off
+  switch `WIRELESS` and `CLIENT_OFF`, `IDLE`, `RESCUE` and `STUCK`, with
   `apply=restart start.d/65-aanav.sh start.d/66-aawifi.sh`: the same two
   scripts, in the same order, as the manager's apply. Switching it on or
   off restarts the Android Auto service and Bluetooth, so a connected phone
-  or a call drops; the label says Bluetooth restarts. Its other settings
-  stay with the manager's Task. `tests/test_aawifi.py` checks the
+  or a call drops; the label says Bluetooth restarts. A change of the
+  other keys only restarts the daemon (a wireless session drops). `SSID`
+  and `PORT` stay with the manager's Task. `tests/test_aawifi.py` checks the
   description against the manager's settings and scripts.
 - **Android Auto turns** (`share/aanav/settings`) exposes switches for the
   turn feed, requesting the feed from the phone, turn images, car displays,

@@ -15,7 +15,7 @@ On the NAC:
     /Data/mnt-wt/custom/etc/aawifi.conf         the settings
     /Data/mnt-wt/custom/etc/aawifi.key          the hotspot's key (made once, 0600)
     /Data/mnt-wt/custom/etc/aawifi.failed       Bluetooth didn't come back with the patch
-    /Data/mnt-wt/custom/share/aawifi/settings   what the NAC settings page shows (the on/off switch)
+    /Data/mnt-wt/custom/share/aawifi/settings   what the NAC settings page shows (all but SSID and PORT)
     /tmp/nac-aawifi.state                       66-aawifi.sh's last result
     /tmp/nac-aawifi.log                         the daemon's log
 """
@@ -36,7 +36,7 @@ START = f"{CUSTOM}/start.d/66-aawifi.sh"
 CONF = f"{CUSTOM}/etc/aawifi.conf"
 KEY = f"{CUSTOM}/etc/aawifi.key"
 FAILED = f"{CUSTOM}/etc/aawifi.failed"
-# What the NAC settings page shows (NAC_SETTINGS_PLAN.md): the WIRELESS switch, applied by
+# What the NAC settings page shows (NAC_SETTINGS_PLAN.md): all settings but SSID and PORT, applied by
 # nac-appserver running 65-aanav.sh and 66-aawifi.sh again (apply=restart)
 DESCRIPTION = f"{CUSTOM}/share/aawifi/settings"
 STATE = "/tmp/nac-aawifi.state"

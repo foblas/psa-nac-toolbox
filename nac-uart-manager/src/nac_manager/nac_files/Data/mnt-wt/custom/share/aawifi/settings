@@ -1,17 +1,22 @@
 # Wireless Android Auto: the settings the NAC settings page shows and may change.
 # Read by nac-appserver; format in nac-uart-manager/NAC_SETTINGS_PLAN.md
 # ("Settings described by the apps"). Keys and defaults are those of
-# src/nac_manager/aawifi.py (tests/test_aawifi.py checks they agree). Only the
-# on/off switch: the other settings stay with the manager's Task.
+# src/nac_manager/aawifi.py (tests/test_aawifi.py checks they agree). SSID and
+# PORT stay with the manager's Task.
 # A change runs both start scripts again, as the manager's apply does: 65 puts
 # the hook into the Android Auto service (or takes it out), 66 the Bluetooth
 # patch, firewall and daemon. Both restart only what changes, but switching it
-# on or off restarts the Android Auto service and Bluetooth.
+# on or off restarts the Android Auto service and Bluetooth. A change of the
+# other keys only restarts the daemon, which drops a wireless session.
 # Installed by nac-uart-manager or a USB stick from
 # src/nac_manager/nac_files/Data/mnt-wt/custom/share/aawifi/settings.
 # Must keep LF line endings.
 title=Wireless Android Auto
 file=etc/aawifi.conf
 apply=restart start.d/65-aanav.sh start.d/66-aawifi.sh
-# KEY      TYPE  RANGE  DEFAULT  LABEL
-WIRELESS   bool  -      0        "Wireless Android Auto on (switching restarts Bluetooth)"
+# KEY      TYPE  RANGE    DEFAULT  LABEL
+WIRELESS   bool  -        0        "Wireless Android Auto on (switching restarts Bluetooth)"
+CLIENT_OFF bool  -        1        "Disconnect the NAC's Wi-Fi client during a session (it shares the radio)"
+IDLE       int   10..3600 120      "Hotspot off after this long without a phone or session (seconds)"
+RESCUE     bool  -        1        "Restart Bluetooth once when a wireless phone stays stuck (not during a call or session)"
+STUCK      int   30..600  90       "A phone counts as stuck after this long without Android Auto's channel (seconds)"

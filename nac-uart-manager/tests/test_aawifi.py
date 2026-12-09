@@ -107,8 +107,19 @@ def test_settings_description():
     scripts = [f"{aw.CUSTOM}/{s}" for s in head["apply"].split()[1:]]
     assert scripts == [aw.AANAV_START, aw.START]
     rows = [line.split(None, 4) for line in lines if "=" not in line]
-    assert [r[:4] for r in rows] == [["WIRELESS", "bool", "-", str(aw.AawifiSettings().WIRELESS)]]
-    assert rows[0][4].startswith('"') and rows[0][4].endswith('"') and "Bluetooth" in rows[0][4]
+    d = aw.AawifiSettings()
+    assert [r[:4] for r in rows] == [["WIRELESS", "bool", "-", str(d.WIRELESS)],
+                                     ["CLIENT_OFF", "bool", "-", str(d.CLIENT_OFF)],
+                                     ["IDLE", "int", "10..3600", str(d.IDLE)],
+                                     ["RESCUE", "bool", "-", str(d.RESCUE)],
+                                     ["STUCK", "int", "30..600", str(d.STUCK)]]
+    for r in rows:
+        assert r[4].startswith('"') and r[4].endswith('"') and len(r[4]) - 2 < 128
+    assert "Bluetooth" in rows[0][4]
+    # the ranges are the manager's own limits
+    for key, lo, hi in (("IDLE", 10, 3600), ("STUCK", 30, 600)):
+        for v, ok in ((lo, True), (hi, True), (lo - 1, False), (hi + 1, False)):
+            assert (key in aw.AawifiSettings(**{key: v}).errors()) is not ok
 
 
 def test_patch_constants_agree():
