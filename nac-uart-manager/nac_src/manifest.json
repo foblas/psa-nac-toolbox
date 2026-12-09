@@ -1,41 +1,41 @@
 {
-  "source_sha256": "b333a87e6326d9b954bcad2c80e7fbd546f498ca15a481af484e908801720014",
-  "version": "b525b72",
+  "source_sha256": "3f49574518a663ca0dfa48055ffc628edb9524244bf45186a90467768b71454a",
+  "version": "326a414",
   "compiler": "arm-linux-gnueabihf-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
-  "built": "2026-12-09T10:46:07Z",
+  "built": "2026-12-09T11:00:40Z",
   "programs": {
     "nac-topswipe": {
-      "sha256": "0ff523c417616419643f273c56d71bf8d5817508600248780cfc43ab5ea775a4",
+      "sha256": "b47812cb4468fb35d9510b7b94c971e1bd94cf3ef2682cdfac3f94c00cff09ca",
       "size": 398476,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-topswipe"
     },
     "nac-vucspy": {
-      "sha256": "50adbefeb7d08016bd2a4304cd2cacf8543ebe2bc72a2dfdafebb554c6391d0e",
+      "sha256": "e999235a71c9d7cee0da165cea884c101b0fecb6fea2aaa45dd235af5afe65ea",
       "size": 398452,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-vucspy"
     },
     "nac-liveview": {
-      "sha256": "8b11a6e3f26f64c21b85bdc06a6b7e153c1ad38f77d4d5e74e5b58d2de51359f",
+      "sha256": "52baffb36e0cdf94c60bc481d0837da5d760a1a5720c325c949cb14a083887ad",
       "size": 464112,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-liveview"
     },
     "nac-appserver": {
-      "sha256": "a32a1785ed8775e09d56615498a0a9e9b9c046e896d631f0fea0747e5940bfe3",
+      "sha256": "e4e2b086255204aacdf46234aca6c38b390528b749baaa355996ffed27c6b92e",
       "size": 597276,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-appserver"
     },
     "nac-urlpsa": {
-      "sha256": "78155e8feacaa0b2cfa072873bd386e83ff1e1b7a48b56e23e6ad154da4c04a5",
+      "sha256": "06ee24f930f0ee2cac4e0798f76e6b42a1fc0e66bd24186ea5ef093d007bbcf3",
       "size": 66372,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-urlpsa"
     },
     "libnac-aanav.so": {
-      "sha256": "f79383bbfc9c60acc122e4747622271d7e93f2dc1f59184beb069cab535d16a4",
+      "sha256": "537fdc5e6f75e7428375768a0a38d5c7f14bae3640a3a6c9cf17ce2267e172da",
       "size": 66500,
       "installed_as": "/Data/mnt-wt/custom/bin/libnac-aanav.so"
     },
     "nac-aanavmon": {
-      "sha256": "66aeb30cbd764f68e2a6ffae22573bf259d8b78e652352663cd3ef9057fc74c3",
+      "sha256": "105460cc2608cdb2955f9432f4e71967a95e518d94db5ca260b2246bdd937569",
       "size": 398476,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-aanavmon"
     },
@@ -45,7 +45,7 @@
       "installed_as": "/Data/mnt-wt/custom/bin/libnac-aawifi.so"
     },
     "nac-aawifi": {
-      "sha256": "c173a3ed1e11f082b95ab917c163923fea276cb6be8b5d750085a3139e020c3c",
+      "sha256": "539be76c520fe7609ff8e0e33289fe117440655ff94cdb277cd96b6aed54d8b1",
       "size": 464020,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-aawifi"
     },
