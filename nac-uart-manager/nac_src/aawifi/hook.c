@@ -320,6 +320,21 @@ static int patch_vtable(void *lib)
 
 /* ---- LaunchAOA ------------------------------------------------------------------ */
 
+/* A waiting connection can be one the phone gave up on: it connects about 2 s
+ * after joining the hotspot and closes after about 20 s without a session. If
+ * a try ends before its LaunchAOA (bench 2026-12-09: the hotspot went away
+ * mid-try), that connection waits for the next try, which gets it after the
+ * phone closed it ("read: connection closed (0, errno 0)") while the new one
+ * waits for the try after, and so on: no session ever starts. A live phone
+ * sends nothing before the NAC does, so a peek finds no data (EAGAIN); a
+ * closed one reads 0 (end of stream) or an error. */
+static int connection_alive(int fd)
+{
+    char b;
+    ssize_t n = recv(fd, &b, 1, MSG_PEEK | MSG_DONTWAIT);
+    return n > 0 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+}
+
 typedef int (*launch_fn)(void *, void *, void *, void *, int, int, void *, void *, void *);
 #define LAUNCH_AOA "_ZN13NmeUSBLibAOAP9LaunchAOAEP10INmeUSBLibRK9NmeStringRKNS_13AccessoryInfoEP23INmeUSBLibAOAPCallbacksiiRS2_RNS_9IfaceInfoER22NmeUSBAutoDeviceHandle"
 
@@ -344,6 +359,11 @@ int _ZN13NmeUSBLibAOAP9LaunchAOAEP10INmeUSBLibRK9NmeStringRKNS_13AccessoryInfoEP
         fd = phone_fd;
         phone_fd = -1;
         pthread_mutex_unlock(&lock);
+        if (fd >= 0 && !connection_alive(fd)) {
+            logf_("LaunchAOA: fd %d is a connection the phone already closed (an earlier try's): dropped", fd);
+            close(fd);
+            fd = -1;
+        }
         if (fd < 0)
             usleep(100000);
     }

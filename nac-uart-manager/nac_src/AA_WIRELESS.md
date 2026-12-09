@@ -737,6 +737,18 @@ daemon`) and `66-aawifi.sh` now do about them:
    `wifimgr` has logged the failure (journal), not after the full 25 s. Each
    try is in the daemon log (`ap-on: try N: ...`, `ap-on: inet ... (try N)`).
 
+5. **A stale phone connection, every try one behind** (2026-12-09). The
+   hotspot went away in the middle of a try (a bench test restarted
+   `wifi.service`), so the phone's TCP connection of that try arrived with no
+   `LaunchAOA` to take it. The next try's `LaunchAOA` took it about 20 s later,
+   after the phone had closed it (hook log: `read: connection closed (0,
+   errno 0)`, "0 bytes from the phone, 10 to it"), and that try's own
+   connection arrived 2 s later and waited for the try after: the phone
+   joined the hotspot every time and no session ever started. **Now** the
+   hook peeks at a waiting connection before using it (`MSG_PEEK |
+   MSG_DONTWAIT`: a live phone sends nothing first, so no data; a closed one
+   reads 0), drops a closed one and waits for the next, within the same 20 s.
+
 **The event log** (2026-12-09): `/Data/mnt-wt/custom/var/aawifi-events.log`
 (at 64 KB it moves to `.1`), because the journal here keeps about 2 minutes
 and `/tmp` goes with every reboot, so the morning's failures above could only
