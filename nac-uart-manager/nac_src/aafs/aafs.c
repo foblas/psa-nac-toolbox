@@ -44,16 +44,29 @@
  *      stm lr, {r1, r2, r3, r5, fp, ip}
  *
  *    source right/bottom 1280, 600 (left/top stay 0, 120), target 0, 180,
- *    1920, 900: the picture x1.5 on the visible middle of the surface. The
- *    service maps touches from surface to frame itself. Fits patch 2's 720p
- *    margin (240) only. Patched here, before main(), not into the running
- *    service: a live write there crashed it (2026-12-09), likely a thread
- *    running half-old, half-new code.
+ *    1920, 900: the picture x1.5 on the visible middle of the surface. Fits
+ *    patch 2's 720p margin (240) only. Patched here, before main(), not into
+ *    the running service: a live write there crashed it (2026-12-09), likely
+ *    a thread running half-old, half-new code.
+ *
+ * 4. Touches in the same service. CInputHandler::sendTouchEvent sends a
+ *    finger's surface position minus half the frame's margins, unscaled: the
+ *    phone scales it from the touch screen size it was given (the cfg's
+ *    screen, 1920x1080) to its frame. Right for a 1080p phone (margin 360:
+ *    y - 180), but a 720p phone (margin 240) got y - 120, so every tap landed
+ *    60 surface pixels below the finger. The y subtraction becomes a
+ *    constant
+ *
+ *      +0xc4  sub r3, r8, #0xb4    (was: sub r3, r8, ip, lsr #1)
+ *
+ *    180 for every frame patch 2 leaves (1080p 360/2; 720p 240/2 x 1.5;
+ *    480p 160/2 x 2.25). x has no margin.
  *
  * In AndroidAutoApp: writes one line to /tmp/nac-aafs.log, "pid=<pid>
  * patched|already|mismatch|nosymbol|mprotect <address> fallbacks=<same
  * words>", where the first word is patch 1's (64-aafs.sh checks it). In the
- * service: "pid=<pid> crop=<same words>" to /tmp/nac-aafs-crop.log. Then
+ * service: "pid=<pid> crop=<same words> touch=<same words>" to
+ * /tmp/nac-aafs-crop.log. Then
  * takes itself out of LD_PRELOAD, so the programs either starts don't load
  * it. */
 #define _GNU_SOURCE
@@ -69,6 +82,7 @@
 #define CROP_LOG "/tmp/nac-aafs-crop.log"
 #define SERVICE_EXE "/usr/bin/conn_AndroidAutoProjection.out"
 #define CROP_FN 0x762c4u /* CGraphic::onSetVideoParams (no symbol: the executable is stripped) */
+#define TOUCH_FN 0x78638u /* CInputHandler::sendTouchEvent */
 #define NOP 0xe1a00000u
 
 struct word {
@@ -116,6 +130,15 @@ static const struct word crop720[] = {
     {0xe0, 0xe7960000, 0xe7960000}, /* ldr r0, [r6, r0] (kept) */
 };
 
+/* offsets from TOUCH_FN (0x78638) */
+static const struct word touch_y[] = {
+    {0xb0, 0xe5942088, 0xe5942088}, /* ldr r2, [r4, #0x88] (frame height) */
+    {0xb4, 0xe3520e1e, 0xe3520e1e}, /* cmp r2, #0x1e0 (the 480p branch) */
+    {0xc0, 0xe594c090, 0xe594c090}, /* ldr ip, [r4, #0x90] (height margin) */
+    {0xc4, 0xe04830ac, 0xe24830b4}, /* sub r3, r8, ip, lsr #1 -> sub r3, r8, #0xb4 */
+    {0xc8, 0xe5893040, 0xe5893040}, /* str r3, [sb, #0x40] (the touch's y) */
+};
+
 static const struct site sites[] = {
     {"_ZN20AAutoHMIUIFwkAdaptor14getVisibleAreaEv", visible_area,
      sizeof visible_area / sizeof *visible_area},
@@ -124,6 +147,7 @@ static const struct site sites[] = {
 };
 
 static const struct site crop_site = {"(CGraphic::onSetVideoParams)", crop720, sizeof crop720 / sizeof *crop720};
+static const struct site touch_site = {"(CInputHandler::sendTouchEvent)", touch_y, sizeof touch_y / sizeof *touch_y};
 
 static int all(const unsigned char *fn, const struct site *s, int patched) {
     for (unsigned int i = 0; i < s->count; i++) {
@@ -187,9 +211,9 @@ static void report(const char *what, const void *at, const char *fallback) {
     append(LOG, line, n);
 }
 
-static void report_crop(const char *what) {
-    char line[64];
-    int n = snprintf(line, sizeof line, "pid=%d crop=%s\n", (int)getpid(), what);
+static void report_crop(const char *what, const char *touch) {
+    char line[96];
+    int n = snprintf(line, sizeof line, "pid=%d crop=%s touch=%s\n", (int)getpid(), what, touch);
     if (n >= (int)sizeof line)
         n = sizeof line - 1;
     append(CROP_LOG, line, n);
@@ -241,7 +265,8 @@ static void leave_preload(void) {
 __attribute__((constructor)) static void aafs_patch(void) {
     void *at, *at2;
     if (in_service()) {
-        report_crop(patch_site(&crop_site, (unsigned char *)CROP_FN, &at));
+        const char *crop = patch_site(&crop_site, (unsigned char *)CROP_FN, &at);
+        report_crop(crop, patch_site(&touch_site, (unsigned char *)TOUCH_FN, &at2));
     } else {
         const char *what = patch_site(&sites[0], 0, &at);
         const char *fallback = "skipped";

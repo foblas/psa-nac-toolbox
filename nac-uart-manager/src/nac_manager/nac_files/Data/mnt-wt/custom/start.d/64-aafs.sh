@@ -20,7 +20,7 @@
 #     Android Auto service (oip-pi-androidauto.service: its picture and
 #     touches follow the new size). That one through 65-aanav.sh, which owns
 #     the service's LD_PRELOAD and adds libnac-aafs.so to it while our drop-in
-#     exists: it fixes the service's crop for phones that choose 720p.
+#     exists: it fixes the service's crop and touches for phones that choose 720p.
 #   - with HIDE_COLUMNS=1: copies of the two side columns' QML (read-only
 #     datastore, checked by SHA-256) are made in /run with three lines more
 #     (below the screen and transparent while the status line is in its
@@ -92,7 +92,7 @@ crop_loaded() { [ ! -f "$AANAV" ] || { p=$(service_pid); [ -n "$p" ] && grep -q 
 crop_state() {
     [ -f "$AANAV" ] || { echo "720p phones: no crop fix ($AANAV missing)"; return; }
     p=$(service_pid)
-    r=$(grep "^pid=$p crop=" "$CROP_LOG" 2>/dev/null | tail -n 1 | sed 's/.*crop=//')
+    r=$(grep "^pid=$p crop=" "$CROP_LOG" 2>/dev/null | tail -n 1 | sed 's/.*crop=//; s/ touch=/, touch /')
     echo "720p crop ${r:-not reported}"
 }
 QM=$(readlink -f "$QD" 2>/dev/null); QM=${QM:-$QD}   # /proc/mounts has the real path (/media is a link)
