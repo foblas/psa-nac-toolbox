@@ -82,6 +82,22 @@ int cluster_segment(int event, int side, int angle)
     return side == AA_LEFT ? 16 - segment : segment;
 }
 
+int cluster_junction(int event, int side)
+{
+    if (side != AA_LEFT && side != AA_RIGHT)
+        return 0;
+    int right;
+    switch (event) {
+    case 3: right = 6; break;                       /* slight turn */
+    case 4: right = 4; break;                       /* turn */
+    case 5: right = 2; break;                       /* sharp turn */
+    case 7: case 8: case 9: right = 6; break;       /* on-ramp, off-ramp, fork */
+    case 10: right = 7; break;                      /* merge */
+    default: return 0;                              /* U-turn, roundabout, straight, ... */
+    }
+    return side == AA_LEFT ? 16 - right : right;
+}
+
 /* PSA's DISTANCE_PRECONS table up to 8 km: code -> metres */
 static const int distance_table[] = {
     0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 150, 200, 250, 300, 350, 400, 600, 800,
@@ -125,8 +141,13 @@ void cluster_state_from(const struct nav_state *nav, struct cluster_state *out)
         out->picto = cluster_picto(nav->event, nav->side);
         out->distance = cluster_distance_code(nav->meters);
         out->street_len = cluster_street(nav->road, out->street);
-        if (out->distance <= ZOOM_DISTANCE_MAX)
+        if (out->distance <= ZOOM_DISTANCE_MAX) {
             out->segment = cluster_segment(nav->event, nav->side, nav->angle);
+            if (!out->segment) {
+                out->segment = cluster_junction(nav->event, nav->side);
+                out->junction = out->segment != 0;
+            }
+        }
     } else {
         out->distance = DISTANCE_UNKNOWN;
         out->street_len = 1;  /* "" */

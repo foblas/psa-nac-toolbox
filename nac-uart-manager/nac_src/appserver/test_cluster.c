@@ -167,8 +167,22 @@ int main(void)
 
     cluster_body(&st, CLUSTER_ZOOM, &body);
     hex(&body, got);
-    CHECK(strstr(got, "b3030000000000000100000001") && strstr(got, "cc030000000000000100000000") &&
-          strstr(got, "cd030000000000000100000007"), "a right-turn zoom with no roundabout: %s", got);
+    /* drawn as TomTom's: SEG_ANGLE_4 arrow, SEG_ANGLE_8 plain, no roundabout, no fixed pictogram */
+    CHECK(strstr(got, "b3030000000000000100000001") && strstr(got, "c0030000000000000100000002") &&
+          strstr(got, "c4030000000000000100000001") && strstr(got, "cc030000000000000100000000") &&
+          strstr(got, "cd030000000000000100000000"), "a right-turn zoom drawn as a junction: %s", got);
+    CHECK(cluster_junction(4, 2) == 4 && cluster_junction(4, 1) == 12, "turn right/left: 4/12");
+    CHECK(cluster_junction(3, 2) == 6 && cluster_junction(5, 1) == 14 && cluster_junction(8, 2) == 6 &&
+          cluster_junction(9, 1) == 10 && cluster_junction(10, 2) == 7, "slight, sharp, ramp, fork, merge");
+    CHECK(cluster_junction(6, 2) == 0 && cluster_junction(13, 2) == 0 && cluster_junction(14, 3) == 0 &&
+          cluster_junction(4, 3) == 0, "U-turn, roundabout, straight, no side: the fixed pictogram");
+    struct nav_state uturn = {.active = 1, .event = 6, .side = 2, .meters = 100};
+    struct cluster_state ust;
+    cluster_state_from(&uturn, &ust);
+    cluster_body(&ust, CLUSTER_ZOOM, &body);
+    hex(&body, got);
+    CHECK(!ust.junction && strstr(got, "cd030000000000000100000004") && strstr(got, "c0030000000000000100000000"),
+          "a U-turn keeps its pictogram: %s", got);
 
     /* the street name signals, after the 0x169 ones */
     cluster_body(&st, CLUSTER_INFO | CLUSTER_STREET, &body);

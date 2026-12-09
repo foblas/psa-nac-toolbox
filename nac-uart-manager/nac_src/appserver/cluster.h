@@ -42,6 +42,14 @@ int cluster_picto(int event, int side);
  * roundabouts) the angle is taken as counted clockwise: mirrored. */
 int cluster_segment(int event, int side, int angle);
 
+/* The pop-up's exit segment for an ordinary turn, drawn as TomTom draws it
+ * (the exit an arrow, straight on plain, no roundabout): the MATT shows the
+ * countdown bar only with a pop-up drawn this way, not with the fixed
+ * pictogram (bench, 2026-12-09). Right: turn 4, slight 6, sharp 2, ramp and
+ * fork 6, merge 7; left mirrored (16 - n). 0 for U-turns, roundabouts,
+ * straight on and an unknown side, which keep the fixed pictogram. */
+int cluster_junction(int event, int side);
+
 /* DISTANCE_PRECONS (13 bits) for a distance in metres: the nearest value of
  * PSA's table (10 m steps to 100 m, then 150 ... 400, 600, 800 m, 1 ... 3 km in
  * 0.2 km steps, 4 ... 8 km, then 1 km steps); 0x1FFF for "unknown" (< 0) */
@@ -58,7 +66,8 @@ struct cluster_state {
     unsigned distance;
     unsigned char street[72];
     size_t street_len;
-    int segment;  /* cluster_segment(); 0 also when the turn is over 2.4 km away */
+    int segment;  /* the zoom's arrow: cluster_segment(), else cluster_junction();
+                   * 0 also when the turn is over 2.4 km away */
     unsigned zoom;  /* 0 outside the pop-up, otherwise the maneuver's ID */
     int bar;        /* the pop-up's countdown bar: SEG_DEC segments lit, 0-8 */
     int junction;   /* segment is a junction's exit, not a roundabout's: no SEG_MQ_RP,
