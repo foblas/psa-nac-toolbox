@@ -1448,9 +1448,21 @@ def test_cluster_popup_sender():
 
             guidance(20)
             check(wait_for(lambda: len(zooms()) == 4), "approach distance updated")
+            bar = (zooms() + [{}] * 4)[3]
+            check([bar.get(str(949 + i)) for i in range(8)] == ["00"] * 5 + ["01"] * 3,
+                  f"20 m: 3 bar segments lit, the first ones out: {bar}")
+
+            time.sleep(1.1)  # a new mtime for the settings file
+            with open(conf, "w") as f:
+                f.write("CLUSTER=1\nCLUSTER_JUNCTION=0\n")
+            check(wait_for(lambda: len(zooms()) == 5, 4), "CLUSTER_JUNCTION=0: the pop-up sent again")
+            fixed = (zooms() + [{}] * 5)[4]
+            check(fixed.get("947") == "01" and fixed.get("973") == "07" and fixed.get("960") == "00" and
+                  fixed.get("964") == "00", f"as the fixed pictogram: {fixed}")
+
             guidance(1500)
-            check(wait_for(lambda: len(zooms()) == 5), "same-looking turn with a distance jump dismisses the zoom")
-            check((zooms() + [{}] * 5)[4].get("947") == "00", "approach dismissal sent")
+            check(wait_for(lambda: len(zooms()) == 6), "same-looking turn with a distance jump dismisses the zoom")
+            check((zooms() + [{}] * 6)[5].get("947") == "00", "approach dismissal sent")
         finally:
             p.terminate()
             p.wait(5)

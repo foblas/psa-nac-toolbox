@@ -430,6 +430,20 @@ int cluster_offset(const char *conf_path)
     return offset;
 }
 
+int cluster_junction_style(const char *conf_path)
+{
+    FILE *f = conf_path && *conf_path ? fopen(conf_path, "r") : NULL;
+    char line[256], value[32];
+    int on = 1;
+    while (f && fgets(line, sizeof line, f))
+        if (setting_value(line, "CLUSTER_JUNCTION", value, sizeof value) &&
+            (!strcmp(value, "0") || !strcmp(value, "1")))
+            on = value[0] == '1';
+    if (f)
+        fclose(f);
+    return on;
+}
+
 void cluster_read_map(const char *conf_path, struct cluster_map *map)
 {
     static const struct { const char *from, *to; } defaults[] = CLUSTER_DEFAULT_MAP;
@@ -719,7 +733,7 @@ static void *sender_thread(void *arg)
     (void)arg;
     struct cluster_state last_info = {0}, last_detail = {0}, want;
     struct cluster_popup popup = {0};
-    int info_valid = 0, detail_valid = 0, enabled = -1, failing = 0;
+    int info_valid = 0, detail_valid = 0, enabled = -1, failing = 0, junction_style = -1;
     uint32_t retry_at = 0;
     struct stat seen = {0};
     for (;;) {
@@ -742,6 +756,11 @@ static void *sender_thread(void *arg)
                 info_valid = detail_valid = failing = 0;  /* the frames again, at the new IDs */
             }
             enabled = on;
+            int style = cluster_junction_style(conf_file);
+            if (style != junction_style)
+                fprintf(stderr, "cluster: pop-up turns %s (CLUSTER_JUNCTION)\n",
+                        style ? "drawn as junctions, with the countdown bar" : "as fixed arrows");
+            junction_style = style;
             cluster_read_map(conf_file, &map);
             seen = st;
         }
@@ -753,6 +772,8 @@ static void *sender_thread(void *arg)
         if (!enabled)
             nav.active = 0;
         cluster_state_from(&nav, &want);
+        if (!junction_style && want.junction)  /* CLUSTER_JUNCTION=0: the fixed pictogram */
+            want.segment = want.junction = 0;
         cluster_popup_update(&popup, &nav, now, &want);
         if (want.active) {
             cluster_apply_map(&map, nav.road, road, sizeof road);

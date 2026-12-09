@@ -50,6 +50,12 @@ int cluster_segment(int event, int side, int angle);
  * straight on and an unknown side, which keep the fixed pictogram. */
 int cluster_junction(int event, int side);
 
+/* CLUSTER_JUNCTION=0|1 from the settings file: 1 (also when missing) draws
+ * ordinary turns in the pop-up as junctions, with the countdown bar
+ * (cluster_junction); 0 shows them as the fixed pictogram, without a bar, as
+ * before 2026-12-09. Read again whenever the file changes. */
+int cluster_junction_style(const char *conf_path);
+
 /* DISTANCE_PRECONS (13 bits) for a distance in metres: the nearest value of
  * PSA's table (10 m steps to 100 m, then 150 ... 400, 600, 800 m, 1 ... 3 km in
  * 0.2 km steps, 4 ... 8 km, then 1 km steps); 0x1FFF for "unknown" (< 0) */
