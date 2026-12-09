@@ -782,6 +782,18 @@ daemon`) and `66-aawifi.sh` now do about them:
    the Bluetooth rescue fired once ("trying to connect for 90 s without
    getting connected"), and the phone connected 3 s after it.
 
+7. **The NAC's own client off its network** (2026-12-09: about an hour on
+   the bench, scanning with its network in range, unnoticed; SSH was gone).
+   A connman `Disconnect` (`client-off`) also keeps connman from connecting
+   that service by itself until something calls `Connect`. **Now**
+   (`RESCUE=1`) the daemon runs `aawifi-helper.sh client-check` every 5
+   minutes while it has nothing to do (no hotspot, no session, the client not
+   taken off by it; not in its first 3 minutes): on a network, nothing; else
+   `Connect` on the first saved network connman lists (only those in range,
+   the best first) and an event with the result; no saved network in range
+   (the usual case in a car), nothing and no event. After 2 failed connects
+   in a row, the Wi-Fi chip reset (same guards and 10 minutes as above).
+
 **The event log** (2026-12-09): `/Data/mnt-wt/custom/var/aawifi-events.log`
 (at 64 KB it moves to `.1`), because the journal here keeps about 2 minutes
 and `/tmp` goes with every reboot, so the morning's failures above could only

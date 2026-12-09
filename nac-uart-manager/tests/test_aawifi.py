@@ -270,6 +270,86 @@ def test_ap_lost_leaves_the_nacs_own_hotspot_alone(tmp_path):
     assert events(tmp_path) == ["ap-lost: the hotspot was gone; our config taken out of wifimgr's way"]
 
 
+# connman: $T/services lists the services in range (the best first); $T/svc/NAME holds its
+# State, $T/svc/NAME.fav marks it saved, $T/svc/NAME.ok makes a Connect bring it online
+FAKE_CONNMAN = r"""#!/bin/sh
+for a in "$@"; do prev=$path; path=$m; m=$a; done
+echo "${m##*.} ${path##*/}" >> "$T/calls"
+case "$m" in
+  *.GetServices) for s in $(cat "$T/services"); do echo "  object path \"/net/connman/service/$s\""; done ;;
+  *.GetProperties)
+    n=${path##*/}
+    echo '  string "State"'; echo "  variant string \"$(cat "$T/svc/$n")\""
+    echo '  string "Favorite"'; [ -f "$T/svc/$n.fav" ] && echo '  variant boolean true' || echo '  variant boolean false' ;;
+  *.Connect) n=${path##*/}; [ -f "$T/svc/$n.ok" ] && echo online > "$T/svc/$n" || echo failure > "$T/svc/$n" ;;
+esac
+exit 0
+"""
+
+
+def run_client_check(tmp: Path, services: dict[str, tuple[str, bool, bool]]) -> tuple[int, list[str]]:
+    """services: name -> (State, saved, a Connect works), in connman's order"""
+    b = tmp / "bin"
+    b.mkdir()
+    for name, body in (("dbus-send", FAKE_CONNMAN), ("sleep", "#!/bin/sh\nexit 0\n")):
+        (b / name).write_text(body, newline="\n")
+        (b / name).chmod(0o755)
+    (tmp / "svc").mkdir()
+    (tmp / "services").write_text("\n".join(services) + "\n", newline="\n")
+    for name, (state, fav, ok) in services.items():
+        (tmp / "svc" / name).write_text(state + "\n", newline="\n")
+        if fav:
+            (tmp / "svc" / f"{name}.fav").write_text("")
+        if ok:
+            (tmp / "svc" / f"{name}.ok").write_text("")
+    (tmp / "calls").write_text("")
+    p = lambda x: x.as_posix()  # noqa: E731
+    r = subprocess.run([SH, "-c", helper_script(tmp, tmp / "shim-hostapd.conf"), "helper", "client-check"],
+                       capture_output=True, text=True, env={"PATH": f"{p(b)}:/usr/bin:/bin", "T": p(tmp)})
+    assert not r.stderr, r.stderr
+    return r.returncode, [c for c in (tmp / "calls").read_text().splitlines() if not c.startswith("Get")]
+
+
+@needs_sh
+def test_client_check_leaves_a_connected_client_alone(tmp_path):
+    rc, connects = run_client_check(tmp_path, {"wifi_home": ("online", True, True),
+                                               "wifi_other": ("idle", True, True)})
+    assert rc == 0 and connects == [] and not (tmp_path / "var" / "events.log").exists()
+
+
+@needs_sh
+def test_client_check_connects_the_first_saved_network_in_range(tmp_path):
+    """The bench's morning: the client off its network for an hour, the network in range."""
+    rc, connects = run_client_check(tmp_path, {"wifi_neighbour": ("idle", False, True),
+                                               "wifi_home": ("idle", True, True),
+                                               "wifi_old": ("idle", True, True)})
+    assert rc == 0 and connects == ["Connect wifi_home"]
+    assert events(tmp_path) == ["client-check: not on a network; connected wifi_home: online"]
+
+
+@needs_sh
+def test_client_check_reports_a_connect_that_fails(tmp_path):
+    rc, connects = run_client_check(tmp_path, {"wifi_home": ("idle", True, False)})
+    assert rc == 1 and connects == ["Connect wifi_home"]
+    assert events(tmp_path) == ["client-check: not on a network; connected wifi_home: failure"]
+
+
+@needs_sh
+def test_client_check_does_nothing_without_a_saved_network(tmp_path):
+    """The usual case in a car: nothing saved in range, nothing to do, nothing logged."""
+    rc, connects = run_client_check(tmp_path, {"wifi_neighbour": ("idle", False, True)})
+    assert rc == 2 and connects == [] and not (tmp_path / "var" / "events.log").exists()
+
+
+def test_daemon_watches_the_client_while_idle():
+    c = (Path(__file__).resolve().parents[1] / "nac_src" / "aawifi" / "aawifi.c").read_text(encoding="utf-8")
+    assert ("if (st.rescue && !ap_on && !client_off && !session && !last && now - started >= CLIENT_CHECK_AFTER &&"
+            in c)
+    assert 'helper_rc(&st, "client-check")' in c
+    assert 'reset_wifi("the NAC\'s Wi-Fi client doesn\'t get back on its network")' in c
+    assert "#define CLIENT_CHECK_EVERY 300" in c and "#define CLIENT_FAILURES 2" in c
+
+
 def test_daemon_checks_the_hotspot_itself():
     """The daemon checks unifi1 (Master mode and an address) before a handshake and every
     5 s, instead of trusting its own ap_on (nac_src/aawifi/aawifi.c)."""

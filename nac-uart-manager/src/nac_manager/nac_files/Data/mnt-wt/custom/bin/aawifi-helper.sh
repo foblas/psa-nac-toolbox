@@ -9,6 +9,7 @@
 #   aawifi-helper.sh client-off           the NAC's Wi-Fi client off (it shares the
 #                                         radio and its scans stall the session)
 #   aawifi-helper.sh client-on            the client back on the networks it had
+#   aawifi-helper.sh client-check         the client on a network? if not, a saved one in range
 #   aawifi-helper.sh event TEXT           a line in the event log (below)
 #
 # The event log, /Data/mnt-wt/custom/var/aawifi-events.log, keeps what went on
@@ -153,8 +154,34 @@ client-on)
     rm -f "$R/client.services"
     exit $rc
     ;;
+client-check)
+    # The NAC's own client with nothing to do for Android Auto (the daemon asks
+    # every 5 minutes while idle): on a network, fine (0). Else a saved network
+    # in range (connman lists only those in range, the best first): connect it
+    # once; 0 when it came online, 1 when not. No saved network in range (the
+    # usual case in a car): 2, nothing done. On the bench (2026-12-09) the
+    # client stayed off its network for an hour without anyone noticing.
+    favorite=""
+    for s in $($CM / net.connman.Manager.GetServices 2>/dev/null |
+               sed -n 's/.*object path "\(\/net\/connman\/service\/wifi_[^"]*\)".*/\1/p'); do
+        case "$(service_state "$s")" in online|ready) exit 0 ;; esac
+        [ -z "$favorite" ] && $CM "$s" net.connman.Service.GetProperties 2>/dev/null |
+            grep -A1 '"Favorite"' | grep -q 'boolean true' && favorite=$s
+    done
+    [ -n "$favorite" ] || exit 2
+    $CM "$favorite" net.connman.Service.Connect > /dev/null 2>&1
+    i=0
+    while [ $i -lt 30 ]; do
+        case "$(service_state "$favorite")" in online|ready) break ;; esac
+        sleep 1; i=$((i + 1))
+    done
+    st=$(service_state "$favorite")
+    event "client-check: not on a network; connected ${favorite##*/}: $st"
+    case "$st" in online|ready) exit 0 ;; esac
+    exit 1
+    ;;
 *)
-    echo "usage: $0 ap-on SSID KEYFILE | ap-off | ap-lost | client-off | client-on | event TEXT"
+    echo "usage: $0 ap-on SSID KEYFILE | ap-off | ap-lost | client-off | client-on | client-check | event TEXT"
     exit 2
     ;;
 esac

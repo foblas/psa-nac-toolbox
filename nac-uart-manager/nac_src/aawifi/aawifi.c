@@ -581,12 +581,17 @@ static void read_line(const char *path, char *out, size_t size)
     }
 }
 
-static int helper(const struct settings *st, const char *what)
+static int helper_rc(const struct settings *st, const char *what)
 {
     char cmd[640];
     snprintf(cmd, sizeof cmd, "sh %s %s '%s' '%s'", st->helper, what, st->ssid, st->key_file);
     int rc = system(cmd);
-    rc = rc == -1 ? -1 : WEXITSTATUS(rc);
+    return rc == -1 ? -1 : WEXITSTATUS(rc);
+}
+
+static int helper(const struct settings *st, const char *what)
+{
+    int rc = helper_rc(st, what);
     stamp();
     printf("daemon: helper %s: %d\n", what, rc);
     return rc;
@@ -751,15 +756,24 @@ static int wifi_reset_allowed(struct dbus_bus *bus, time_t last)
  * Wi-Fi client was back on its network after 8 s and a hotspot start right
  * after worked in 4 s; it got the hotspot out of a state where every
  * BSS-START failed. */
-static void reset_wifi(void)
+static void reset_wifi(const char *why)
 {
     stamp();
-    printf("daemon: the hotspot doesn't start: resetting the Wi-Fi chip (restart of wifi.service)\n");
+    printf("daemon: %s: resetting the Wi-Fi chip (restart of wifi.service)\n", why);
     int rc = system("systemctl restart wifi.service");
     sleep(10);  /* wifimgr up again and the chip ready; the helper's ap-on waits for the rest */
     stamp();
-    printf("daemon: Wi-Fi chip reset (%d); starting the hotspot again\n", rc == -1 ? -1 : WEXITSTATUS(rc));
+    printf("daemon: Wi-Fi chip reset (%d)\n", rc == -1 ? -1 : WEXITSTATUS(rc));
 }
+
+/* The NAC's own Wi-Fi client, checked every CLIENT_CHECK_EVERY s while the
+ * daemon has nothing to do (aawifi-helper.sh client-check: 0 on a network or
+ * connected now, 1 a saved network in range didn't come online, 2 none in
+ * range), not in the first CLIENT_CHECK_AFTER s (connman connecting at boot).
+ * After CLIENT_FAILURES failed connects in a row: the chip reset. */
+#define CLIENT_CHECK_EVERY 300
+#define CLIENT_CHECK_AFTER 180
+#define CLIENT_FAILURES 2
 
 static volatile sig_atomic_t stopping;
 static void on_signal(int sig) { (void)sig; stopping = 1; }
@@ -797,6 +811,8 @@ static int run_daemon(int argc, char **argv)
     int rescued = 0, first_check = 1;
     time_t last_ap_check = 0;   /* hotspot_up, every 5 s while ap_on */
     time_t last_wifi_reset = 0; /* reset_wifi, at most every WIFI_RESET_EVERY s */
+    time_t started = time(NULL), last_client_check = 0;
+    int client_failures = 0;
     int ap_missing = 0;
     while (!stopping) {
         if (bus.fd < 0 && dbus_open(&bus) < 0) {
@@ -848,7 +864,7 @@ static int run_daemon(int argc, char **argv)
                 }
                 if (!ap_on && st.rescue && wifi_reset_allowed(&bus, last_wifi_reset)) {
                     last_wifi_reset = time(NULL);
-                    reset_wifi();
+                    reset_wifi("the hotspot doesn't start");
                     if (helper(&st, "ap-on") == 0)
                         ap_on = 1;
                     else
@@ -933,6 +949,23 @@ static int run_daemon(int argc, char **argv)
             if (ap_missing >= 2) {
                 hotspot_lost(&st, &ap_on, &client_off);
                 ap_missing = 0;
+            }
+        }
+
+        /* the NAC's own client back on its network (RESCUE), while idle */
+        if (st.rescue && !ap_on && !client_off && !session && !last && now - started >= CLIENT_CHECK_AFTER &&
+            now - last_client_check >= CLIENT_CHECK_EVERY) {
+            last_client_check = now;
+            int rc = helper_rc(&st, "client-check");
+            client_failures = rc == 1 ? client_failures + 1 : 0;
+            if (rc == 1) {
+                stamp();
+                printf("daemon: the NAC's Wi-Fi client isn't on its network (%d in a row)\n", client_failures);
+            }
+            if (client_failures >= CLIENT_FAILURES && bus.fd >= 0 && wifi_reset_allowed(&bus, last_wifi_reset)) {
+                last_wifi_reset = time(NULL);
+                reset_wifi("the NAC's Wi-Fi client doesn't get back on its network");
+                client_failures = 0;
             }
         }
 
