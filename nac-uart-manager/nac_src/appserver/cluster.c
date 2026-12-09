@@ -552,6 +552,30 @@ int cluster_test_inject(int offset, const char *song, const char *artist)
     return send_signals(&body);  /* connects first */
 }
 
+int cluster_test_nav(int offset, int picto, int meters, const char *street)
+{
+    g_sig_offset = offset;
+    struct cluster_state s;
+    memset(&s, 0, sizeof s);
+    s.active = picto >= 0;
+    s.picto = picto >= 0 ? picto : 0;
+    s.distance = s.active ? cluster_distance_code(meters) : DISTANCE_UNKNOWN;
+    s.street_len = cluster_street(s.active ? street : "", s.street);
+    /* two calls, as the sender makes them: the street goes out only alone */
+    static const int parts[] = {CLUSTER_INFO, CLUSTER_STREET};
+    for (int i = 0; i < 2; i++) {
+        struct dbus_buffer body;
+        cluster_body(&s, parts[i], &body);
+        if (body.bad) {
+            snprintf(last_error, sizeof last_error, "the frame doesn't fit in a request");
+            return -1;
+        }
+        if (send_signals(&body) != 0)
+            return -1;
+    }
+    return 0;
+}
+
 /* Tests: the call as a text line, "setSignals <id>:<hex>,<hex> ..." */
 static int write_sink(const struct dbus_buffer *body)
 {

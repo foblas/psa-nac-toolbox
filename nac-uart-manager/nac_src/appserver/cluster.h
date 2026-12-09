@@ -141,6 +141,12 @@ void cluster_media_body(const unsigned char *text, size_t len, struct dbus_buffe
  * SENSOR_INJECT_44.md. */
 int cluster_test_inject(int offset, const char *song, const char *artist);
 
+/* Testing (nac-clustertest --picto): the 0x169 guidance signals with this
+ * NUM_PICTO_PRECONS and the distance coded from meters, then the street name,
+ * as the sender sends them; picto < 0 sends the "guidance ended" values and an
+ * empty name. Returns 0 when setSignals accepted both. */
+int cluster_test_nav(int offset, int picto, int meters, const char *street);
+
 /* Why the last connection to SensorFramework or setSignals call failed: the
  * step (system bus, getSockAddress, the peer socket, setSignals) and the
  * reason (no reply within 3 s, connection closed, or the error reply's name
