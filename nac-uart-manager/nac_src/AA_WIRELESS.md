@@ -682,6 +682,28 @@ the AP's wireless BSSID. That routing has not been tested on the bench.
 - A fixed, quiet channel (1, 6 or 11, away from the neighbours) instead of
   `channel=0`.
 
+**2.4 GHz also caps the picture at 720p** (2026-12-09, phone logcat over
+adb, OnePlus Nord 2 with Android Auto 18.1). The phone refuses 1080p on a
+2.4 GHz link itself, whatever the head unit offers:
+
+```
+GH.ConnLoggerV2: ... detail OptionalInt[2412], WIRELESS_WIFI_CHANNEL_FREQUENCY_USED
+GH.CAR.VIDEO: VideoCodecResolutionType 3 (3) is not allowed due wireless frequency.
+CAR.WM.LOADING.MAN: ... codecWidth=1280, codecHeight=720, ... dispWidth=1280, dispHeight=480, dispTop=120
+```
+
+The same phone took 1080p through a "smartBox" wireless dongle on the OTG
+port, which was described as 2.4 GHz but ran 5 GHz: the log shows
+`mostRecentlyUsedFrequenciesMhz=[5180, 5200]` and a handoff at 135 Mbps.
+The NAC's offer and Cinemo's set-up were the same on both paths (DLT,
+compared line by line); only the phone's answer differed (`config_id 0` vs
+`1`). So 1080p over our hotspot needs 5 GHz (above: not working yet); until
+then the full-screen option shows a 720p phone scaled up
+(`AA_FULLSCREEN.md`). To read the phone's log: USB debugging on, a current
+`adb` (the 1.0.31 in `C:\Temp\x96\phoenix` can't authorize; the SDK's
+1.0.41 can), `adb logcat -v threadtime > file` during the session, then
+grep `GH.CAR.VIDEO`, `FREQUENCY_USED` and `DisplayParams`.
+
 ### Recovering by itself (2026-12-02)
 
 Three stuck states seen on the bench, and what the daemon (`nac-aawifi

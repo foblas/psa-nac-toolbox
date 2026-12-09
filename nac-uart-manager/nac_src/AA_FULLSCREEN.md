@@ -169,7 +169,9 @@ AndroidAutoApp offers the phone a list of configurations, built by
 for 720p a 480p one (stock: `720p/80`, `480p/0`), for 1080p a 720p and a
 480p one. Those copy the 1080p margins: DLT `onSetMultipleVideoConfigurations
 listSize 3` then `1080p/360`, `720p/360`, `480p/360`. Over the cable the
-phone took 1080p; **over Wi-Fi it took 720p** (`onVideoConfig config_id 1`),
+phone took 1080p; **over Wi-Fi it took 720p** (`onVideoConfig config_id 1`;
+the phone refuses 1080p on a 2.4 GHz link: `AA_WIRELESS.md`, "2.4 GHz also
+caps the picture at 720p"),
 and with 360 rows of margin in a 720-row frame it drew 1280x360 of picture,
 scaled x1.5 into the 1920x1080 surface: letterboxed (bars ~90 px top and
 bottom), too big and squashed (owner's screenshot 2026-12-09).
