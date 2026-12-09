@@ -61,6 +61,8 @@ struct cluster_state {
     int segment;  /* cluster_segment(); 0 also when the turn is over 2.4 km away */
     unsigned zoom;  /* 0 outside the pop-up, otherwise the maneuver's ID */
     int bar;        /* the pop-up's countdown bar: SEG_DEC segments lit, 0-8 */
+    int junction;   /* segment is a junction's exit, not a roundabout's: no SEG_MQ_RP,
+                     * segment 8 (straight on) plain, as TomTom draws a turn */
 };
 
 /* The pop-up's countdown bar for the metres to the turn: all 8 segments lit
@@ -152,10 +154,11 @@ int cluster_test_inject(int offset, const char *song, const char *artist);
 /* Testing (nac-clustertest --picto): the 0x169 guidance signals with this
  * NUM_PICTO_PRECONS and the distance coded from meters, then the street name,
  * as the sender sends them; with bar >= 0 the zoom pop-up instead of the
- * street, with that many countdown segments lit. picto < 0 sends the "guidance
- * ended" values, the end of the pop-up and an empty name. Returns 0 when
- * setSignals accepted every call. */
-int cluster_test_nav(int offset, int picto, int meters, const char *street, int bar);
+ * street, with that many countdown segments lit, and with junction 1-15 drawn
+ * as TomTom draws a turn (that segment an arrow, straight on plain) instead of
+ * the fixed pictogram. picto < 0 sends the "guidance ended" values, the end of
+ * the pop-up and an empty name. Returns 0 when setSignals accepted every call. */
+int cluster_test_nav(int offset, int picto, int meters, const char *street, int bar, int junction);
 
 /* Why the last connection to SensorFramework or setSignals call failed: the
  * step (system bus, getSockAddress, the peer socket, setSignals) and the

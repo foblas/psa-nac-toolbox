@@ -43,7 +43,8 @@ static int g_sig_offset = 0;
 #define DISTANCE_UNKNOWN 0x1FFF
 #define ZOOM_DISTANCE_MAX 26      /* DISTANCE_CONS: PSA's table up to 2.4 km, as DISTANCE_PRECONS */
 #define ZOOM_DISTANCE_INVALID 0x1B
-#define SEGMENT_ARROW 0x02        /* SEG_ANGLE_n: 0 off, 1 basic, 2 arrow, 3 one way */
+#define SEGMENT_BASIC 0x01
+#define SEGMENT_ARROW 0x02       /* SEG_ANGLE_n: 0 off, 1 basic, 2 arrow, 3 one way */
 #define PREVIEW_METERS 1000
 #define APPROACH_METERS 400
 #define PREVIEW_MS 4000u
@@ -288,9 +289,10 @@ static void put_zoom(struct dbus_buffer *b, const struct cluster_state *s, int e
     put1(b, SIG_ZOOM_DISTANCE, end ? ZOOM_DISTANCE_INVALID : s->distance);
     for (int i = 0; i < 8; i++)  /* the countdown bar goes out from SEG_DEC_1 */
         put1(b, SIG_ZOOM_SEG_DEC_1 + i, !end && i >= 8 - s->bar);
-    for (int i = 1; i <= 15; i++)
-        put1(b, SIG_ZOOM_SEG_ANGLE_1 + i - 1, !end && i == s->segment ? SEGMENT_ARROW : 0);
-    put1(b, SIG_ZOOM_SEG_MQ_RP, !end && s->segment != 0);
+    for (int i = 1; i <= 15; i++)  /* a junction: the road straight on as a plain segment */
+        put1(b, SIG_ZOOM_SEG_ANGLE_1 + i - 1,
+             end ? 0 : i == s->segment ? SEGMENT_ARROW : s->junction && i == 8 ? SEGMENT_BASIC : 0);
+    put1(b, SIG_ZOOM_SEG_MQ_RP, !end && s->segment != 0 && !s->junction);
     /* A fixed pictogram for an ordinary turn, or an exit drawn from the
      * segments for a roundabout. */
     put1(b, SIG_ZOOM_PICTO, end || s->segment ? 0 : s->picto);
@@ -562,7 +564,7 @@ int cluster_test_inject(int offset, const char *song, const char *artist)
     return send_signals(&body);  /* connects first */
 }
 
-int cluster_test_nav(int offset, int picto, int meters, const char *street, int bar)
+int cluster_test_nav(int offset, int picto, int meters, const char *street, int bar, int junction)
 {
     g_sig_offset = offset;
     struct cluster_state s;
@@ -580,6 +582,10 @@ int cluster_test_nav(int offset, int picto, int meters, const char *street, int 
     } else if (bar >= 0) {
         s.zoom = 1;
         s.bar = bar > 8 ? 8 : bar;
+        if (junction > 0 && junction <= 15) {
+            s.segment = junction;
+            s.junction = 1;
+        }
         parts[1] = CLUSTER_ZOOM;
     }
     for (int i = 0; i < n; i++) {
