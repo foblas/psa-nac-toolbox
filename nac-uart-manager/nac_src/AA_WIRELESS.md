@@ -808,7 +808,10 @@ be pieced together live. One line per event, with date and uptime: each
 by the supervisor loop in 66) and the handshake's outcome (`rfcomm: done`),
 every hotspot try, and after a failed try `wifimgr`'s journal lines of that
 try (`  | ...`, its constant noise left out). `aawifi-helper.sh event TEXT`
-adds a line. Removing the app deletes it.
+adds a line. Removing the app deletes it. To read it without SSH: the
+manager's Task "Wireless Android Auto: event log" (the last lines, 100 by
+default, the rotated `.1` included, and the state now: session, daemon,
+hotspot mode, the client's network).
 
 ### Session froze when the phone left the hotspot (2026-12-04)
 

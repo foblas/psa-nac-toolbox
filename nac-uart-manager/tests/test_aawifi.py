@@ -526,3 +526,33 @@ def test_settings_are_read_from_the_nac():
     assert "loaded" in note
     values, note = load_settings_values(Runner("AW_NO_CONF\n"))
     assert values is None and "defaults" in note
+
+
+def test_parse_events_splits_the_log_from_the_state():
+    out = "2026-12-09 12:07:01 up 4148 daemon: the phone opened MIP\r\nline 2\r\nAW_STATE session=0 daemon=2903\r\n"
+    assert aw.parse_events(out) == ("2026-12-09 12:07:01 up 4148 daemon: the phone opened MIP\nline 2",
+                                    "session=0 daemon=2903")
+    assert aw.parse_events("AW_NO_EVENTS\nAW_STATE session= daemon=\n") == ("", "session= daemon=")
+
+
+@needs_sh
+def test_events_command_reads_the_rotated_log_first(tmp_path):
+    log = tmp_path / "events.log"
+    (tmp_path / "events.log.1").write_text("old 1\nold 2\n", newline="\n")
+    log.write_text("new 1\nnew 2\n", newline="\n")
+    cmd = aw.events_command(3).replace(aw.EVENTS, log.as_posix())
+    r = subprocess.run([SH, "-c", cmd], capture_output=True, text=True)
+    events, state = aw.parse_events(r.stdout)
+    assert events == "old 2\nnew 1\nnew 2" and state.startswith("session=")
+    assert aw.parse_events(subprocess.run([SH, "-c", aw.events_command(3).replace(
+        aw.EVENTS, (tmp_path / "none.log").as_posix())], capture_output=True, text=True).stdout)[0] == ""
+
+
+def test_events_task_is_read_only_and_listed():
+    from nac_manager.actions.aawifi import AawifiEvents
+    from nac_manager.models import Reversibility
+    from nac_manager.tasks import TASKS
+    from nac_manager.tui.task_navigation import TEXT as TASK_TEXT
+    assert AawifiEvents.reversibility is Reversibility.READ_ONLY
+    assert AawifiEvents(None).check(lines=0) == ["lines: 1 to 2000"]
+    assert any(t.id == "aawifi_events" for t in TASKS) and "aawifi_events" in TASK_TEXT

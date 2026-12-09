@@ -43,6 +43,7 @@ FAILED = f"{CUSTOM}/etc/aawifi.failed"
 DESCRIPTION = f"{CUSTOM}/share/aawifi/settings"
 STATE = "/tmp/nac-aawifi.state"
 LOG = "/tmp/nac-aawifi.log"
+SESSION = "/tmp/nac-aawifi.session"
 AANAV_LOG = "/tmp/nac-custom/65-aanav.log"
 START_LOG = "/tmp/nac-custom/66-aawifi.log"
 SPP = "/usr/lib/libbt-spp.so.1.0"
@@ -196,6 +197,28 @@ def apply_command(retry_failed: bool = True) -> str:
             f"sh {shell_quote(AANAV_START)} > {shell_quote(AANAV_LOG)} 2>&1; "
             f"sh {shell_quote(START)} > {shell_quote(START_LOG)} 2>&1; "
             "echo AW_APPLIED; " + status_command())
+
+
+def events_command(lines: int = 100) -> str:
+    """The last LINES lines of the event log (the rotated .1 first, so a fresh
+    rotation doesn't hide the lines just before it), the running state after
+    them. Read only."""
+    e = shell_quote(EVENTS)
+    n = max(1, min(int(lines), 2000))
+    return (f"if [ -f {e} ] || [ -f {e}.1 ]; then cat {e}.1 {e} 2>/dev/null | tail -n {n}; "
+            "else echo AW_NO_EVENTS; fi; "
+            f"echo AW_STATE session=$(cat {shell_quote(SESSION)} 2>/dev/null) "
+            "daemon=$(pidof nac-aawifi) "
+            "hotspot=$(iwconfig unifi1 2>/dev/null | grep -o 'Mode:[A-Za-z]*') "
+            "client=$(iwconfig unifi0 2>/dev/null | grep -o 'ESSID:\"[^\"]*\"')")
+
+
+def parse_events(out: str) -> tuple[str, str]:
+    """(the event lines, or "" when there is no log yet; the state line)"""
+    lines = out.replace("\r", "").splitlines()
+    state = next((ln[len("AW_STATE "):] for ln in lines if ln.startswith("AW_STATE ")), "")
+    events = [ln for ln in lines if not ln.startswith(("AW_STATE ", "AW_NO_EVENTS"))]
+    return "\n".join(events).strip("\n"), state
 
 
 def remove_command(keep_settings: bool = True) -> str:

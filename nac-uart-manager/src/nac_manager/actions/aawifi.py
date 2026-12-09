@@ -280,3 +280,42 @@ class RemoveAawifi(Action):
         journal.status = ActionStatus.VERIFIED
         journal.duration = time.time() - start
         return journal
+
+
+@register
+class AawifiEvents(Action):
+    id = "aawifi_events"
+    name = "Wireless Android Auto event log"
+    description = f"Show the last lines of {aw.EVENTS} and the current state (read only)"
+    category = "custom"
+    danger = DangerLevel.SAFE
+    reversibility = Reversibility.READ_ONLY
+    params = [ActionParam("lines", "How many of the last lines", type="int", required=False, default=100)]
+
+    def check(self, **kwargs: Any) -> list[str]:
+        try:
+            n = int(kwargs.get("lines", 100))
+        except (TypeError, ValueError):
+            return ["lines: a number"]
+        return [] if 1 <= n <= 2000 else ["lines: 1 to 2000"]
+
+    def plan(self, **kwargs: Any) -> ActionPlan:
+        n = int(kwargs.get("lines", 100))
+        return ActionPlan(nac_commands=[f"tail -n {n} {aw.EVENTS} (the rotated .1 first)"],
+                          description="Show the wireless Android Auto event log")
+
+    def apply(self, journal: JournalEntry, **kwargs: Any) -> JournalEntry:
+        start = time.time()
+        n = int(kwargs.get("lines", 100))
+        r = self._runner.run(aw.events_command(n), timeout=30.0)
+        if "AW_STATE" not in r.stdout:
+            return _fail(journal, start, f"Reading the event log failed: {r.stdout}")
+        events, state = aw.parse_events(r.stdout)
+        journal.after_state = {
+            "now": state,
+            "events": events + "\n" if events else "(no event log yet: wireless Android Auto hasn't run "
+                                                    "since it was installed, or it isn't installed)",
+        }
+        journal.status = ActionStatus.VERIFIED
+        journal.duration = time.time() - start
+        return journal

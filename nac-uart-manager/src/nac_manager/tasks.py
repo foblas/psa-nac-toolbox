@@ -511,6 +511,17 @@ TASKS: list[Task] = [
                         params=lambda v: {"keep_settings": v.get("keep_settings", True)})],
     ),
     Task(
+        id="aawifi_events",
+        name="Wireless Android Auto: event log",
+        category="Custom",
+        description=("Show what wireless Android Auto did: hotspot starts and their tries, sessions, "
+                     "the Bluetooth restarts, Wi-Fi chip resets and client reconnects, with the current "
+                     "state. Read only. The log is kept across reboots (64 KB, then one older file)."),
+        params=[ActionParam("lines", "How many of the last lines", type="int", required=False, default=100)],
+        steps=[TaskStep("aawifi_events", "Read the event log",
+                        params=lambda v: {"lines": v.get("lines", 100)})],
+    ),
+    Task(
         id="aafs_install",
         name="Android Auto full screen: install",
         category="Custom",

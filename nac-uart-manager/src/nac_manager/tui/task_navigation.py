@@ -10,7 +10,7 @@ UPDATE_TASK = "usbupdate_packages"
 APP_GROUPS = {
     "topswipe": ("topswipe_install", "topswipe_settings", "topswipe_remove"),
     "aanav": ("aanav_install", "aanav_settings", "aanav_remove"),
-    "aawifi": ("aawifi_install", "aawifi_settings", "aawifi_remove"),
+    "aawifi": ("aawifi_install", "aawifi_settings", "aawifi_events", "aawifi_remove"),
     "aafs": ("aafs_install", "aafs_settings", "aafs_remove"),
     "appserver": ("appserver_install", "appserver_elm327", "appserver_remove"),
     "usbupdate": ("usbupdate_install", "usbupdate_remove"),
@@ -48,6 +48,7 @@ TEXT = {
     "aanav_remove": TaskText("Remove Android Auto turns", "Remove the turn-by-turn add-on from the NAC.", "Remove app"),
     "aawifi_install": TaskText("Install Wireless Android Auto", "Install support for Android Auto over Wi-Fi.", "Install app"),
     "aawifi_settings": TaskText("Configure Wireless Android Auto", "Turn wireless mode on or off and change its connection settings.", "Save settings"),
+    "aawifi_events": TaskText("Wireless Android Auto event log", "See what wireless Android Auto did and why, without SSH.", "Show log"),
     "aawifi_remove": TaskText("Remove Wireless Android Auto", "Remove wireless Android Auto support from the NAC.", "Remove app"),
     "aafs_install": TaskText("Install Android Auto full screen", "Show Android Auto across the whole screen instead of a window.", "Install app"),
     "aafs_settings": TaskText("Configure Android Auto full screen", "Turn full screen on or off.", "Save settings"),
