@@ -467,6 +467,54 @@ destination); not all checked yet.
 
 Field 1.1 (meters) is left out when it is 0 (proto3 default).
 
+**Built (6cd873e): the hook reads 0x8006/0x8007** (`aanav/navpb.c`, tested
+with the bench payloads). It turns them into the same `turn` and `distance`
+lines as 0x8004/0x8005, so navigation.json, the pop-up and the 0x169 frame
+work at 1.6 unchanged. The maneuver type is mapped to the old event and side
+(keep left/right as a fork, counter-clockwise roundabouts as side 2, as 1.5
+sent them); the turn line also carries `maneuver` (the new type) and `lanes`.
+`lanes` is text: lanes left to right, `,` between lanes, `+` between a lane's
+directions, `*` after a recommended one, e.g. `4*,1`. The distance line adds
+`destMeters`, `destSeconds` and `eta`. There is no turn picture at 1.6
+(`imageLen` 0).
+
+### Lanes on the MATT: 0x229 ID_EXPORT_NAV_LANE (built 8f5f3cc, not yet seen)
+
+The NAC's own navigation sends lanes in 0x229 as a third message type, next
+to NOMRUE (street) and ZOOM (pop-up). Decoded from the firmware
+(`libAfwNavExport.so`, NavigationApp), not from a capture:
+
+- `NavLaneMsg` appends signals **919-942** in order: 919 TYPE_INFONAV
+  (`init()` sets 3, so the first byte's top two bits are 3), 920-927
+  LANE_GUID_1..8 (4 bits each, 1 = no lane), 928 CARREFOUR, 929
+  JUNCTION_VIEW, 930-937 SEG_DEC_1..8 (the bar), 938 DISTANCE_CONS (as the
+  zoom's), 939 PICTO_BIFURCATION, 940 FIN_CONSIGNE, 941 NOM_SORTIE and 942
+  PANNEAU (strings).
+- NavigationApp's lane type → LANE_GUID table gives **6 straight, 7 left,
+  8 right, 9 U-turn right, 10 U-turn left** for the lane to take, and
+  **11 straight, 12 left, 13 right, 14 U-turn left, 15 U-turn right** for the
+  others (the U-turn pairs are the least sure: the QML state names were
+  matched by their string order).
+- `CNavExportDisplayProxy::setLaneGuidance` takes at most 8 lanes and centres
+  them: N lanes go in slots (8-N)/2+1 onwards, the other slots stay 1.
+
+nac-appserver (`cluster_lanes`, `put_lane`): the lane's recommended
+direction, else its first one; slight and sharp count as left/right, unknown
+as straight; more than 8 lanes → the 8 around the recommended ones. The
+lanes go out **only while the pop-up (ZOOM) is open and the step has lanes**,
+in a setSignals call of their own right after the zoom, again when the lanes,
+distance or bar change, and end with every lane 1, FIN_CONSIGNE 0 and the
+distance invalid when the pop-up closes. CARREFOUR, JUNCTION_VIEW and
+PICTO_BIFURCATION go out as 0, the two strings empty.
+
+Bench, 2026-12-10 night: `nac-clustertest --picto 6 --meters 150 --bar 8
+--lanes "4*,4*,1,1"` → LANE_GUID `1 1 7 7 11 11 1 1`, setSignals accepted.
+**Not checked yet**: whether the MATT draws the lanes at all (alongside the
+zoom), and the frame on the bus (the bridge monitor received nothing that
+night). If nothing shows, things to try with nac-clustertest: lanes without
+`--bar`, other codes (e.g. all 6), and whether 0x229 with top bits 3 appears
+on the bus.
+
 ## In nac-appserver: GET navigation.json
 
 nac-appserver (`appserver/nav.c`) is the one reader of `/tmp/nac-aanav.sock`
