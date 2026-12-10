@@ -437,12 +437,12 @@ static void put_lane(struct dbus_buffer *b, const struct cluster_state *s, int e
     put1(b, SIG_LANE_TYPE, TYPE_INFONAV_LANE);
     for (int i = 0; i < CLUSTER_LANES; i++)
         put1(b, SIG_LANE_GUID_1 + i, end ? CLUSTER_LANE_NONE : s->lanes[i]);
-    put1(b, SIG_LANE_CARREFOUR, 0);
-    put1(b, SIG_LANE_JUNCTION_VIEW, 0);
+    put1(b, SIG_LANE_CARREFOUR, end ? 0 : s->lane_crossroad);
+    put1(b, SIG_LANE_JUNCTION_VIEW, end ? 0 : s->lane_view);
     for (int i = 0; i < 8; i++)  /* as the zoom's bar */
         put1(b, SIG_LANE_SEG_DEC_1 + i, !end && i >= 8 - s->bar);
     put1(b, SIG_LANE_DISTANCE, end ? ZOOM_DISTANCE_INVALID : s->distance);
-    put1(b, SIG_LANE_PICTO_BIFURCATION, 0);
+    put1(b, SIG_LANE_PICTO_BIFURCATION, end ? 0 : s->lane_picto);
     put1(b, SIG_LANE_FIN_CONSIGNE, end ? 0 : 1);
     put_signal(b, SIG_LANE_NOM_SORTIE, &none, 1);
     put_signal(b, SIG_LANE_PANNEAU, &none, 1);
@@ -710,6 +710,15 @@ int cluster_test_inject(int offset, const char *song, const char *artist)
     return send_signals(&body);  /* connects first */
 }
 
+static int g_test_crossroad, g_test_view, g_test_picto;
+
+void cluster_test_lane_view(int crossroad, int view, int picto)
+{
+    g_test_crossroad = crossroad;
+    g_test_view = view;
+    g_test_picto = picto;
+}
+
 int cluster_test_nav(int offset, int picto, int meters, const char *street, int bar, int junction,
                      const char *lanes)
 {
@@ -721,6 +730,11 @@ int cluster_test_nav(int offset, int picto, int meters, const char *street, int 
     s.distance = s.active ? cluster_distance_code(meters) : DISTANCE_UNKNOWN;
     s.street_len = cluster_street(s.active ? street : "", s.street);
     s.lane_count = cluster_lanes(lanes, s.lanes);
+    s.lane_crossroad = (unsigned char)(g_test_crossroad & 15);
+    s.lane_view = (unsigned char)(g_test_view & 15);
+    s.lane_picto = (unsigned char)(g_test_picto & 3);
+    if (!s.lane_count && (s.lane_view || s.lane_crossroad || s.lane_picto))
+        s.lane_count = 1;  /* the junction view without lanes */
     /* separate calls, as the sender makes them: the street, zoom or lanes go out only alone */
     int parts[4] = {CLUSTER_INFO, CLUSTER_STREET, 0, 0}, n = 2;
     if (!s.active) {
@@ -894,8 +908,11 @@ static void *sender_thread(void *arg)
         if (!want.active && !last_info.active && !last_detail.active && !lane_shown)
             continue;  /* not ours: leave the frames to the NAC's own navigation */
 
-        /* The lanes (Android Auto 1.6) go with the pop-up, in a call of their own */
-        int want_lane = want.zoom && want.lane_count > 0;
+        /* The lanes (Android Auto 1.6) would go with the pop-up, in a call of
+         * their own; held back (CLUSTER_SEND_LANES 0) until a TomTom capture
+         * shows the frame the MATT draws: ours turned the pop-up's picture
+         * blank (ANDROID_AUTO.md, "Lanes on the MATT") */
+        int want_lane = CLUSTER_SEND_LANES && want.zoom && want.lane_count > 0;
         int lane = want_lane ? !lane_shown || memcmp(want.lanes, last_lane.lanes, sizeof want.lanes) ||
                                    want.distance != last_lane.distance || want.bar != last_lane.bar
                              : lane_shown;

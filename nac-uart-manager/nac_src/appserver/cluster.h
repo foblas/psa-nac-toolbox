@@ -70,6 +70,11 @@ size_t cluster_street(const char *road, unsigned char *out);
  * Like the NAC, the lanes are centred in the 8 slots, the rest 1. */
 #define CLUSTER_LANES 8
 #define CLUSTER_LANE_NONE 1
+/* 1: the sender adds the lane message to the pop-up. 0 for now: the MATT
+ * showed the pop-up with a blank picture instead of lanes (bench, 2026-12-10) */
+#ifndef CLUSTER_SEND_LANES
+#define CLUSTER_SEND_LANES 0
+#endif
 
 /* The LANE_GUID codes for the hook's lanes text ("4*,1", nav.h), centred;
  * returns the number of lanes shown (at most 8; with more, the 8 around the
@@ -93,6 +98,9 @@ struct cluster_state {
     int lane_count; /* the turn's lanes (Android Auto 1.6), 0 for none; sent as
                      * ID_EXPORT_NAV_LANE while the pop-up is open */
     unsigned char lanes[CLUSTER_LANES];
+    /* the lane message's CARREFOUR, JUNCTION_VIEW (NavigationApp's junction
+     * type 0-9, its picture) and PICTO_BIFURCATION; 0 = none */
+    unsigned char lane_crossroad, lane_view, lane_picto;
 };
 
 /* The pop-up's countdown bar for the metres to the turn: all 8 segments lit
@@ -207,6 +215,9 @@ int cluster_test_inject(int offset, const char *song, const char *artist);
  * Returns 0 when setSignals accepted every call. */
 int cluster_test_nav(int offset, int picto, int meters, const char *street, int bar, int junction,
                      const char *lanes);
+/* For nac-clustertest: the lane message's CARREFOUR, JUNCTION_VIEW and
+ * PICTO_BIFURCATION in the next cluster_test_nav (0 = none) */
+void cluster_test_lane_view(int crossroad, int view, int picto);
 
 /* Why the last connection to SensorFramework or setSignals call failed: the
  * step (system bus, getSockAddress, the peer socket, setSignals) and the

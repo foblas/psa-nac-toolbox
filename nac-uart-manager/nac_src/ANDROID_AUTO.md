@@ -507,13 +507,35 @@ distance or bar change, and end with every lane 1, FIN_CONSIGNE 0 and the
 distance invalid when the pop-up closes. CARREFOUR, JUNCTION_VIEW and
 PICTO_BIFURCATION go out as 0, the two strings empty.
 
-Bench, 2026-12-10 night: `nac-clustertest --picto 6 --meters 150 --bar 8
---lanes "4*,4*,1,1"` → LANE_GUID `1 1 7 7 11 11 1 1`, setSignals accepted.
-**Not checked yet**: whether the MATT draws the lanes at all (alongside the
-zoom), and the frame on the bus (the bridge monitor received nothing that
-night). If nothing shows, things to try with nac-clustertest: lanes without
-`--bar`, other codes (e.g. all 6), and whether 0x229 with top bits 3 appears
-on the bus.
+**Bench, 2026-12-10: the MATT doesn't draw our lanes; the sender holds them
+back** (`CLUSTER_SEND_LANES` 0 in `cluster.h`, since the commit after
+36b71b4). With `LANES` on, a real route (Lockito + Maps) gave turns like
+`"maneuver":14,"lanes":"1,1,3*"`, and the sender's frame reached the bus as
+intended (bridge monitor, NAC side): `10 0A C0 11 BB 81 11 00` /
+`21 00 01 00 00` (type 3, slots 1 1 11 11 8 1 1 1). Hand tests with
+nac-clustertest, the owner watching the MATT:
+
+- lanes with the street name (no pop-up): nothing changes;
+- lanes with the pop-up: the usual pop-up, **with a blank picture**;
+- the same with JUNCTION_VIEW 1-9 (`--view`) and with CARREFOUR 1-9
+  (`--crossroad`): no change, still blank.
+
+What the NAC's own navigation shows for lanes is a different screen (owner's
+photo, TomTom): a motorway **junction view**, the road in perspective with
+the lanes and the exit arrow, a blue sign panel above it with the exit
+pictogram, the distance and the bar. In NavigationApp that is
+`CJunctionViewState::showJunctionView`: it sets, through
+`INavExportDisplay`, `setJunctionView(type)` (NLaneGuidanceCoding junction
+type 0-9 mapped 1:1; maneuver 5 forces 2, 7 forces 1),
+`setJunctionViewExitPictogram`, `setJunctionViewType(0)`,
+`setJunctionViewVisibility`, `setJunctionViewExitName`, the shield text and
+the lanes; `CNavExportFunctionJunctionView` writes them into NavLaneMsg (and
+`Nav2JVMsg`, the same signals in `0x0A9`, which SensorFramework rejects here
+and nothing on the bench acknowledges). Which value makes the MATT switch
+from the pop-up to that screen is still unknown. **Next:** capture 0x229
+during a TomTom route while the junction view shows (bridge monitor, NAC
+side, network Destination / Incoming), and send the same values by hand
+(`nac-clustertest ... --lanes L --view V --crossroad C --jpicto J`).
 
 ## In nac-appserver: GET navigation.json
 

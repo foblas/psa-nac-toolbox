@@ -1460,8 +1460,8 @@ def test_cluster_popup_sender():
 
 
 def test_cluster_lane_sender():
-    """Android Auto 1.6 lanes: ID_EXPORT_NAV_LANE (919-942) in its own call, with
-    the pop-up, after the zoom; ended (no lanes, FIN_CONSIGNE 0) when it closes"""
+    """Android Auto 1.6 lanes: held back (CLUSTER_SEND_LANES 0, the MATT drew a
+    blank picture): a turn with lanes gets its pop-up, but no ID_EXPORT_NAV_LANE"""
     with tempfile.TemporaryDirectory() as www:
         sock, conf, sink = (os.path.join(www, n) for n in ("aanav.sock", "aanav.conf", "sink"))
         with open(conf, "w") as f:
@@ -1470,47 +1470,17 @@ def test_cluster_lane_sender():
         try:
             check(wait_for(lambda: os.path.exists(sock)), "nav socket created")
             # as the hook sends a 1.6 turn: the bench's left turn with its two lanes
-            turn = {"type": "turn", "road": "Kőbányai út", "side": 1, "event": 4, "number": 0, "angle": 0,
-                    "imageLen": 0, "imageSeq": 0, "maneuver": 7, "lanes": "4*,1"}
+            turn = {"type": "turn", "road": "Kőbányai út", "side": 1, "event": 4, "number": 0,
+                    "angle": 0, "imageLen": 0, "imageSeq": 0, "maneuver": 7, "lanes": "4*,1"}
             dist = {"type": "distance", "meters": 1001, "seconds": 60, "display": 1000000, "unit": 2,
                     "destMeters": 184497, "destSeconds": 6592, "eta": "3:09"}
 
-            def lanes():
-                return [call for call in sink_calls(sink) if call.get("919") == "03"]
-
-            nav_send(sock, turn)
-            nav_send(sock, dict(dist, meters=1001))
-            check(wait_for(lambda: len(sink_calls(sink)) >= 2), "base guidance sent")
-            check(lanes() == [], "no pop-up: no lanes")
-
             nav_send(sock, turn)
             nav_send(sock, dict(dist, meters=300))
-            check(wait_for(lambda: len(lanes()) == 1), "pop-up: the lanes")
-            calls = sink_calls(sink)
-            lane = (lanes() + [{}])[0]
-            i = calls.index(lane) if lane in calls else -1
-            check(i > 0 and calls[i - 1].get("946") == "01", "the lanes right after the zoom")
-            check(set(lane) == {str(919 + k) for k in range(24)}, f"the lanes alone, all 24 signals: {lane}")
-            check([lane.get(str(920 + k)) for k in range(8)] == ["01", "01", "01", "07", "0b", "01", "01", "01"],
-                  f"left to take (7), straight (11), centred: {lane}")
-            check(lane.get("940") == "01" and lane.get("938") == "0e" and lane.get("941") == "00",
-                  f"FIN_CONSIGNE 1, the zoom's distance (300 m), no exit name: {lane}")
-
-            # the lanes change (the phone adds one): sent again
-            nav_send(sock, dict(turn, lanes="4*,4*,1"))
-            check(wait_for(lambda: len(lanes()) == 2), "new lanes sent")
-            check([(lanes() + [{}] * 2)[1].get(str(920 + k)) for k in range(8)] ==
-                  ["01", "01", "07", "07", "0b", "01", "01", "01"], f"three lanes: {lanes()[-1:]}")
-
-            # past the turn, the next one has no lanes: the pop-up closes, the lanes end
-            nav_send(sock, dict(turn, road="Mongol u.", side=2, maneuver=8, lanes=""))
-            nav_send(sock, dict(dist, meters=1500))
-            check(wait_for(lambda: len(lanes()) == 3), "lanes ended")
-            end = (lanes() + [{}] * 3)[2]
-            check([end.get(str(920 + k)) for k in range(8)] == ["01"] * 8 and end.get("940") == "00" and
-                  end.get("938") == "1b", f"the end: no lanes, FIN_CONSIGNE 0, distance invalid: {end}")
+            check(wait_for(lambda: any(call.get("946") == "01" for call in sink_calls(sink))),
+                  "a 1.6 turn with lanes: the pop-up")
             time.sleep(1.5)
-            check(len(lanes()) == 3, "after the end: no more lanes")
+            check(not any("919" in call for call in sink_calls(sink)), "no lane message")
         finally:
             p.terminate()
             p.wait(5)
