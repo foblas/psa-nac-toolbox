@@ -200,6 +200,14 @@ def test_boot_script(tmp_path):
     nac.run()
     assert "Environment=NAC_AANAV_IMAGE=1" in nac.dropin.read_text() and nac.restarts() == 1
 
+    # LANES=1 (the experiment): passed to the hook, one restart each way
+    nac.conf.write_text("ENABLED=1\nSTART=1\nLANES=1\n")
+    nac.run()
+    assert "Environment=NAC_AANAV_LANES=1" in nac.dropin.read_text() and nac.restarts() == 1
+    nac.conf.write_text("ENABLED=1\nSTART=1\n")
+    nac.run()
+    assert "NAC_AANAV_LANES" not in nac.dropin.read_text() and nac.restarts() == 1
+
     # ENABLED=0: drop-in removed, one restart, not hooked; again: nothing
     nac.conf.write_text("ENABLED=0   # off\n")
     r = nac.run()
@@ -323,7 +331,7 @@ def test_settings_are_read_from_the_nac():
     values, note = load_settings_values(Runner("AN_CONF\nENABLED=0\nSTART=1\nCLUSTER=1\nCLUSTER_OFFSET=15\n"
                                                "STREET_MAP=0\nMAP=ő>ö\n"))
     assert values == {"enabled": False, "start": True, "turn_image": True, "cluster": True, "cluster_offset": 15,
-                      "street_map": False, "map": "ő>ö"}
+                      "street_map": False, "lanes": False, "map": "ő>ö"}
     assert "loaded" in note
     values, note = load_settings_values(Runner("AN_NO_CONF\n"))
     assert values is None and "defaults" in note
