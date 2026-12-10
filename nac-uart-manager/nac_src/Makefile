@@ -109,10 +109,10 @@ $(OUT)/stub/libpthread.so.0: aanav/lib_stub.c | $(OUT)
 	mkdir -p $(OUT)/stub
 	$(CC) $(ARCH_FLAGS) -O2 -shared -fPIC -nostdlib -fno-builtin -w -DSTUB_LIBPTHREAD -Wl,-soname,libpthread.so.0 -o $@ $<
 
-$(OUT)/libnac-aanav.so: aanav/aanav.c $(AANAV_STUBS) | $(OUT)
+$(OUT)/libnac-aanav.so: aanav/aanav.c aanav/navpb.c aanav/navpb.h $(AANAV_STUBS) | $(OUT)
 	$(CC) $(CFLAGS) $(ARCH_FLAGS) -DVERSION=\"$(VERSION)\" -fPIC -shared -fno-stack-protector \
 	  -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -U_TIME_BITS -U_FILE_OFFSET_BITS -nostdlib \
-	  -o $@ aanav/aanav.c -L$(OUT)/stub -l:libc.so.6 -l:libdl.so.2 -l:libpthread.so.0 -lgcc \
+	  -o $@ aanav/aanav.c aanav/navpb.c -L$(OUT)/stub -l:libc.so.6 -l:libdl.so.2 -l:libpthread.so.0 -lgcc \
 	  -Wl,-soname,libnac-aanav.so -Wl,--hash-style=sysv -Wl,-z,now -Wl,-z,defs
 	$(STRIP) --strip-unneeded $@
 
@@ -161,6 +161,9 @@ $(OUT)/vucspy-host: vucspy/vucspy.c | $(OUT)
 $(OUT)/aanavmon-host: aanav/aanavmon.c | $(OUT)
 	$(HOSTCC) $(CFLAGS) -o $@ $<
 
+$(OUT)/test_navpb: aanav/test_navpb.c aanav/navpb.c aanav/navpb.h | $(OUT)
+	$(HOSTCC) $(CFLAGS) -o $@ aanav/test_navpb.c aanav/navpb.c
+
 $(OUT)/test_urlpsa: urlpsa/test_urlpsa.c urlpsa/parse.c $(URLPSA_HDR) | $(OUT)
 	$(HOSTCC) $(CFLAGS) -o $@ urlpsa/test_urlpsa.c urlpsa/parse.c
 
@@ -174,7 +177,7 @@ $(OUT)/test_cluster: appserver/test_cluster.c appserver/cluster.c appserver/nav.
 $(OUT)/test_media: appserver/test_media.c appserver/media.c appserver/hash.c dbusmon/wire.c appserver/media.h dbusmon/wire.h | $(OUT)
 	$(HOSTCC) $(CFLAGS) -pthread -o $@ appserver/test_media.c appserver/media.c appserver/hash.c dbusmon/wire.c
 
-test: $(OUT)/test_topswipe $(OUT)/test_deflate $(OUT)/liveview-host $(OUT)/appserver-host $(OUT)/vucspy-host $(OUT)/aanavmon-host $(OUT)/test_urlpsa $(OUT)/test_elm327 $(OUT)/test_cluster $(OUT)/test_media
+test: $(OUT)/test_topswipe $(OUT)/test_deflate $(OUT)/liveview-host $(OUT)/appserver-host $(OUT)/vucspy-host $(OUT)/aanavmon-host $(OUT)/test_urlpsa $(OUT)/test_elm327 $(OUT)/test_cluster $(OUT)/test_media $(OUT)/test_navpb
 	$(OUT)/test_topswipe
 	python3 liveview/test_liveview.py $(OUT)
 	python3 appserver/test_appserver.py $(OUT)
@@ -182,6 +185,7 @@ test: $(OUT)/test_topswipe $(OUT)/test_deflate $(OUT)/liveview-host $(OUT)/appse
 	$(OUT)/test_elm327
 	$(OUT)/test_cluster
 	$(OUT)/test_media
+	$(OUT)/test_navpb
 
 clean:
 	rm -rf $(OUT)

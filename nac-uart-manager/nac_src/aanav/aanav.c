@@ -24,8 +24,10 @@
  *     phone reads it at its next connect and then sends a PNG with every turn
  *     (the enums too); the latest is kept in IMAGE_PATH.
  *  6. with NAC_AANAV_LANES=1 (an experiment, off by default), reports protocol
- *     1.6 instead of 1.5 and logs every navigation message, so the phone may
- *     send lane guidance (see "lanes" below).
+ *     1.6 instead of 1.5, so the phone sends lane guidance; it then sends its
+ *     turns as 0x8006/0x8007 only, which this library decodes (navpb.c) into
+ *     the same turn and distance objects, with the lanes added (see "lanes"
+ *     below). Every navigation message is also logged raw.
  *
  * It changes nothing else: every other call goes to the real functions. It is
  * a no-op in any process other than the projection service, and when
@@ -47,6 +49,8 @@
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "navpb.h"
 
 #ifndef VERSION
 #define VERSION "dev"
@@ -313,8 +317,8 @@ static int my_setcallbacks(void *self, void *a1, void *table, void *c)
  *  - the version request's minor (the "mov r2, #5" in its two builders) is
  *    patched to LANES_MINOR;
  *  - the endpoint's dispatch (a vtable slot) goes through ours, which logs
- *    every navigation message to RAW_LOG_PATH, keeps 0x8006/0x8007 for us
- *    and passes everything else on.
+ *    every navigation message to RAW_LOG_PATH, decodes 0x8006/0x8007 itself
+ *    (Cinemo would drop them) and passes everything else on.
  * Every address is checked against the expected bytes first: with any other
  * build of the library nothing is patched. */
 #define NME_AA_LIB "libNmeAndroidAuto.so"
@@ -378,6 +382,36 @@ static void raw_log(unsigned type, const unsigned char *p, int len)
     pthread_mutex_unlock(&g_lock);
 }
 
+/* At 1.6 the phone sends no 0x8004/0x8005 any more (bench, 2026-12-10): the
+ * same "turn" and "distance" objects come from 0x8006/0x8007 instead, with
+ * the event and side 0x8004 would have had, plus the 1.6 maneuver and lanes
+ * (navpb.h), and the destination's distance and arrival time. */
+static void on_notification(const unsigned char *p, int len)
+{
+    struct navpb_step s;
+    char esc[2 * NAVPB_ROAD_MAX];
+    int event, side;
+    if (!navpb_notification(p, len, &s))
+        return;
+    navpb_old_event(s.maneuver, &event, &side);
+    json_escape(esc, sizeof esc, s.road);
+    emit("turn", "\"road\":\"%s\",\"side\":%d,\"event\":%d,\"number\":%d,\"angle\":%d,\"imageLen\":0,"
+         "\"imageSeq\":%d,\"maneuver\":%d,\"lanes\":\"%s\"",
+         esc, side, event, s.number, s.angle, g_image_seq, s.maneuver, s.lanes);
+}
+
+static void on_step_distance(const unsigned char *p, int len)
+{
+    struct navpb_distance d;
+    char eta[2 * NAVPB_TEXT_MAX];
+    if (!navpb_distance(p, len, &d))
+        return;
+    json_escape(eta, sizeof eta, d.eta);
+    emit("distance", "\"meters\":%d,\"seconds\":%d,\"display\":%d,\"unit\":%d,\"destMeters\":%d,"
+         "\"destSeconds\":%d,\"eta\":\"%s\"",
+         d.meters, d.seconds, d.display_e3, d.unit, d.dest_meters, d.dest_seconds, eta);
+}
+
 /* The endpoint's dispatch: msg+4 points to a buffer of {data, ?, offset, length};
  * the payload starts 2 bytes after offset (the message type) */
 static int my_dispatch(void *self, void *a1, unsigned type, void *msg)
@@ -396,8 +430,14 @@ static int my_dispatch(void *self, void *a1, unsigned type, void *msg)
         }
     }
     raw_log(type, payload, len);
-    if (type == 0x8006 || type == 0x8007)
-        return 0;  /* Cinemo 1.5 doesn't know them: they are ours (decoded later) */
+    if (type == 0x8006) {  /* Cinemo 1.5 doesn't know them: they are ours */
+        on_notification(payload, len);
+        return 0;
+    }
+    if (type == 0x8007) {
+        on_step_distance(payload, len);
+        return 0;
+    }
     return g_real_dispatch(self, a1, type, msg);
 }
 
