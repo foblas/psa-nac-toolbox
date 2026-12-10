@@ -401,6 +401,24 @@ Risks: the phone may also change other channels at 1.6+, which Cinemo's 1.5
 code can't follow (the link could fail; the switch then has to stay off), and
 Maps may send no lanes even then.
 
+**Built: `LANES` in `etc/aanav.conf`** (off by default; on the NAC settings
+page as "Experiment: ask the phone for lane guidance", and in the manager's
+settings Task). With it on, `libnac-aanav.so` patches the version and wraps
+the dispatch as above (after checking the expected bytes), and writes every
+navigation message to `/tmp/nac-aanav-raw.log` as `{"t","msg","len","hex"}`
+(0x8004 without its hex, it carries the picture). It keeps 0x8006/0x8007 from
+Cinemo and passes the rest on. Takes effect at the next phone connect (the
+start script restarts the Android Auto service when the switch changes).
+
+First bench run (2026-12-10, wireless Android Auto, Android 13 phone): the
+hook logged `lanes: version 1.6`, the phone connected and projected as
+usual, and its log lists the car as `Peugeot,...,1.6,...,NAC WAVE 4.1`: the
+reported version is what the phone keeps as CarInfo, so the "PDK >= 1.6"
+gate above is very likely this. The first message logged was 0x8003
+(NavigationState) `08 02`: inactive, no route yet. Not seen yet: whether a
+route brings 0x8006 with lanes, and whether 0x8004/0x8005 (the turn feed the
+MATT pop-up uses) still come at 1.6.
+
 ## In nac-appserver: GET navigation.json
 
 nac-appserver (`appserver/nav.c`) is the one reader of `/tmp/nac-aanav.sock`
