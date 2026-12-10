@@ -415,9 +415,14 @@ hook logged `lanes: version 1.6`, the phone connected and projected as
 usual, and its log lists the car as `Peugeot,...,1.6,...,NAC WAVE 4.1`: the
 reported version is what the phone keeps as CarInfo, so the "PDK >= 1.6"
 gate above is very likely this. The first message logged was 0x8003
-(NavigationState) `08 02`: inactive, no route yet. Not seen yet: whether a
-route brings 0x8006 with lanes, and whether 0x8004/0x8005 (the turn feed the
-MATT pop-up uses) still come at 1.6.
+(NavigationState) `08 02`: inactive, no route yet. **But the NAC never showed the
+projection**: it stayed at "Android Auto Connecting", and 80 s after the
+phone started projecting it gave up (`SocketTimeoutException: Read timed out`,
+`FRAMER_READ_IO_EXCEPTION_TIMEOUT`, `PROJECTION_END_BY_DISCONNECT_WIFI`): the
+NAC stopped answering. So at 1.6 the phone does something Cinemo's 1.5 code
+can't follow. `LANES` was switched off again on the bench. Next step, if
+pursued: the NAC's DLT log of a 1.6 connect (which channel stalls), and the
+hook logging every channel's messages, not only navigation.
 
 ## In nac-appserver: GET navigation.json
 
