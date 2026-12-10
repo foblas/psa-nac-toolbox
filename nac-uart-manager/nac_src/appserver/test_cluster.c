@@ -276,6 +276,46 @@ int main(void)
           strstr(got, "cc030000000000000100000000") && strstr(got, "ce030000000000000100000000"),
           "the end: FIN_CONSIGNE 0, distance invalid, no roundabout, no name: %s", got);
 
+    /* lanes (Android Auto 1.6): codes, centred in the 8 slots */
+    unsigned char ln[CLUSTER_LANES];
+    CHECK(cluster_lanes("", ln) == 0 && !memcmp(ln, "\1\1\1\1\1\1\1\1", 8), "no lanes: all 1");
+    CHECK(cluster_lanes(NULL, ln) == 0, "NULL: none");
+    CHECK(cluster_lanes("4*,1", ln) == 2 && !memcmp(ln, "\1\1\1\7\x0b\1\1\1", 8),
+          "the bench's left turn: take left (7), straight (11), in slots 4-5: %u %u %u %u", ln[2], ln[3], ln[4], ln[5]);
+    CHECK(cluster_lanes("1,1,5*", ln) == 3 && !memcmp(ln, "\1\1\x0b\x0b\x08\1\1\1", 8), "3 lanes from slot 3");
+    CHECK(cluster_lanes("1+5*,1", ln) == 2 && ln[3] == 8 && ln[4] == 11, "a lane's recommended direction wins");
+    CHECK(cluster_lanes("2,3,6*,7,8,9*,0", ln) == 7 && ln[0] == 12 && ln[1] == 13 && ln[2] == 7 &&
+          ln[3] == 13 && ln[4] == 14 && ln[5] == 9 && ln[6] == 11 && ln[7] == 1,
+          "slight/sharp as left/right, U-turns, unknown as straight");
+    CHECK(cluster_lanes("1,1,1,1,1,1,1,1", ln) == 8 && !memcmp(ln, "\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b", 8), "8 lanes");
+    CHECK(cluster_lanes("4,4,4,4,4,1,1,1,1,5*,5", ln) == 8 && ln[6] == 8 && ln[0] == 12,
+          "11 lanes: the 8 around the one to take (%u..%u)", ln[0], ln[7]);
+
+    struct nav_state ln_nav = {.active = 1, .event = 4, .side = 1, .meters = 100};
+    strcpy(ln_nav.lanes, "4*,1");
+    cluster_state_from(&ln_nav, &st);
+    CHECK(st.lane_count == 2 && st.lanes[3] == 7, "the state carries the lanes");
+    st.bar = 6;
+    cluster_body(&st, CLUSTER_LANE, &body);
+    hex(&body, got);
+    {
+        /* 919 type 3, 920-927 lanes, 928/929 0, 930-937 bar, 938 distance, 939 0, 940 FIN_CONSIGNE 1 */
+        unsigned char want_lane[22] = {3, 1, 1, 1, 7, 11, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 10, 0, 1};
+        for (int i = 0; i < 22; i++) {
+            char sig[40];
+            sprintf(sig, "%02x%02x00000000000001000000%02x", (919 + i) & 0xff, (919 + i) >> 8, want_lane[i]);
+            CHECK(strstr(got, sig), "lane signal %d = %d", 919 + i, want_lane[i]);
+        }
+        CHECK(strstr(got, "ad030000000000000100000000") && strstr(got, "ae030000000000000100000000"),
+              "NOM_SORTIE and PANNEAU empty: %s", got);
+        CHECK(!strstr(got, "b2030000") && !strstr(got, "5a000000"), "the lanes alone");
+    }
+    cluster_body(&st, CLUSTER_LANE_END, &body);
+    hex(&body, got);
+    CHECK(strstr(got, "9b030000000000000100000001") && strstr(got, "ac030000000000000100000000") &&
+          strstr(got, "aa03000000000000010000001b") && strstr(got, "a2030000000000000100000000"),
+          "the lanes' end: no lanes, FIN_CONSIGNE 0, distance invalid, bar off: %s", got);
+
     /* the setting */
     const char *conf = "/tmp/test_cluster.conf";
     FILE *f = fopen(conf, "w");

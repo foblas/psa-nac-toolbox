@@ -214,8 +214,11 @@ void nav_snapshot(struct nav_state *s, uint32_t now)
     s->distance_for_turn = distance_fresh && (int32_t)(distance.ms - turn.ms) >= 0;
     s->meters_ms = distance_fresh ? distance.ms : 0;
     s->road[0] = 0;
-    if (turn.set)
+    s->lanes[0] = 0;
+    if (turn.set) {
         json_str(turn.json, "road", s->road, sizeof s->road);
+        json_str(turn.json, "lanes", s->lanes, sizeof s->lanes);
+    }
     pthread_mutex_unlock(&lock);
 }
 

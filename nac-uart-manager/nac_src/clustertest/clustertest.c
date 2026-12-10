@@ -7,14 +7,19 @@
  *
  *   nac-clustertest --offset N --text "Title" [--artist "Artist"]
  *   nac-clustertest --offset N --picto P --meters M [--street "Name"] [--bar B]
+ *                   [--junction S] [--lanes L]
  *
  * The second form sends a next turn instead, as the Android Auto sender does
  * (0x169 with pictogram P and the distance, then the street name in 0x229);
  * --bar B shows the zoom pop-up instead of the street, with B of its 8
  * countdown segments lit; --junction S (1-15) draws it from the segments as
  * TomTom does (S an arrow, 4 right, 12 left; straight on plain) instead of
- * the fixed pictogram. --picto -1 sends "guidance ended". For trying what the MATT shows, e.g. a
- * far turn. Don't use it while Android Auto guides (the sender would
+ * the fixed pictogram. --lanes L adds the lane message (0x229
+ * ID_EXPORT_NAV_LANE) after it, L as the hook writes lanes: left to right,
+ * ','-separated, each lane's direction a LaneShape (1 straight, 4 left,
+ * 5 right, 8/9 U-turn left/right, ...) with '*' on the lanes to take, e.g.
+ * --lanes "4*,4*,1,1". --picto -1 sends "guidance ended" (and ends the lanes).
+ * For trying what the MATT shows, e.g. a far turn. Don't use it while Android Auto guides (the sender would
  * overwrite it at the next change).
  *
  * offset: added to the media base (1069) and the text ID (1078). 0 for the
@@ -39,14 +44,15 @@
 static void usage(const char *prog)
 {
     fprintf(stderr, "usage: %s --offset N --text \"title\" [--artist \"artist\"]\n"
-                    "       %s --offset N --picto P --meters M [--street \"name\"] [--bar 0-8]   (P -1: guidance ended)\n",
+                    "       %s --offset N --picto P --meters M [--street \"name\"] [--bar 0-8]\n"
+                    "                 [--junction 1-15] [--lanes \"4*,1\"]   (P -1: guidance ended)\n",
             prog, prog);
 }
 
 int main(int argc, char **argv)
 {
     int offset = 0, picto = -2, meters = -1, bar = -1, junction = 0;
-    const char *text = NULL, *artist = "", *street = "";
+    const char *text = NULL, *artist = "", *street = "", *lanes = "";
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--offset") && i + 1 < argc)
             offset = atoi(argv[++i]);
@@ -64,13 +70,15 @@ int main(int argc, char **argv)
             junction = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--street") && i + 1 < argc)
             street = argv[++i];
+        else if (!strcmp(argv[i], "--lanes") && i + 1 < argc)
+            lanes = argv[++i];
         else {
             usage(argv[0]);
             return 2;
         }
     }
     if (picto >= -1 && !text) {
-        int rc = cluster_test_nav(offset, picto, meters, street, bar, junction);
+        int rc = cluster_test_nav(offset, picto, meters, street, bar, junction, lanes);
         if (picto < 0) {
             printf("nac-clustertest: guidance ended");
         } else {
@@ -80,6 +88,13 @@ int main(int argc, char **argv)
                 printf(", pop-up with %d bar segments", bar);
             if (bar >= 0 && junction > 0)
                 printf(", drawn as a junction, exit segment %d", junction);
+            unsigned char codes[CLUSTER_LANES];
+            if (cluster_lanes(lanes, codes)) {
+                printf(", lanes \"%s\" (LANE_GUID", lanes);
+                for (int i = 0; i < CLUSTER_LANES; i++)
+                    printf(" %u", codes[i]);
+                printf(")");
+            }
         }
         printf(" -> setSignals %s%s%s\n", rc == 0 ? "ACCEPTED" : "FAILED", rc == 0 ? "" : ": ",
                rc == 0 ? "" : cluster_last_error());

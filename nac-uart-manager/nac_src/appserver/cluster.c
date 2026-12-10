@@ -21,6 +21,10 @@ enum {
     SIG_ZOOM_TYPE = 946, SIG_ZOOM_FIN_CONSIGNE, SIG_ZOOM_DISTANCE, SIG_ZOOM_SEG_DEC_1,
     SIG_ZOOM_SEG_ANGLE_1 = SIG_ZOOM_SEG_DEC_1 + 8, SIG_ZOOM_SEG_MQ_RP = SIG_ZOOM_SEG_ANGLE_1 + 15,
     SIG_ZOOM_PICTO, SIG_ZOOM_NOM,
+    /* ID_EXPORT_NAV_LANE (0x229): NavLaneMsg's 24 signals, in order */
+    SIG_LANE_TYPE = 919, SIG_LANE_GUID_1 = 920, SIG_LANE_CARREFOUR = 928, SIG_LANE_JUNCTION_VIEW,
+    SIG_LANE_SEG_DEC_1, SIG_LANE_DISTANCE = SIG_LANE_SEG_DEC_1 + 8, SIG_LANE_PICTO_BIFURCATION,
+    SIG_LANE_FIN_CONSIGNE, SIG_LANE_NOM_SORTIE, SIG_LANE_PANNEAU,
     /* 0x328's media layout, as ExportController's tables give it (frame type 2) */
     SIG_AUDIO_MEDIA_TYPE_SOURCE = 1069, SIG_AUDIO_MEDIA_TYPE, SIG_AUDIO_MEDIA_MUTE, SIG_AUDIO_MEDIA_TEXT = 1078,
 };
@@ -40,6 +44,7 @@ static int g_sig_offset = 0;
 #define AUDIO_TYPE_MEDIA 2
 #define TYPE_INFONAV_ZOOM 0x01    /* "export Z2 combine" */
 #define TYPE_INFONAV_STREET 0x02  /* "nom rue en cours" */
+#define TYPE_INFONAV_LANE 0x03    /* NavLaneMsg::init's value */
 #define DISTANCE_UNKNOWN 0x1FFF
 #define ZOOM_DISTANCE_MAX 26      /* DISTANCE_CONS: PSA's table up to 2.4 km, as DISTANCE_PRECONS */
 #define ZOOM_DISTANCE_INVALID 0x1B
@@ -133,11 +138,69 @@ size_t cluster_street(const char *road, unsigned char *out)
     return n + 1;
 }
 
+/* LANE_GUID codes for a lane's direction (LaneShape): the lane to take, other lanes */
+static unsigned lane_code(int shape, int recommended)
+{
+    enum { STRAIGHT, LEFT, RIGHT, U_LEFT, U_RIGHT };
+    static const unsigned take[] = {6, 7, 8, 10, 9}, other[] = {11, 12, 13, 14, 15};
+    int kind = shape == 8 ? U_LEFT : shape == 9 ? U_RIGHT
+             : shape == 2 || shape == 4 || shape == 6 ? LEFT
+             : shape == 3 || shape == 5 || shape == 7 ? RIGHT : STRAIGHT;  /* 1, 0 unknown */
+    return recommended ? take[kind] : other[kind];
+}
+
+int cluster_lanes(const char *lanes, unsigned char out[CLUSTER_LANES])
+{
+    enum { MAX = 32 };
+    unsigned char code[MAX];
+    int n = 0, first_rec = -1, last_rec = -1;
+    memset(out, CLUSTER_LANE_NONE, CLUSTER_LANES);
+    for (const char *p = lanes ? lanes : ""; *p && n < MAX;) {
+        /* one lane: the first recommended direction, else the first one */
+        int shape = -1, recommended = 0;
+        for (; *p && *p != ','; p++) {
+            if (*p < '0' || *p > '9')
+                continue;
+            int r = p[1] == '*';
+            if (shape < 0 || (r && !recommended)) {
+                shape = *p - '0';
+                recommended = r;
+            }
+        }
+        if (*p == ',')
+            p++;
+        if (shape < 0)
+            shape = 0;
+        code[n] = (unsigned char)lane_code(shape, recommended);
+        if (recommended) {
+            if (first_rec < 0)
+                first_rec = n;
+            last_rec = n;
+        }
+        n++;
+    }
+    int start = 0, shown = n;
+    if (n > CLUSTER_LANES) {  /* the 8 around the lanes to take */
+        start = first_rec < 0 ? 0 : (first_rec + last_rec + 1) / 2 - CLUSTER_LANES / 2;
+        if (start > n - CLUSTER_LANES)
+            start = n - CLUSTER_LANES;
+        if (start < 0)
+            start = 0;
+        shown = CLUSTER_LANES;
+    }
+    int offset = (CLUSTER_LANES - shown) / 2;  /* centred, as NavigationApp does */
+    for (int i = 0; i < shown; i++)
+        out[offset + i] = code[start + i];
+    return shown;
+}
+
 void cluster_state_from(const struct nav_state *nav, struct cluster_state *out)
 {
     memset(out, 0, sizeof *out);
     out->active = nav->active;
+    memset(out->lanes, CLUSTER_LANE_NONE, sizeof out->lanes);
     if (nav->active) {
+        out->lane_count = cluster_lanes(nav->lanes, out->lanes);
         out->picto = cluster_picto(nav->event, nav->side);
         out->distance = cluster_distance_code(nav->meters);
         out->street_len = cluster_street(nav->road, out->street);
@@ -365,6 +428,26 @@ static void put_zoom(struct dbus_buffer *b, const struct cluster_state *s, int e
     }
 }
 
+/* NavLaneMsg's signals: the lanes with the pop-up's distance and bar; no
+ * crossroad, junction view, fork pictogram, exit or sign (their "none", as
+ * NavLaneMsg::init sets them). end: no lanes, FIN_CONSIGNE 0. */
+static void put_lane(struct dbus_buffer *b, const struct cluster_state *s, int end)
+{
+    unsigned char none = 0;
+    put1(b, SIG_LANE_TYPE, TYPE_INFONAV_LANE);
+    for (int i = 0; i < CLUSTER_LANES; i++)
+        put1(b, SIG_LANE_GUID_1 + i, end ? CLUSTER_LANE_NONE : s->lanes[i]);
+    put1(b, SIG_LANE_CARREFOUR, 0);
+    put1(b, SIG_LANE_JUNCTION_VIEW, 0);
+    for (int i = 0; i < 8; i++)  /* as the zoom's bar */
+        put1(b, SIG_LANE_SEG_DEC_1 + i, !end && i >= 8 - s->bar);
+    put1(b, SIG_LANE_DISTANCE, end ? ZOOM_DISTANCE_INVALID : s->distance);
+    put1(b, SIG_LANE_PICTO_BIFURCATION, 0);
+    put1(b, SIG_LANE_FIN_CONSIGNE, end ? 0 : 1);
+    put_signal(b, SIG_LANE_NOM_SORTIE, &none, 1);
+    put_signal(b, SIG_LANE_PANNEAU, &none, 1);
+}
+
 void cluster_body(const struct cluster_state *s, int parts, struct dbus_buffer *body)
 {
     memset(body, 0, sizeof *body);
@@ -392,6 +475,8 @@ void cluster_body(const struct cluster_state *s, int parts, struct dbus_buffer *
     }
     if (parts & (CLUSTER_ZOOM | CLUSTER_ZOOM_END))
         put_zoom(body, s, !(parts & CLUSTER_ZOOM));
+    if (parts & (CLUSTER_LANE | CLUSTER_LANE_END))
+        put_lane(body, s, !(parts & CLUSTER_LANE));
     dbus_set_u32(body, 0, (uint32_t)(body->size - start));
 }
 
@@ -625,7 +710,8 @@ int cluster_test_inject(int offset, const char *song, const char *artist)
     return send_signals(&body);  /* connects first */
 }
 
-int cluster_test_nav(int offset, int picto, int meters, const char *street, int bar, int junction)
+int cluster_test_nav(int offset, int picto, int meters, const char *street, int bar, int junction,
+                     const char *lanes)
 {
     g_sig_offset = offset;
     struct cluster_state s;
@@ -634,12 +720,14 @@ int cluster_test_nav(int offset, int picto, int meters, const char *street, int 
     s.picto = picto >= 0 ? picto : 0;
     s.distance = s.active ? cluster_distance_code(meters) : DISTANCE_UNKNOWN;
     s.street_len = cluster_street(s.active ? street : "", s.street);
-    /* separate calls, as the sender makes them: the street or zoom goes out only alone */
-    int parts[3] = {CLUSTER_INFO, CLUSTER_STREET, 0}, n = 2;
+    s.lane_count = cluster_lanes(lanes, s.lanes);
+    /* separate calls, as the sender makes them: the street, zoom or lanes go out only alone */
+    int parts[4] = {CLUSTER_INFO, CLUSTER_STREET, 0, 0}, n = 2;
     if (!s.active) {
         parts[1] = CLUSTER_ZOOM_END;
-        parts[2] = CLUSTER_STREET;
-        n = 3;
+        parts[2] = CLUSTER_LANE_END;
+        parts[3] = CLUSTER_STREET;
+        n = 4;
     } else if (bar >= 0) {
         s.zoom = 1;
         s.bar = bar > 8 ? 8 : bar;
@@ -649,6 +737,8 @@ int cluster_test_nav(int offset, int picto, int meters, const char *street, int 
         }
         parts[1] = CLUSTER_ZOOM;
     }
+    if (s.active && s.lane_count)
+        parts[n++] = CLUSTER_LANE;
     for (int i = 0; i < n; i++) {
         struct dbus_buffer body;
         cluster_body(&s, parts[i], &body);
@@ -757,9 +847,9 @@ static void media_step(int enabled, int resend, uint32_t now)
 static void *sender_thread(void *arg)
 {
     (void)arg;
-    struct cluster_state last_info = {0}, last_detail = {0}, want;
+    struct cluster_state last_info = {0}, last_detail = {0}, last_lane = {0}, want;
     struct cluster_popup popup = {0};
-    int info_valid = 0, detail_valid = 0, enabled = -1, failing = 0;
+    int info_valid = 0, detail_valid = 0, lane_shown = 0, enabled = -1, failing = 0;
     uint32_t retry_at = 0;
     struct stat seen = {0};
     for (;;) {
@@ -781,6 +871,8 @@ static void *sender_thread(void *arg)
                 g_sig_offset = offset;
                 resend = enabled >= 0;
                 info_valid = detail_valid = failing = 0;  /* the frames again, at the new IDs */
+                if (lane_shown)
+                    last_lane.distance = ~0u;  /* the lanes too */
             }
             enabled = on;
             cluster_read_map(conf_file, &map);
@@ -799,8 +891,14 @@ static void *sender_thread(void *arg)
             cluster_apply_map(&map, nav.road, road, sizeof road);
             want.street_len = cluster_street(road, want.street);
         }
-        if (!want.active && !last_info.active && !last_detail.active)
+        if (!want.active && !last_info.active && !last_detail.active && !lane_shown)
             continue;  /* not ours: leave the frames to the NAC's own navigation */
+
+        /* The lanes (Android Auto 1.6) go with the pop-up, in a call of their own */
+        int want_lane = want.zoom && want.lane_count > 0;
+        int lane = want_lane ? !lane_shown || memcmp(want.lanes, last_lane.lanes, sizeof want.lanes) ||
+                                   want.distance != last_lane.distance || want.bar != last_lane.bar
+                             : lane_shown;
 
         int info = !info_valid || want.active != last_info.active || want.picto != last_info.picto ||
                    want.distance != last_info.distance;
@@ -809,7 +907,7 @@ static void *sender_thread(void *arg)
                      (want.zoom && (want.distance != last_detail.distance ||
                                     want.picto != last_detail.picto || want.segment != last_detail.segment ||
                                     want.bar != last_detail.bar));
-        if ((!info && !detail) || (failing && (int32_t)(now - retry_at) < 0))
+        if ((!info && !detail && !lane) || (failing && (int32_t)(now - retry_at) < 0))
             continue;
 
         /* Two calls, never one: with the 0x169 signals in the same call, SensorFramework
@@ -841,6 +939,16 @@ static void *sender_thread(void *arg)
             } else {
                 last_detail = want;
                 detail_valid = 1;
+            }
+        }
+        if (lane && ok) {
+            if (send_body(&want, want_lane ? CLUSTER_LANE : CLUSTER_LANE_END) < 0) {
+                ok = 0;
+            } else {
+                if (want_lane != lane_shown)
+                    fprintf(stderr, "cluster: lanes %s\n", want_lane ? "shown" : "ended");
+                last_lane = want;
+                lane_shown = want_lane;
             }
         }
         if (!ok) {

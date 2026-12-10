@@ -59,6 +59,23 @@ unsigned cluster_distance_code(int meters);
  * at most 72 bytes. Returns the length written. */
 size_t cluster_street(const char *road, unsigned char *out);
 
+/* Lane guidance, 0x229 ID_EXPORT_NAV_LANE (TYPE_INFONAV 3), signals 919-942
+ * (ANDROID_AUTO.md, "Lanes on the MATT"): TYPE_INFONAV, LANE_GUID_1-8,
+ * CARREFOUR, JUNCTION_VIEW, SEG_DEC_1-8, DISTANCE_CONS, PICTO_BIFURCATION,
+ * FIN_CONSIGNE, NOM_SORTIE, PANNEAU. LANE_GUID_n is a 4-bit code; from the
+ * NAC's own navigation (NavigationApp's lane type -> code table, matched to
+ * its HMI's lane states): 1 no lane; the lane to take 6 straight, 7 left,
+ * 8 right, 9 U-turn right, 10 U-turn left; other lanes 11 straight, 12 left,
+ * 13 right, 14 U-turn left, 15 U-turn right (the U-turn ones less sure).
+ * Like the NAC, the lanes are centred in the 8 slots, the rest 1. */
+#define CLUSTER_LANES 8
+#define CLUSTER_LANE_NONE 1
+
+/* The LANE_GUID codes for the hook's lanes text ("4*,1", nav.h), centred;
+ * returns the number of lanes shown (at most 8; with more, the 8 around the
+ * recommended ones), 0 for none (out all CLUSTER_LANE_NONE). */
+int cluster_lanes(const char *lanes, unsigned char out[CLUSTER_LANES]);
+
 /* What the displays should show. Equal states send nothing. */
 struct cluster_state {
     int active;
@@ -73,6 +90,9 @@ struct cluster_state {
                      * with a drawn junction (the MATT shows no fixed pictogram with it) */
     int junction;   /* segment is a junction's exit, not a roundabout's: no SEG_MQ_RP,
                      * segment 8 (straight on) plain, as TomTom draws a turn */
+    int lane_count; /* the turn's lanes (Android Auto 1.6), 0 for none; sent as
+                     * ID_EXPORT_NAV_LANE while the pop-up is open */
+    unsigned char lanes[CLUSTER_LANES];
 };
 
 /* The pop-up's countdown bar for the metres to the turn: all 8 segments lit
@@ -106,8 +126,11 @@ void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *n
                           uint32_t now, struct cluster_state *state);
 
 /* The setSignals body, a(iiay), with the parts asked for: the 0x169 signals,
- * the street name (NOMRUE), the detailed instruction (ZOOM), or its end. */
-enum { CLUSTER_INFO = 1, CLUSTER_STREET = 2, CLUSTER_ZOOM = 4, CLUSTER_ZOOM_END = 8 };
+ * the street name (NOMRUE), the detailed instruction (ZOOM), or its end, the
+ * lanes (LANE, with the pop-up's distance and bar), or their end (no lanes,
+ * FIN_CONSIGNE 0). */
+enum { CLUSTER_INFO = 1, CLUSTER_STREET = 2, CLUSTER_ZOOM = 4, CLUSTER_ZOOM_END = 8,
+       CLUSTER_LANE = 16, CLUSTER_LANE_END = 32 };
 void cluster_body(const struct cluster_state *s, int parts, struct dbus_buffer *body);
 
 /* CLUSTER=0|1 from a settings file (the last one wins; missing: 0) */
@@ -178,9 +201,12 @@ int cluster_test_inject(int offset, const char *song, const char *artist);
  * as the sender sends them; with bar >= 0 the zoom pop-up instead of the
  * street, with that many countdown segments lit, and with junction 1-15 drawn
  * as TomTom draws a turn (that segment an arrow, straight on plain) instead of
- * the fixed pictogram. picto < 0 sends the "guidance ended" values, the end of
- * the pop-up and an empty name. Returns 0 when setSignals accepted every call. */
-int cluster_test_nav(int offset, int picto, int meters, const char *street, int bar, int junction);
+ * the fixed pictogram. lanes (the hook's text, e.g. "4*,1"; NULL or "" for
+ * none) adds the lane message after the pop-up. picto < 0 sends the "guidance
+ * ended" values, the end of the pop-up and of the lanes, and an empty name.
+ * Returns 0 when setSignals accepted every call. */
+int cluster_test_nav(int offset, int picto, int meters, const char *street, int bar, int junction,
+                     const char *lanes);
 
 /* Why the last connection to SensorFramework or setSignals call failed: the
  * step (system bus, getSockAddress, the peer socket, setSignals) and the

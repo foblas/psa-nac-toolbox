@@ -54,6 +54,11 @@ struct nav_state {
     int distance_for_turn; /* a fresh distance received with or after this turn */
     uint32_t meters_ms;  /* when that distance came (nav_snapshot's clock) */
     char road[256];      /* the road of the next turn */
+    /* The turn's lanes, as the hook sends them at Android Auto 1.6
+     * (aanav/navpb.h): left to right, ','-separated, each lane its
+     * directions (LaneShape 0-9, '*' when recommended) '+'-separated, e.g.
+     * "4*,1". "" without lanes (always at 1.5). */
+    char lanes[64];
 };
 void nav_snapshot(struct nav_state *s, uint32_t now_ms);
 
