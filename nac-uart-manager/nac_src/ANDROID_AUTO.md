@@ -424,6 +424,49 @@ can't follow. `LANES` was switched off again on the bench. Next step, if
 pursued: the NAC's DLT log of a 1.6 connect (which channel stalls), and the
 hook logging every channel's messages, not only navigation.
 
+Second run (01:11, same setup): the NAC did show the projection, about a
+minute after the restart. Why the first one stalled is still open; the logs
+of both sides had rolled over by the time they were read (the DLT buffer
+holds only seconds, because of the sensor messages, and the phone's logcat
+is 256 KB). For the next stall the DLT has to be captured live, filtered to
+`AAP-`/`AAPL` without `SENS]`/`VEHICLE]` lines.
+
+**Lanes arrive at 1.6** (route with Lockito + Maps, 2026-12-10). And the
+phone switches completely: **no 0x8004/0x8005 any more**, only 0x8006 and
+0x8007, each about once a second. So with `LANES` on, the hook's turn feed
+(and the MATT pop-up) gets nothing until it reads the new messages.
+
+0x8006 (NavigationNotification), at a left turn:
+
+```
+1 {                         step
+  1 { 1: 7 }                maneuver type: 7 = turn left (1 = depart, 8 = turn right seen)
+  2 { 1: "Kőbányai út" }    instruction (the cue text)
+  3 { 1 { 1: 4  2: 1 } }    lane: direction shape 4 = normal left, recommended
+  3 { 1 { 1: 1  2: 0 } }    lane: shape 1 = straight, not recommended
+  4 { 1: "Kőbányai út" }    road
+}
+2 { 1: "" }
+```
+
+Lanes are listed left to right; each lane can hold several directions
+(repeated field 1). Steps without lane data have no field 3. Maneuver type
+values seen: 1 at the start ("toward Kelemen u."), 7 for a left turn with a
+left-turn lane, 8 for right turns; they fit the community enum (0 unknown,
+1 depart, 2 name change, 3/4 keep left/right, 5/6 slight, 7/8 normal, 9/10
+sharp, 11/12 U-turn, then ramps, merge, fork, roundabouts, ferry,
+destination); not all checked yet.
+
+0x8007 (NavigationNextTurnDistanceEvent, new style):
+
+```
+1 { 1 { 1: 72  2: "70"  3: 1 }  2: 15 }     step: 72 m, shown "70" m, 15 s to go
+2 { 1 { 1: 184497  2: "184"  3: 2 }  2: "3:09"  3: 6592 }
+                                            destination: 184.5 km, shown "184" km, ETA text, s
+```
+
+Field 1.1 (meters) is left out when it is 0 (proto3 default).
+
 ## In nac-appserver: GET navigation.json
 
 nac-appserver (`appserver/nav.c`) is the one reader of `/tmp/nac-aanav.sock`
