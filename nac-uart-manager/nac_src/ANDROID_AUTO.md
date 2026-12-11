@@ -521,19 +521,26 @@ for a pending request) once a second from 2 s to 12 s after service
 discovery. All 11 arrived, and the phone dropped each one with "Have not
 sent pairing request".
 
-**The fix (`4c2acf2`, only with `LANES` on): the hook hands the service the
-pairing request itself.**
+**The fix (`4c2acf2`, per phone since `12ac584`, only with `LANES` on): the
+hook hands the service the pairing request itself.**
 
-- Cinemo calls the service's pairing callback as `fn(ctx, const char *address,
-  int method)` from Cinemo's table +0x40 (`0x23ba8`, onPairingRequest; the
-  service's table +0x3c). The hook wraps it. It remembers the address and method of
-  every real request in `/Data/mnt-wt/custom/var/aanav-phone` (`<address>
-  <method>`; the service runs as root).
 - Cinemo calls `serviceDiscoveryRequestCallback` (Cinemo's +0x1c, the
   service's +0x18, NULL in the service's table: "No callback registered!") at
-  every session start. The hook fills it, keeps the context word, and 5 s later,
-  if no real request has come in that session, calls the service's callback
-  with the remembered phone.
+  every session start, as `fn(ctx, small_icon, len, medium_icon, len,
+  large_icon, len, label, device_name)` (`0x25dec`; the last two are the
+  phone's ServiceDiscoveryRequest strings as `std::string` data). The hook
+  fills it, keeps the context word, and makes the phone's key from label and
+  device name: the bench phone is `Android|OnePlus_DN2103`.
+- Cinemo calls the service's pairing callback as `fn(ctx, const char *address,
+  int method)` from Cinemo's table +0x40 (`0x23ba8`, onPairingRequest; the
+  service's table +0x3c). The hook wraps it and remembers each real request's
+  address and method under the session's key in
+  `/Data/mnt-wt/custom/var/aanav-phones` (`<address> <method> <key>` a line,
+  most recent first, at most 8 phones; the service runs as root).
+- 5 s after service discovery, if no real request has come in that session
+  and the key is remembered, the hook calls the service's callback with that
+  phone's address. A phone not remembered gets nothing injected: the hook never
+  hands the service another phone's address.
 - The phone's own request still comes 2 minutes later and is passed on.
 
 Bench, 23:37: USB attach 23:37:05, service discovery 10.6, injected request
@@ -546,10 +553,17 @@ error), the picture stayed, and the phone went on to `STATE_HFP_CONNECTED` and
 with a USB read error from the adapter, nothing touched. The owner sees such
 dropouts with the stock NAC too, and neither log points at the hook.)
 
-Limits: the first 1.6 connect of a phone (nothing remembered yet) still takes
-the 2 minutes. If another phone connects, the NAC gets the remembered phone's
-address. The service's `isCurrentConnectedOnHFCSamePhoneBTAddress` check then
-fails and the NAC would try to pair with the wrong phone; this isn't tested.
+Bench, 2026-12-12, `12ac584` after a reboot with no phone remembered: first
+connect "phone not remembered yet, nothing injected", the phone's own request
+2 min later, saved as `D0:49:7C:41:C1:3C 2 Android|OnePlus_DN2103`. After the
+next reboot: service discovery, the same key, injected 5 s later.
+
+Limits: the first 1.6 connect of each phone still takes the 2 minutes. The
+label is `Android` for every phone, so the key is in effect the model name:
+two phones of the same model share it, and the second would get the first
+one's address (the service's `isCurrentConnectedOnHFCSamePhoneBTAddress`
+check then fails and the NAC would try to pair with the wrong phone; not
+tested). Its own request 2 minutes later then puts its address in the file.
 
 ### Lanes on the MATT: 0x229 ID_EXPORT_NAV_LANE (built 8f5f3cc, sent again 2026-12-11, car test pending)
 
