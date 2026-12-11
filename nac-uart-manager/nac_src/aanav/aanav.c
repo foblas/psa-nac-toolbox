@@ -29,8 +29,8 @@
  *     the same turn and distance objects, with the lanes added (see "lanes"
  *     below). Every navigation message is also logged raw. At 1.6 the phone
  *     also waits 2 minutes for the car before its Bluetooth pairing step, so
- *     the hook tells it the car is ready after each service discovery
- *     ("Bluetooth at 1.6" below).
+ *     the hook hands the service the pairing request itself, with the phone
+ *     remembered from the last real one ("Bluetooth at 1.6" below).
  *
  * It changes nothing else: every other call goes to the real functions. It is
  * a no-op in any process other than the projection service, and when
@@ -268,50 +268,119 @@ static void on_focus(void *ctx, void *a, void *b, void *c)
     pthread_attr_destroy(&at);
 }
 
-/* ---- Bluetooth at 1.6: tell the phone the car is ready for pairing ----------- */
+/* ---- Bluetooth at 1.6: don't wait 2 minutes for the phone's pairing request -- */
 
-/* At 1.6 the phone holds back its BluetoothPairingRequest ("Bypassing the
- * initial pairing request on purpose", state REQUESTING_CAR_PAIRING_PREPARATION)
- * and waits up to 2 minutes for the car to say it is ready. Cinemo's 1.5 code
- * says so only in answer to that request, and the NAC shows the projection only
- * after the Bluetooth step, so every 1.6 start took 2 minutes longer (bench,
- * 2026-12-11; ANDROID_AUTO.md). ICinemoAndroidAutoBluetooth::OnReadyForPairing
- * (vtable +0x14) sends BluetoothPairingResponse (0x8002) {status 0,
- * already_paired} at once, request or not, and fails harmlessly without a
- * session. The phone takes it only once it waits (about 3.5 s after service
- * discovery here; earlier it logs "Wrong transition"), so it is sent once a
- * second for a while after each service discovery. */
-#define VT_BT_READY (0x14 / 4)
-#define READY_FIRST_S 2
-#define READY_LAST_S 12
-typedef int (*ready_fn)(void *self, int already_paired);
-static volatile int g_ready_session; /* counts service discoveries: a newer one ends the older thread */
+/* The NAC shows the projection only after the phone's BluetoothPairingRequest
+ * (the service's pairing callback, CAAPPhoneController::
+ * initiateBTPairingAndSetVideoFocusProjected). Android Auto (18.1, decompiled)
+ * holds that request back on purpose when the head unit reports 1.6 or later,
+ * the link is wireless (connection type 2: a wireless adapter such as the
+ * bench's, or the NAC's own wireless Android Auto) and the phone is already
+ * bonded with the car: it then waits in STATE_REQUESTING_CAR_PAIRING_PREPARATION
+ * for its 2-minute timeout, and nothing the car sends ends that wait (CAR_READY
+ * comes only from the answer to a request it sent; an unsolicited 0x8002 is
+ * dropped as "Have not sent pairing request"). So every such 1.6 start took 2
+ * minutes longer (bench, 2026-12-11; ANDROID_AUTO.md).
+ *
+ * With LANES on, the hook therefore hands the service a pairing request itself:
+ * it wraps the service's callback (Cinemo calls it as fn(ctx, address, method)
+ * from table +0x3c), remembers the address of every real request in
+ * PHONE_PATH, and when no request has come INJECT_S seconds after a service
+ * discovery, calls the service's callback with the last address. The phone's
+ * own request still comes 2 minutes later and is passed on as usual. Without a
+ * remembered address (the first 1.6 connect) nothing is injected. */
+#define CB_PAIRING (0x3c / 4)
+#define INJECT_S 5
+#define PHONE_PATH "/Data/mnt-wt/custom/var/aanav-phone"
+#define PHONE_MAX 32
+typedef void (*pairing_fn)(void *ctx, const char *address, int method);
+static pairing_fn g_svc_pairing;
+static void *g_ctx;                 /* Cinemo's context word, the same for every callback */
+static volatile int g_session;      /* counts service discoveries */
+static volatile int g_request_session; /* the session of the last real pairing request */
+static char g_phone[PHONE_MAX];
+static int g_phone_method = 2;      /* numeric comparison, as the bench phone asks */
 
-static void *ready_thread(void *arg)
+static void phone_load(void)
 {
-    int session = (int)(long)arg, sent = 0, rc = -1;
-    unsigned *iid = dlsym(RTLD_DEFAULT, "_ZN27ICinemoAndroidAutoBluetooth3iidE");
-    void *bt = NULL;
+    char buf[PHONE_MAX + 8];
+    int fd = open(PHONE_PATH, O_RDONLY | O_CLOEXEC), n, method;
+    if (fd < 0)
+        return;
+    n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0)
+        return;
+    buf[n] = 0;
+    int sp = 0;
+    while (buf[sp] && buf[sp] != ' ')
+        sp++;
+    if (!buf[sp] || sp == 0 || sp >= PHONE_MAX)
+        return;
+    buf[sp] = 0;
+    method = 0;
+    for (int i = sp + 1; buf[i] >= '0' && buf[i] <= '9'; i++)
+        method = method * 10 + (buf[i] - '0');
+    pthread_mutex_lock(&g_lock);
+    strcpy(g_phone, buf);
+    g_phone_method = method > 0 ? method : 2;
+    pthread_mutex_unlock(&g_lock);
+}
 
-    if (!iid || !g_aa) {
-        emit("status", "\"msg\":\"bt ready: no Bluetooth IID or object\"");
+/* "<address> <method>\n", written through a temporary file only when it changes */
+static void phone_save(const char *address, int method)
+{
+    char line[PHONE_MAX + 16];
+    int n, fd, ok;
+
+    if (!address || !*address || strlen(address) >= PHONE_MAX)
+        return;
+    pthread_mutex_lock(&g_lock);
+    if (!strcmp(g_phone, address) && g_phone_method == method) {
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
+    strcpy(g_phone, address);
+    g_phone_method = method;
+    pthread_mutex_unlock(&g_lock);
+    n = snprintf(line, sizeof line, "%s %d\n", address, method);
+    fd = open(PHONE_PATH ".new", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return;
+    ok = write(fd, line, n) == n;
+    close(fd);
+    if (ok)
+        rename(PHONE_PATH ".new", PHONE_PATH);
+}
+
+static void on_pairing(void *ctx, const char *address, int method)
+{
+    g_request_session = g_session;
+    emit("status", "\"msg\":\"pairing request\",\"method\":%d,\"known\":%d", method,
+         address && !strcmp(address, g_phone));
+    phone_save(address, method);
+    if (g_svc_pairing)
+        g_svc_pairing(ctx, address, method);
+}
+
+static void *inject_thread(void *arg)
+{
+    int session = (int)(long)arg, method;
+    char phone[PHONE_MAX];
+
+    sleep(INJECT_S);
+    if (session != g_session || g_request_session == session || !g_svc_pairing || !g_ctx)
+        return NULL;  /* a newer session, or the phone asked by itself */
+    pthread_mutex_lock(&g_lock);
+    strcpy(phone, g_phone);
+    method = g_phone_method;
+    pthread_mutex_unlock(&g_lock);
+    if (!phone[0]) {
+        emit("status", "\"msg\":\"pairing: no phone remembered yet, nothing injected\"");
         return NULL;
     }
-    sleep(READY_FIRST_S);
-    for (int s = READY_FIRST_S; s <= READY_LAST_S && session == g_ready_session; s++) {
-        if (!bt && (((qi_fn)g_orig_vt[VT_QUERYINTERFACE])(g_aa, &bt, *iid) != 0 || !bt)) {
-            bt = NULL;
-            emit("status", "\"msg\":\"bt ready: QueryInterface failed\"");
-            return NULL;
-        }
-        rc = ((ready_fn)(*(void ***)bt)[VT_BT_READY])(bt, 1);
-        if (rc == 0)
-            sent++;
-        sleep(1);
-    }
-    if (bt)
-        ((int (*)(void *))(*(void ***)bt)[VT_RELEASE])(bt);
-    emit("status", "\"msg\":\"bt ready\",\"sent\":%d,\"rc\":%d", sent, rc);
+    emit("status", "\"msg\":\"pairing: injected the remembered phone's request\",\"method\":%d", method);
+    g_svc_pairing(g_ctx, phone, method);
     return NULL;
 }
 
@@ -319,15 +388,16 @@ static void on_discovery(void *ctx)
 {
     pthread_t t;
     pthread_attr_t at;
+    int session = ++g_session;
 
-    (void)ctx;
+    g_ctx = ctx;
     emit("status", "\"msg\":\"service discovery\"");
-    if (!g_lanes_enabled)
+    if (!g_lanes_enabled || !g_svc_pairing)
         return;
     pthread_attr_init(&at);
     pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
-    if (pthread_create(&t, &at, ready_thread, (void *)(long)++g_ready_session) != 0)
-        emit("status", "\"msg\":\"bt ready: no thread\"");
+    if (pthread_create(&t, &at, inject_thread, (void *)(long)session) != 0)
+        emit("status", "\"msg\":\"pairing: no thread\"");
     pthread_attr_destroy(&at);
 }
 
@@ -364,8 +434,11 @@ static int my_setcallbacks(void *self, void *a1, void *table, void *c)
             t[CB_DISTANCE] = (void *)on_distance;
             filled |= 2;
         }
-        if (g_lanes_enabled && !t[CB_DISCOVERY]) {
+        if (g_lanes_enabled && !t[CB_DISCOVERY] && in_service_text(t[CB_PAIRING])) {
             t[CB_DISCOVERY] = (void *)on_discovery;
+            g_svc_pairing = (pairing_fn)t[CB_PAIRING];
+            t[CB_PAIRING] = (void *)on_pairing;
+            phone_load();
             filled |= 4;
         }
         if (t[CB_FOCUS] && t[CB_FOCUS] != (void *)on_focus) {
