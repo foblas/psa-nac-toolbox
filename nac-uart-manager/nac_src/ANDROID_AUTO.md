@@ -478,6 +478,73 @@ directions, `*` after a recommended one, e.g. `4*,1`. The distance line adds
 `destMeters`, `destSeconds` and `eta`. There is no turn picture at 1.6
 (`imageLen` 0).
 
+### The 2-minute start at 1.6, and the fix (2026-12-11)
+
+With `LANES` on, every connect took about 2 minutes longer: on the bench, from
+the USB attach to the picture, 2 min 14 s at 1.6 and a few seconds at 1.5. The bench
+phone goes through a wireless adapter (smartBox) plugged into the NAC's USB,
+so the phone sees a wireless link. Found with a live DLT capture
+(`AAP`-filtered, see "Reading the logs") and the phone's logcat side by side:
+
+- The session itself is up at once: version 1.6 ↔ 1.7, TLS, service
+  discovery, channels open. The phone asks for video focus within half a
+  second.
+- **The NAC holds the projection until the phone's Bluetooth pairing
+  request** (0x8001): `CAAPVideoManager::sltNewVideoFocusReq` sees
+  `getConnectRequested CONNECT_STATE_UNKNOWN` and waits. Only the request
+  leads to `CAAPPhoneController::initiateBTPairingAndSetVideoFocusProjected`,
+  and the picture follows within a second.
+- **The phone holds that request back for exactly 2 minutes.** Its log:
+  `CAR.BT` state `STATE_REQUESTING_CAR_PAIRING_PREPARATION`,
+  `Bypassing the initial pairing request on purpose`, then
+  `EVENT_STATE_TIMEOUT` 120 s later, `Sending pairing request using method: 2`.
+
+Why, from Android Auto 18.1 (`com.google.android.projection.gearhead`,
+pulled from the phone with adb, `classes.dex` read with androguard; obfuscated
+names of that build): when the phone enters that state (`sba.d`, state 5), it
+skips its first pairing request if **the connection type is 2 (wireless), the
+head unit's protocol is 1.6 or later, and the phone is already bonded with the
+car** (`sbo.h`: bond state 12). The state's timeout is 2 minutes. Its
+transition table (`sba`'s constructor) leaves the state on
+`EVENT_CAR_READY_FOR_PAIRING` (→ `STATE_HFP_CONNECTION_CHECKING`),
+`EVENT_CAR_CANNOT_BE_PAIRED` (back in after 1 s), `EVENT_CAR_DELAYING_PAIRING`
+(after 2 min) and the timeout. The first three come only from the car's
+BluetoothPairingResponse (`moj.run`), and the Bluetooth endpoint (`snc.d`)
+drops any 0x8002 that answers no request it sent (`Have not sent pairing
+request`). **So nothing the car sends ends the wait.** Over USB (type 1) or
+at 1.5 the phone sends the request at once.
+
+First attempt, didn't help (`d6adbaa`): the hook called Cinemo's
+`ICinemoAndroidAutoBluetooth::OnReadyForPairing(1)` (vtable +0x14; in the
+library it sends 0x8002 `{status 0, already_paired}` at once, with no check
+for a pending request) once a second from 2 s to 12 s after service
+discovery. All 11 arrived, and the phone dropped each one with "Have not
+sent pairing request".
+
+**The fix (`4c2acf2`, only with `LANES` on): the hook hands the service the
+pairing request itself.**
+
+- Cinemo calls the service's pairing callback as `fn(ctx, const char *address,
+  int method)` from Cinemo's table +0x40 (`0x23ba8`, onPairingRequest; the
+  service's table +0x3c). The hook wraps it. It remembers the address and method of
+  every real request in `/Data/mnt-wt/custom/var/aanav-phone` (`<address>
+  <method>`; the service runs as root).
+- Cinemo calls `serviceDiscoveryRequestCallback` (Cinemo's +0x1c, the
+  service's +0x18, NULL in the service's table: "No callback registered!") at
+  every session start. The hook fills it, keeps the context word, and 5 s later,
+  if no real request has come in that session, calls the service's callback
+  with the remembered phone.
+- The phone's own request still comes 2 minutes later and is passed on.
+
+Bench, 23:37: USB attach 23:37:05, service discovery 10.6, injected request
+15.6, `initiateBTPairing error: CE_ERR_NO_ERROR`, picture 16.1. **11 s from
+plugging in, not 2 min 14 s.**
+
+Limits: the first 1.6 connect of a phone (nothing remembered yet) still takes
+the 2 minutes. If another phone connects, the NAC gets the remembered phone's
+address. The service's `isCurrentConnectedOnHFCSamePhoneBTAddress` check then
+fails and the NAC would try to pair with the wrong phone; this isn't tested.
+
 ### Lanes on the MATT: 0x229 ID_EXPORT_NAV_LANE (built 8f5f3cc, sent again 2026-12-11, car test pending)
 
 The NAC's own navigation sends lanes in 0x229 as a third message type, next
