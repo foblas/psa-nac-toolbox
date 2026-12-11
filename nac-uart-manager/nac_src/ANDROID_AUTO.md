@@ -538,7 +538,13 @@ pairing request itself.**
 
 Bench, 23:37: USB attach 23:37:05, service discovery 10.6, injected request
 15.6, `initiateBTPairing error: CE_ERR_NO_ERROR`, picture 16.1. **11 s from
-plugging in, not 2 min 14 s.**
+plugging in, not 2 min 14 s.** A second session (23:38:24) was again projected
+5 s after service discovery. Its phone's own request came at 23:40:25, 2
+minutes later as expected: the service handled it (`initiateBTPairing` without
+error), the picture stayed, and the phone went on to `STATE_HFP_CONNECTED` and
+`STATE_HFP_MONITORING` as usual. (The first session had ended at 23:38:03
+with a USB read error from the adapter, nothing touched. The owner sees such
+dropouts with the stock NAC too, and neither log points at the hook.)
 
 Limits: the first 1.6 connect of a phone (nothing remembered yet) still takes
 the 2 minutes. If another phone connects, the NAC gets the remembered phone's
