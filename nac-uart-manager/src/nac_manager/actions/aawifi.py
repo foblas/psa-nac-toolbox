@@ -273,7 +273,7 @@ class RemoveAawifi(Action):
         uu.forget(self._runner, "aawifi")
         st = aw.parse_status(self._runner.run(aw.status_command(), timeout=10.0).stdout)
         journal.after_state = {
-            "wireless Android Auto": "removed" if not (st.patched or st.daemon_pid or st.hooked_pid)
+            "wireless Android Auto": "removed" if not (st.patched or st.daemon_pid or st.watch_pid or st.hooked_pid)
             else f"removed, but something is still on: {st.state}",
             "settings": "kept" if keep else "deleted",
         }

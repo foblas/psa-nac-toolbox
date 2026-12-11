@@ -23,6 +23,10 @@
 #     old one leaves the hotspot to the new one (/run/nac-aawifi/handover).
 # With WIRELESS=0 all of that is undone (the hotspot too). Nothing on the root filesystem
 # changes; a reboot without this script leaves the NAC as it was.
+# With WIRELESS=0 and RESCUE=1 (the default) only "nac-aawifi client-watch"
+# runs: it puts the NAC's own Wi-Fi client back on its network and resets the
+# Wi-Fi chip when that keeps failing (the chip can fail and stay off the
+# network until then). RESCUE=0 switches it off too.
 #
 # Installed by nac-uart-manager from
 # src/nac_manager/nac_files/Data/mnt-wt/custom/start.d/66-aawifi.sh. Must keep
@@ -55,6 +59,7 @@ mip_port() { $BT /com/contiautomotive/Serial/Manager/BtSppObject com.contiautomo
 supervisor_pid() { cat "$R/supervisor.pid" 2>/dev/null; }
 
 WIRELESS=$(setting WIRELESS); WIRELESS=${WIRELESS:-0}
+RESCUE=$(setting RESCUE); RESCUE=${RESCUE:-1}
 PORT=$(setting PORT); PORT=${PORT:-5288}
 mkdir -p "$R"
 chmod 700 "$R"
@@ -73,6 +78,23 @@ stop_daemon() {
     i=0
     while [ $i -lt 30 ] && pidof nac-aawifi > /dev/null; do sleep 1; i=$((i + 1)); done
     rm -f "$R/supervisor.pid"
+}
+
+# nac-aawifi $1 (daemon or client-watch), restarted if it stops. Its lines go to
+# $LOG; its decisions and the handshake's outcome also to the event log, which
+# survives a reboot (aawifi-helper.sh event)
+start_supervisor() {
+    : > "$LOG"
+    nohup sh -c "echo \$\$ > $R/supervisor.pid
+while :; do
+    [ \$(wc -c < $LOG) -gt 1048576 ] && : > $LOG
+    $BIN/nac-aawifi $1 $C 2>&1 | while IFS= read -r l; do
+        echo \"\$l\" >> $LOG
+        case \"\$l\" in *' daemon: '*|*' rfcomm: done'*) sh $BIN/aawifi-helper.sh event \"\$l\" ;; esac
+    done
+    sleep 5
+done" > /dev/null 2>&1 < /dev/null 9>&- &   # without the lock's fd: it would hold the lock forever
+    sleep 1
 }
 
 firewall() {   # -I to open, -D to close; each rule exactly once (this iptables has no working -C)
@@ -111,7 +133,12 @@ if [ "$WIRELESS" != 1 ]; then
     put_back
     firewall -D
     unpatch
-    state "off: WIRELESS=0 in $C"
+    if [ "$RESCUE" != 0 ] && [ -x "$BIN/nac-aawifi" ]; then
+        start_supervisor client-watch
+        state "off: WIRELESS=0 in $C; Wi-Fi client watch $(pidof nac-aawifi), log $LOG"
+    else
+        state "off: WIRELESS=0 in $C"
+    fi
     exit 0
 fi
 
@@ -154,18 +181,6 @@ fi
 firewall -I
 
 stop_daemon
-: > "$LOG"
-# The daemon's lines go to $LOG; its decisions and the handshake's outcome also
-# to the event log, which survives a reboot (aawifi-helper.sh event)
-nohup sh -c "echo \$\$ > $R/supervisor.pid
-while :; do
-    [ \$(wc -c < $LOG) -gt 1048576 ] && : > $LOG
-    $BIN/nac-aawifi daemon $C 2>&1 | while IFS= read -r l; do
-        echo \"\$l\" >> $LOG
-        case \"\$l\" in *' daemon: '*|*' rfcomm: done'*) sh $BIN/aawifi-helper.sh event \"\$l\" ;; esac
-    done
-    sleep 5
-done" > /dev/null 2>&1 < /dev/null 9>&- &   # without the lock's fd: it would hold the lock forever
-sleep 1
+start_supervisor daemon
 state "on: MIP port served, daemon $(pidof nac-aawifi), log $LOG"
 exit 0

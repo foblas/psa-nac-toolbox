@@ -35,6 +35,11 @@
  *       Never during a call, while it rings, or while any Android Auto
  *       session runs; not again until MIP opens or no phone is around for 5
  *       minutes.
+ *   nac-aawifi client-watch [CONF]
+ *       Only the daemon's check of the NAC's own Wi-Fi client (RESCUE): every
+ *       5 minutes, back on its saved network if it's in range; after 2 failed
+ *       connects in a row, the Wi-Fi chip reset. Run by 66-aawifi.sh while
+ *       wireless Android Auto is off (WIRELESS=0, RESCUE=1).
  *
  * Messages on the Bluetooth channel: 2 bytes payload length, 2 bytes message
  * ID (both big-endian), then a protobuf payload. IDs: 1 WifiStartRequest,
@@ -775,8 +780,66 @@ static void reset_wifi(const char *why)
 #define CLIENT_CHECK_AFTER 180
 #define CLIENT_FAILURES 2
 
+struct client_watch {
+    time_t started, last_check, last_wifi_reset;
+    int failures;
+};
+
+/* One step of the client check, when it's due (the caller decides the radio is
+ * idle: no hotspot, client not taken off, no session) */
+static void client_watch_step(const struct settings *st, struct dbus_bus *bus, struct client_watch *w, time_t now)
+{
+    if (now - w->started < CLIENT_CHECK_AFTER || now - w->last_check < CLIENT_CHECK_EVERY)
+        return;
+    w->last_check = now;
+    int rc = helper_rc(st, "client-check");
+    w->failures = rc == 1 ? w->failures + 1 : 0;
+    if (rc == 1) {
+        stamp();
+        printf("daemon: the NAC's Wi-Fi client isn't on its network (%d in a row)\n", w->failures);
+    }
+    if (w->failures >= CLIENT_FAILURES && bus->fd >= 0 && wifi_reset_allowed(bus, w->last_wifi_reset)) {
+        w->last_wifi_reset = time(NULL);
+        reset_wifi("the NAC's Wi-Fi client doesn't get back on its network");
+        w->failures = 0;
+    }
+}
+
 static volatile sig_atomic_t stopping;
 static void on_signal(int sig) { (void)sig; stopping = 1; }
+
+/* With wireless Android Auto off (66-aawifi.sh, WIRELESS=0 and RESCUE=1): only
+ * the client check of the daemon. The Wi-Fi chip can fail and leave the client
+ * off its network for good (bench 2026-12-11: firmware faults in the kernel
+ * log, then every join timed out, twice right after the bridge restarted);
+ * resetting the chip (wifi.service) brought it back. No hotspot, no Bluetooth
+ * rescue: those belong to wireless Android Auto. */
+static int run_client_watch(int argc, char **argv)
+{
+    const char *conf = argc > 2 ? argv[2] : DEFAULT_CONF;
+    struct settings st;
+    read_settings(conf, &st);
+    signal(SIGTERM, on_signal);
+    signal(SIGINT, on_signal);
+    signal(SIGPIPE, SIG_IGN);
+    stamp();
+    printf("daemon: client watch: the NAC's Wi-Fi client checked every %d s, the chip reset after %d failed "
+           "connects\n", CLIENT_CHECK_EVERY, CLIENT_FAILURES);
+    struct dbus_bus bus = {.fd = -1};
+    struct client_watch w = {.started = time(NULL)};
+    while (!stopping) {
+        if (bus.fd < 0 && dbus_open(&bus) < 0) {
+            sleep(5);
+            continue;
+        }
+        client_watch_step(&st, &bus, &w, time(NULL));
+        sleep(1);
+    }
+    dbus_close(&bus);
+    stamp();
+    printf("daemon: client watch stopped\n");
+    return 0;
+}
 
 static int run_daemon(int argc, char **argv)
 {
@@ -810,9 +873,9 @@ static int run_daemon(int argc, char **argv)
     time_t waiting_since = 0, gone_since = 0, last_check = 0, attempt_since = 0;
     int rescued = 0, first_check = 1;
     time_t last_ap_check = 0;   /* hotspot_up, every 5 s while ap_on */
-    time_t last_wifi_reset = 0; /* reset_wifi, at most every WIFI_RESET_EVERY s */
-    time_t started = time(NULL), last_client_check = 0;
-    int client_failures = 0;
+    /* the client check's state; its last_wifi_reset is also the hotspot's (reset_wifi,
+     * at most every WIFI_RESET_EVERY s) */
+    struct client_watch watch = {.started = time(NULL)};
     int ap_missing = 0;
     while (!stopping) {
         if (bus.fd < 0 && dbus_open(&bus) < 0) {
@@ -862,8 +925,8 @@ static int run_daemon(int argc, char **argv)
                     else
                         helper(&st, "ap-off");
                 }
-                if (!ap_on && st.rescue && wifi_reset_allowed(&bus, last_wifi_reset)) {
-                    last_wifi_reset = time(NULL);
+                if (!ap_on && st.rescue && wifi_reset_allowed(&bus, watch.last_wifi_reset)) {
+                    watch.last_wifi_reset = time(NULL);
                     reset_wifi("the hotspot doesn't start");
                     if (helper(&st, "ap-on") == 0)
                         ap_on = 1;
@@ -953,21 +1016,8 @@ static int run_daemon(int argc, char **argv)
         }
 
         /* the NAC's own client back on its network (RESCUE), while idle */
-        if (st.rescue && !ap_on && !client_off && !session && !last && now - started >= CLIENT_CHECK_AFTER &&
-            now - last_client_check >= CLIENT_CHECK_EVERY) {
-            last_client_check = now;
-            int rc = helper_rc(&st, "client-check");
-            client_failures = rc == 1 ? client_failures + 1 : 0;
-            if (rc == 1) {
-                stamp();
-                printf("daemon: the NAC's Wi-Fi client isn't on its network (%d in a row)\n", client_failures);
-            }
-            if (client_failures >= CLIENT_FAILURES && bus.fd >= 0 && wifi_reset_allowed(&bus, last_wifi_reset)) {
-                last_wifi_reset = time(NULL);
-                reset_wifi("the NAC's Wi-Fi client doesn't get back on its network");
-                client_failures = 0;
-            }
-        }
+        if (st.rescue && !ap_on && !client_off && !session && !last)
+            client_watch_step(&st, &bus, &watch, now);
 
         if (ap_on && !session && !last && now - activity > st.idle) {
             stamp();
@@ -1073,10 +1123,13 @@ int main(int argc, char **argv)
         return run_listen(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "daemon"))
         return run_daemon(argc, argv);
+    if (argc > 1 && !strcmp(argv[1], "client-watch"))
+        return run_client_watch(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "patch-spp"))
         return run_patch_spp(argc, argv);
     fprintf(stderr, "usage: nac-aawifi rfcomm TTY IP PORT SSID KEYFILE BSSID [SECONDS]\n"
                     "       nac-aawifi listen PORT [SECONDS]\n"
-                    "       nac-aawifi daemon [CONF]\n");
+                    "       nac-aawifi daemon [CONF]\n"
+                    "       nac-aawifi client-watch [CONF]\n");
     return 2;
 }

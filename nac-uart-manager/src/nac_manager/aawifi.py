@@ -55,7 +55,7 @@ HELP = {
     "IDLE": "seconds without a phone or session before the hotspot goes off again",
     "PORT": "TCP port the phone connects to",
     "RESCUE": "1 = recover by itself: restart Bluetooth or reset the Wi-Fi chip when wireless stays stuck "
-              "(not during a call or session)",
+              "(not during a call or session); with wireless off, keeps the NAC's Wi-Fi client on its network",
     "STUCK": "seconds a phone may stay connected or trying without opening Android Auto's channel",
 }
 KEYS = tuple(HELP)
@@ -131,7 +131,8 @@ class AawifiStatus:
     installed: bool = False       # the daemon and the hook are there
     script: bool = False          # 66-aawifi.sh is there
     patched: bool = False         # the Bluetooth library is the patched one (mounted)
-    daemon_pid: str = ""
+    daemon_pid: str = ""          # nac-aawifi daemon (wireless Android Auto on)
+    watch_pid: str = ""           # nac-aawifi client-watch (off, RESCUE=1: the Wi-Fi client watchdog)
     hooked_pid: str = ""          # the Android Auto service's pid, if it has the wireless hook
     session: bool = False         # a wireless session runs
     failed: bool = False          # Bluetooth didn't come back with the patch
@@ -158,7 +159,9 @@ def status_command() -> str:
             f"[ -f {shell_quote(START)} ] && echo AW_SCRIPT; "
             f"[ -f {shell_quote(FAILED)} ] && echo AW_FAILED; "
             f"grep -q ' {SPP} ' /proc/mounts && echo AW_PATCHED; "
-            'd=$(pidof nac-aawifi | cut -d" " -f1); [ -n "$d" ] && echo "AW_DAEMON=$d"; '
+            # the daemon and the client watch by their command line (NUL-separated)
+            'for d in $(pidof nac-aawifi); do case "$(tr "\\0" " " < /proc/$d/cmdline 2>/dev/null)" in '
+            '*" daemon "*) echo "AW_DAEMON=$d" ;; *" client-watch "*) echo "AW_WATCH=$d" ;; esac; done; '
             "p=$(pidof conn_AndroidAutoProjection.out | cut -d' ' -f1); "
             '[ -n "$p" ] && grep -q libnac-aawifi /proc/$p/maps 2>/dev/null && echo "AW_HOOKED=$p"; '
             'grep -q 1 /tmp/nac-aawifi.session 2>/dev/null && echo AW_SESSION; '
@@ -181,6 +184,8 @@ def parse_status(output: str) -> AawifiStatus:
             st.session = True
         elif line.startswith("AW_DAEMON="):
             st.daemon_pid = line.split("=", 1)[1]
+        elif line.startswith("AW_WATCH="):
+            st.watch_pid = line.split("=", 1)[1]
         elif line.startswith("AW_HOOKED="):
             st.hooked_pid = line.split("=", 1)[1]
         elif line.startswith("AW_STATE="):
@@ -222,13 +227,14 @@ def parse_events(out: str) -> tuple[str, str]:
 
 
 def remove_command(keep_settings: bool = True) -> str:
-    """Switch everything off (66 with WIRELESS=0 undoes the patch, firewall and
-    daemon; 65 then drops the hook from the service), delete the files. The key is
-    kept with the settings. 65-aanav.sh stays: turn-by-turn shares it."""
+    """Switch everything off (66 with WIRELESS=0 and RESCUE=0 undoes the patch,
+    firewall and daemon and starts no client watch; 65 then drops the hook from
+    the service), delete the files. The key is kept with the settings.
+    65-aanav.sh stays: turn-by-turn shares it."""
     c, s = shell_quote(CONF), shell_quote(START)
     files = [LIB, DAEMON, HELPER, START, FAILED, DESCRIPTION, EVENTS, EVENTS + ".1"] + ([] if keep_settings else [CONF, KEY])
     return (f"if [ -f {s} ]; then [ -f {c} ] && cp {c} {c}.keep; "
-            f"printf 'WIRELESS=0\\n' > {c}; sh {s} > {shell_quote(START_LOG)} 2>&1; "
+            f"printf 'WIRELESS=0\\nRESCUE=0\\n' > {c}; sh {s} > {shell_quote(START_LOG)} 2>&1; "
             f"[ -f {c}.keep ] && mv -f {c}.keep {c} || rm -f {c}; fi; "
             f"rm -f {' '.join(shell_quote(f) for f in files)} {s}.bak {shell_quote(STATE)}; "
             f"rmdir {shell_quote(DESCRIPTION.rsplit('/', 1)[0])} {shell_quote(EVENTS.rsplit('/', 1)[0])} "

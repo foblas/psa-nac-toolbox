@@ -852,6 +852,23 @@ manager's Task "Wireless Android Auto: event log" (the last lines, 100 by
 default, the rotated `.1` included, and the state now: session, daemon,
 hotspot mode, the client's network).
 
+**The client watch with wireless off** (2026-12-11). Twice on the bench the
+NAC dropped off its network right after the bridge restarted (a firmware
+install): the screen showed "activating Wi-Fi", the kernel log had Hydra WLAN
+faults (`CCP_EVENT_LEVEL_FAULT`), then every join timed out
+(`unifi_siwessid: Join failed, status -110`). The NAC didn't reboot. A
+`systemctl restart wifi.service` over the UART brought it back (the first
+`client-check` right after it found no saved network yet, a second one a
+minute later connected). The daemon's client check would have done that, but
+it ran only with `WIRELESS=1`. **Now** `66-aawifi.sh` with `WIRELESS=0` and
+`RESCUE=1` (the defaults) runs `nac-aawifi client-watch`: the same check
+(`client_watch_step`, shared with the daemon: every 5 minutes after the first
+3, connect the saved network if it's in range, after 2 failed connects in a
+row the chip reset, at most every 10 minutes, never during a session, a call
+or ringing) and nothing else: no hotspot, no Bluetooth rescue. The manager's
+status shows it as `AW_WATCH` apart from the daemon's `AW_DAEMON`. `RESCUE=0`
+switches it off, and removing the app writes `RESCUE=0` before it runs 66.
+
 ### Session froze when the phone left the hotspot (2026-12-04)
 
 On 44.07 a phone leaving the hotspot left Android Auto frozen on its last

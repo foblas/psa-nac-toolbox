@@ -61,6 +61,22 @@ def test_parse_status():
     assert st.daemon_pid == "9" and st.hooked_pid == "42" and st.state.startswith("on:")
     st = aw.parse_status("AW_STATE=off: WIRELESS=0\n")
     assert not (st.installed or st.patched or st.daemon_pid or st.hooked_pid)
+    st = aw.parse_status("AW_WATCH=77\nAW_STATE=off: WIRELESS=0 in x; Wi-Fi client watch 77\n")
+    assert st.watch_pid == "77" and not st.daemon_pid
+
+
+@needs_sh
+def test_status_tells_the_daemon_from_the_client_watch(tmp_path):
+    """pidof lists both; their command lines (NUL-separated) tell them apart."""
+    cmd = aw.status_command()
+    part = cmd[cmd.index("for d in $(pidof nac-aawifi)"):cmd.index("done; ") + len("done; ")]
+    for pid, args in (("11", ["nac-aawifi", "daemon", "/x/aawifi.conf"]),
+                      ("12", ["nac-aawifi", "client-watch", "/x/aawifi.conf"])):
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "cmdline").write_bytes(b"\0".join(a.encode() for a in args) + b"\0")
+    script = ("pidof() { echo 11 12; }; " + part.replace("/proc/", tmp_path.as_posix() + "/"))
+    r = subprocess.run([SH, "-c", script], capture_output=True, text=True)
+    assert r.stdout.split() == ["AW_DAEMON=11", "AW_WATCH=12"], r.stdout + r.stderr
 
 
 def test_commands():
@@ -68,7 +84,7 @@ def test_commands():
     assert apply.index(aw.AANAV_START) < apply.index(aw.START)  # the hook first, then the rest
     assert f"rm -f {aw.FAILED}" in apply and f"rm -f {aw.FAILED}" not in aw.apply_command(retry_failed=False)
     rm = aw.remove_command(keep_settings=True)
-    assert "WIRELESS=0" in rm and aw.LIB in rm and aw.DAEMON in rm and aw.HELPER in rm
+    assert "WIRELESS=0\\nRESCUE=0" in rm and aw.LIB in rm and aw.DAEMON in rm and aw.HELPER in rm
     assert aw.KEY not in rm and aw.KEY in aw.remove_command(keep_settings=False)
     assert f"rm -f {aw.AANAV_START}" not in rm  # 65-aanav.sh stays for turn-by-turn
 
@@ -245,7 +261,7 @@ def test_daemon_resets_the_wifi_chip_when_the_hotspot_wont_start():
     """After a failed ap-on: with RESCUE=1, at most every 10 minutes, never during a session, any
     Android Auto session, a call or ringing: restart wifi.service and ap-on once more."""
     c = (Path(__file__).resolve().parents[1] / "nac_src" / "aawifi" / "aawifi.c").read_text(encoding="utf-8")
-    assert "if (!ap_on && st.rescue && wifi_reset_allowed(&bus, last_wifi_reset))" in c
+    assert "if (!ap_on && st.rescue && wifi_reset_allowed(&bus, watch.last_wifi_reset))" in c
     assert '#define WIFI_RESET_EVERY 600' in c and 'system("systemctl restart wifi.service")' in c
     allowed = c[c.index("static int wifi_reset_allowed"):c.index("static void reset_wifi")]
     assert "session_running() || aa_session_any(bus)" in allowed and "|| busy)" in allowed
@@ -394,11 +410,22 @@ def test_66_restores_the_client_after_a_reboot():
 
 def test_daemon_watches_the_client_while_idle():
     c = (Path(__file__).resolve().parents[1] / "nac_src" / "aawifi" / "aawifi.c").read_text(encoding="utf-8")
-    assert ("if (st.rescue && !ap_on && !client_off && !session && !last && now - started >= CLIENT_CHECK_AFTER &&"
-            in c)
-    assert 'helper_rc(&st, "client-check")' in c
+    assert "if (st.rescue && !ap_on && !client_off && !session && !last)\n            client_watch_step(" in c
+    assert "now - w->started < CLIENT_CHECK_AFTER || now - w->last_check < CLIENT_CHECK_EVERY" in c
+    assert 'helper_rc(st, "client-check")' in c
     assert 'reset_wifi("the NAC\'s Wi-Fi client doesn\'t get back on its network")' in c
+    # the same check alone, while wireless is off
+    assert '!strcmp(argv[1], "client-watch")' in c and "client_watch_step(&st, &bus, &w, time(NULL))" in c
     assert "#define CLIENT_CHECK_EVERY 300" in c and "#define CLIENT_FAILURES 2" in c
+
+
+def test_66_watches_the_client_while_wireless_is_off():
+    s = rf.read(aw.START).decode()
+    off = s[s.index('if [ "$WIRELESS" != 1 ]'):s.index("# --- the Bluetooth patch ---")]
+    assert 'if [ "$RESCUE" != 0 ] && [ -x "$BIN/nac-aawifi" ]; then\n        start_supervisor client-watch' in off
+    assert off.index("stop_daemon") < off.index("start_supervisor client-watch")
+    assert "start_supervisor daemon" in s
+    assert 'RESCUE=$(setting RESCUE); RESCUE=${RESCUE:-1}' in s
 
 
 def test_daemon_checks_the_hotspot_itself():
