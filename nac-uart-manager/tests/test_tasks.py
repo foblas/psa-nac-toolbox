@@ -22,15 +22,35 @@ def test_every_step_references_a_registered_action():
             get_action_class(step.action_id)
 
 
+def test_every_action_is_reachable_from_a_task():
+    """A new action needs a Task (Tasks tab) or a reason in NO_TASK."""
+    from nac_manager.actions.registry import list_actions
+    from nac_manager.tasks import NO_TASK
+
+    registered = {action["id"] for action in list_actions()}
+    used = {step.action_id for task in TASKS for step in task.steps}
+    assert registered - used - NO_TASK.keys() == set(), "add a Task in tasks.py or a reason in NO_TASK"
+    assert NO_TASK.keys() <= registered, "NO_TASK names an action that no longer exists"
+    assert not NO_TASK.keys() & used, "NO_TASK names an action a task uses"
+
+
 def test_every_task_has_a_navigation_entry():
     from nac_manager.tui.task_navigation import APP_GROUPS, SECTIONS, TEXT
 
-    entries = [entry for _, group in SECTIONS for entry in group]
+    entries = [entry for section in SECTIONS for entry in section.entries]
     assert {entry for entry in entries if entry.startswith("app-")} == {f"app-{app}" for app in APP_GROUPS}
     tasks = [entry for entry in entries if not entry.startswith("app-")]
     tasks.extend(task for group in APP_GROUPS.values() for task in group)
-    assert sorted(tasks) == sorted(task.id for task in TASKS)
+    assert sorted(tasks) == sorted(task.id for task in TASKS), "place each task once in task_navigation.py"
     assert set(tasks) == TEXT.keys()
+
+
+def test_a_task_left_out_of_the_sections_still_shows():
+    from nac_manager.tui.task_navigation import OTHER, SECTIONS, sections
+
+    assert sections([task.id for task in TASKS]) == list(SECTIONS)
+    extra = sections([*(task.id for task in TASKS), "new_task"])[-1]
+    assert (extra.title, extra.entries) == (OTHER, ("new_task",))
 
 
 def test_read_only_tasks_only_use_read_only_actions():

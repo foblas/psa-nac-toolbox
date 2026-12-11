@@ -158,7 +158,7 @@ class _FakeNac:
         pass
 
 
-async def test_tasks_groups_installed_apps_and_finds_advanced_actions(tmp_path):
+async def test_tasks_groups_installed_apps_and_lists_every_task(tmp_path):
     from nac_manager import usbupdate as uu
     from nac_manager.models import CommandResult
     from nac_manager.tui.app import NACManagerApp
@@ -186,7 +186,12 @@ async def test_tasks_groups_installed_apps_and_finds_advanced_actions(tmp_path):
             await pilot.pause(0.02)
         assert "Update NAC apps" in str(title.render())
         assert "v5" in str(listing.get_option("app-topswipe").prompt)
-        assert "reboot" not in [option.id for option in listing.options]
+        # Every task is in the list, without a switch: directly or as an app's button
+        from nac_manager.tasks import TASKS
+        from nac_manager.tui.task_navigation import TASK_APP
+        shown = {option.id for option in listing.options}
+        assert {t.id for t in TASKS if t.id not in TASK_APP} <= shown
+        assert {f"app-{app}" for app in TASK_APP.values()} <= shown
         assert app.query_one("#btn-task-updater", Button).display
         await pilot.pause()
         assert await pilot.click("#btn-task-updater")
@@ -218,7 +223,6 @@ async def test_tasks_groups_installed_apps_and_finds_advanced_actions(tmp_path):
         search.value = ""
         await pilot.pause()
         assert "Update NAC apps" in str(title.render())
-        assert await pilot.click("#task-advanced")
         assert "reboot" in [option.id for option in listing.options]
 
 

@@ -22,7 +22,7 @@ from nac_manager.app import NACManager
 from nac_manager.models import ActionStatus, DangerLevel
 from nac_manager.tasks import TASKS, Task, coerce_values, context_defaults, get_task
 from nac_manager.tui.package_picker import PackagePicker
-from nac_manager.tui.task_navigation import APP_GROUPS, SECTIONS, TASK_APP, TEXT, UPDATE_TASK, TaskText, search_text
+from nac_manager.tui.task_navigation import APP_GROUPS, TASK_APP, TEXT, UPDATE_TASK, TaskText, search_text, sections
 from nac_manager.tui.worker_errors import WorkerErrorMixin
 
 _DANGER_STYLE = {
@@ -72,9 +72,8 @@ class ConfirmScreen(ModalScreen[bool]):
 class TasksScreen(WorkerErrorMixin, Horizontal):
     DEFAULT_CSS = """
     TasksScreen { height: 1fr; }
-    #task-list-col { width: 34; height: 1fr; border-right: solid $primary-darken-2; }
+    #task-list-col { width: 42; height: 1fr; border-right: solid $primary-darken-2; }
     #task-search { height: 3; }
-    #task-advanced { height: 2; }
     #task-list { height: 1fr; border: none; }
     #task-main { width: 1fr; height: 1fr; padding: 0 1; }
     #task-detail { height: 2fr; scrollbar-size-vertical: 1; }
@@ -104,7 +103,6 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         self._overview: str | None = None
         self._nav_id: str | None = None
         self._search = ""
-        self._advanced = False
         self._inventory: uu.Status | None = None
         self._inventory_runner: Any = None
         self._inventory_generation = 0
@@ -127,7 +125,6 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             listing = OptionList(*options, id="task-list")
             listing.highlighted = next(i for i, option in enumerate(options) if option.id == UPDATE_TASK)
             yield listing
-            yield Checkbox("Show advanced", id="task-advanced")
         with Vertical(id="task-main"):
             with VerticalScroll(id="task-detail"):
                 yield Static("Select a task", id="task-title")
@@ -177,11 +174,9 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
                     matches.append(Option(self._prompt(task.id), id=task.id))
             return matches or [Option("No matching tasks", disabled=True)]
         options = []
-        for title, entries in SECTIONS:
-            if title == "Advanced" and not self._advanced:
-                continue
-            options.append(Option(Text(title, style="bold"), disabled=True))
-            options.extend(Option(self._prompt(entry), id=entry) for entry in entries)
+        for section in sections([task.id for task in TASKS]):
+            options.append(Option(Text(section.title, style="bold"), disabled=True))
+            options.extend(Option(self._prompt(entry), id=entry) for entry in section.entries)
         return options
 
     def _refresh_prompts(self) -> None:
@@ -454,10 +449,6 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
         self._field_changed(event.input, event.value)
 
     async def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
-        if event.checkbox.id == "task-advanced":
-            self._advanced = event.value
-            await self._rebuild_navigation()
-            return
         self._field_changed(event.checkbox, event.value)
 
     def _field_changed(self, widget: Any, value: Any) -> None:

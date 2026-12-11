@@ -16,12 +16,37 @@ APP_GROUPS = {
     "usbupdate": ("usbupdate_install", "usbupdate_remove"),
 }
 TASK_APP = {task: app for app, tasks in APP_GROUPS.items() for task in tasks}
+
+
+@dataclass(frozen=True)
+class Section:
+    title: str
+    entries: tuple[str, ...]
+
+
+# Every task in nac_manager.tasks.TASKS belongs in exactly one place: an entry
+# here or a task of an APP_GROUPS app (tests/test_tasks.py checks it). A task
+# left out still shows, under OTHER, so a new one is never hidden.
 SECTIONS = (
-    ("Connect", ("enable_ssh",)),
-    ("Apps & updates", (UPDATE_TASK, *(f"app-{app}" for app in APP_GROUPS))),
-    ("Screen & diagnostics", ("live_view", "screenshot", "ping", "diagnostics", "backup", "cluster_test")),
-    ("Advanced", ("remove_ssh", "browser_open_url", "browser_reload", "browser_restart", "read_file", "chmod", "reboot")),
+    Section("Connect", ("enable_ssh",)),
+    Section("Apps & updates", (UPDATE_TASK, *(f"app-{app}" for app in APP_GROUPS))),
+    Section("Screen & diagnostics", ("live_view", "screenshot", "ping", "diagnostics", "backup", "cluster_test")),
+    Section("Files & transfers", ("read_file", "list_files", "upload_file", "download_file", "make_dir", "chmod",
+                                  "remove_file")),
+    Section("Browser", ("browser_open_url", "browser_reload", "browser_restart", "browser_settings_restore")),
+    Section("Network & services", ("firewall_rules", "firewall_snapshot", "firewall_remove_port", "start_ftp",
+                                   "start_nc_shell", "stop_service")),
+    Section("System", ("run_command", "remove_ssh", "reboot")),
 )
+OTHER = "Other"
+
+
+def sections(task_ids: list[str]) -> list[Section]:
+    """SECTIONS, plus OTHER with the tasks of *task_ids* that have no place in them."""
+    placed = {entry for section in SECTIONS for entry in section.entries}
+    placed.update(TASK_APP)
+    rest = tuple(task_id for task_id in task_ids if task_id not in placed)
+    return [*SECTIONS, Section(OTHER, rest)] if rest else list(SECTIONS)
 
 
 @dataclass(frozen=True)
@@ -58,6 +83,19 @@ TEXT = {
     "appserver_remove": TaskText("Remove App service", "Remove the local service. Connected Apps can load from the bridge again.", "Remove service"),
     "usbupdate_install": TaskText("Set up the USB updater", "Install or upgrade the updater that applies packages from USB or this manager.", "Set up updater"),
     "usbupdate_remove": TaskText("Remove the USB updater", "Turn off package installation from USB and the manager.", "Remove updater"),
+    "list_files": TaskText("List a folder", "Show the files in a folder on the NAC.", "List folder"),
+    "upload_file": TaskText("Copy a file to the NAC", "Send a file from this PC to the NAC over the network.", "Copy file"),
+    "download_file": TaskText("Copy a file from the NAC", "Save a file from the NAC on this PC.", "Copy file"),
+    "make_dir": TaskText("Create a folder", "Create a folder on the NAC.", "Create folder"),
+    "remove_file": TaskText("Delete a file", "Delete one file on the NAC. This can't be undone.", "Delete file"),
+    "browser_settings_restore": TaskText("Restore browser settings", "Put back the browser settings from before the first edit.", "Restore settings"),
+    "firewall_rules": TaskText("Show firewall rules", "List the NAC's current firewall rules.", "Show rules"),
+    "firewall_snapshot": TaskText("Save a firewall snapshot", "Record the full firewall ruleset in the Journal.", "Save snapshot"),
+    "firewall_remove_port": TaskText("Close a firewall port", "Remove the rules that allow a port from one address.", "Close port"),
+    "start_ftp": TaskText("Start an FTP server", "Serve a folder of the NAC over FTP (experimental, no login).", "Start FTP"),
+    "start_nc_shell": TaskText("Start a raw network shell", "Open an unauthenticated shell on a TCP port. Bench use only.", "Start shell"),
+    "stop_service": TaskText("Stop a service", "Stop a process on the NAC by its PID.", "Stop process"),
+    "run_command": TaskText("Run a shell command", "Run one command on the NAC and show its output.", "Run command"),
     "remove_ssh": TaskText("Remove permanent SSH", "Remove the SSH service and its boot configuration.", "Remove SSH"),
     "browser_open_url": TaskText("Open a URL on the NAC", "Show a local or web address in Connected Apps.", "Open URL"),
     "browser_reload": TaskText("Reload the NAC browser", "Reload the page currently open in Connected Apps.", "Reload page"),

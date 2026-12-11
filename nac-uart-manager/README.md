@@ -26,7 +26,9 @@ A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC he
 - **Screenshot** (over SSH) — save what a NAC display shows as PNG (Tasks → Take a screenshot, or `nac-screenshot`)
 - **Firmware backup** (over SSH) — raw NAND, UBI volumes and eMMC partitions, each SHA-256 verified end to end, resumable (Tasks → Back up firmware, or `nac-backup`)
 
-In **Tasks**, use **Search tasks** to find any action, including advanced ones.
+In **Tasks**, every task is listed, grouped by purpose (scroll for Files & transfers, Browser,
+Network & services and System); **Search tasks** narrows the list.
+Every action the manager has is reachable from a task here (`tests/test_tasks.py` checks it).
 Choose an app under **Apps & updates** to see its installed version and controls.
 **Technical details** shows the commands for the selected task.
 
@@ -66,7 +68,7 @@ NAC's writable flash) instead of `/tmp/ssh`, and starts it at every boot:
   own scripts there. `touch /Data/mnt-wt/custom/disabled` skips them all at the next boot.
 - The Dashboard shows whether permanent SSH is installed (port, address, boot hook), and
   Set up SSH access is unavailable while it is: remove it first to change it.
-- Tasks → Advanced → Remove permanent SSH stops Dropbear, closes the port and deletes the files; the boot
+- Tasks → System → Remove permanent SSH stops Dropbear, closes the port and deletes the files; the boot
   hook stays unless that option is ticked.
 
 The scripts are in the repo at the paths they get on the NAC, under

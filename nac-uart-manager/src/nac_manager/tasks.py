@@ -704,6 +704,17 @@ TASKS: list[Task] = [
         steps=[TaskStep("browser_restart", "Restart Connected Apps and the engine")],
     ),
     Task(
+        id="browser_settings_restore",
+        name="Browser: restore original settings",
+        category="Custom",
+        description=(
+            "Put back the browser's settings.ini as it was before the first save from the Browser "
+            "tab (settings.ini.orig), and restart Connected Apps so it reads them. Edit the "
+            "settings themselves in the Browser tab."
+        ),
+        steps=[TaskStep("brw_settings_restore", "Restore settings.ini.orig and restart the browser")],
+    ),
+    Task(
         id="read_file",
         name="Read a text file",
         category="Files",
@@ -715,6 +726,168 @@ TASKS: list[Task] = [
         steps=[TaskStep("file_cat", "Read file",
                         params=lambda v: {"path": v["path"], "max_lines": v["max_lines"]})],
         read_only=True,
+    ),
+    Task(
+        id="list_files",
+        name="List a folder",
+        category="Files",
+        description="Show the files in a folder on the NAC (ls -la). Read-only. The Files tab browses folders too.",
+        params=[ActionParam("path", "Folder on the NAC", required=False, default="/tmp")],
+        steps=[TaskStep("file_ls", "List folder", params=lambda v: {"path": v["path"]})],
+        read_only=True,
+    ),
+    Task(
+        id="make_dir",
+        name="Create a folder",
+        category="Files",
+        description="Create a folder (and its parents) on the NAC. It can be removed again from the Journal.",
+        params=[ActionParam("path", "Folder to create on the NAC")],
+        steps=[TaskStep("file_mkdir", "Create folder", params=lambda v: {"path": v["path"]})],
+    ),
+    Task(
+        id="remove_file",
+        name="Delete a file",
+        category="Files",
+        description="Delete one file on the NAC. This can't be undone.",
+        params=[ActionParam("path", "File to delete on the NAC")],
+        steps=[TaskStep("file_rm", "Delete file", params=lambda v: {"path": v["path"]})],
+    ),
+    Task(
+        id="upload_file",
+        name="Copy a file to the NAC",
+        category="Files",
+        description=(
+            "Copy a file from this PC to the NAC over the network (BusyBox nc). The transfer port "
+            "is opened for this PC only while copying. The Transfers and Files tabs do the same "
+            "with a file picker and progress."
+        ),
+        params=[
+            ActionParam("file", "File on this PC", type="path"),
+            ActionParam("remote_dir", "Folder on the NAC", required=False, default="/tmp"),
+            ActionParam("remote_name", "Name on the NAC (empty: same name)", required=False, default=""),
+            _P_NAC_IP,
+            _P_SOURCE_IP,
+            _P_IFACE,
+            ActionParam("port", "Transfer port (temporary)", type="int", required=False, default=9001),
+        ],
+        steps=[TaskStep("transfer_file", "Copy the file to the NAC",
+                        params=lambda v: {"local_path": v["file"], "remote_dir": v["remote_dir"],
+                                          "remote_name": v["remote_name"], "nac_ip": v["nac_ip"],
+                                          "source_ip": v["source_ip"], "interface": v["interface"],
+                                          "port": v["port"]})],
+    ),
+    Task(
+        id="download_file",
+        name="Copy a file from the NAC",
+        category="Files",
+        description=(
+            "Copy a file from the NAC to this PC over the network (BusyBox nc), checked with "
+            "SHA-256. The transfer port is opened for this PC only while copying; the file itself "
+            "stays as it is. The Files tab does the same with a file browser."
+        ),
+        params=[
+            ActionParam("remote_path", "File on the NAC"),
+            ActionParam("save_to", "Save as (full path on this PC)"),
+            _P_NAC_IP,
+            _P_SOURCE_IP,
+            _P_IFACE,
+            ActionParam("port", "Transfer port (temporary)", type="int", required=False, default=9001),
+        ],
+        steps=[TaskStep("download_file", "Copy the file to this PC",
+                        params=lambda v: {"remote_path": v["remote_path"], "local_path": v["save_to"],
+                                          "nac_ip": v["nac_ip"], "source_ip": v["source_ip"],
+                                          "interface": v["interface"], "port": v["port"]})],
+    ),
+    Task(
+        id="firewall_rules",
+        name="Show firewall rules",
+        category="Network",
+        description="Show the NAC's iptables INPUT and OUTPUT chains and their policies. Read-only. Also on the Firewall tab.",
+        steps=[TaskStep("fw_list", "List firewall rules")],
+        read_only=True,
+    ),
+    Task(
+        id="firewall_snapshot",
+        name="Save a firewall snapshot",
+        category="Network",
+        description="Record the NAC's full iptables ruleset in the Journal on this PC, to compare or restore later. Read-only on the NAC.",
+        steps=[TaskStep("fw_snapshot", "Save the ruleset")],
+        read_only=True,
+    ),
+    Task(
+        id="firewall_remove_port",
+        name="Close a firewall port",
+        category="Network",
+        description=(
+            "Remove the INPUT and OUTPUT rules that allow a TCP port from one address (as Enable "
+            "SSH access or a transfer adds them). Also on the Firewall tab."
+        ),
+        params=[
+            ActionParam("port", "TCP port", type="int"),
+            ActionParam("source_ip", "Allowed address to remove", type="ip"),
+            _P_IFACE,
+        ],
+        steps=[TaskStep("fw_remove_port", "Remove the port rules",
+                        params=lambda v: {"port": v["port"], "source_ip": v["source_ip"],
+                                          "interface": v["interface"]})],
+    ),
+    Task(
+        id="start_ftp",
+        name="Start an FTP server",
+        category="Services",
+        description=(
+            "Start BusyBox ftpd on the NAC (experimental: passive mode may not work). No login, "
+            "and it is gone after a reboot. Stop it from the Services tab or with Stop a service."
+        ),
+        params=[
+            ActionParam("port", "FTP control port", type="int", required=False, default=2121),
+            ActionParam("root_dir", "Folder to serve", required=False, default="/tmp"),
+        ],
+        steps=[TaskStep("svc_ftp", "Start ftpd",
+                        params=lambda v: {"port": v["port"], "root_dir": v["root_dir"]})],
+    ),
+    Task(
+        id="start_nc_shell",
+        name="Start a raw network shell",
+        category="Services",
+        description=(
+            "Start a BusyBox nc listener that gives /bin/sh to anyone who connects to the port: "
+            "no login, no terminal. For a bench without SSH only; prefer Enable SSH access. Gone "
+            "after a reboot. Stop it from the Services tab or with Stop a service."
+        ),
+        params=[ActionParam("port", "TCP port", type="int", required=False, default=23)],
+        steps=[TaskStep("svc_nc_shell", "Start the listener", params=lambda v: {"port": v["port"]})],
+    ),
+    Task(
+        id="stop_service",
+        name="Stop a service",
+        category="Services",
+        description=(
+            "Stop a process on the NAC by its PID, after checking that its command line contains "
+            "the expected name. The Services tab lists the services the manager started, with PIDs."
+        ),
+        params=[
+            ActionParam("pid", "Process ID", type="int"),
+            ActionParam("expected_name", "Expected name in its command line (empty: don't check)",
+                        required=False, default=""),
+        ],
+        steps=[TaskStep("svc_stop", "Stop the process",
+                        params=lambda v: {"pid": v["pid"], "expected_name": v["expected_name"]})],
+    ),
+    Task(
+        id="run_command",
+        name="Run a shell command",
+        category="System",
+        description=(
+            "Run one shell command on the NAC and show its output. Nothing checks what it does: "
+            "prefer read-only commands. The Console tab gives a full shell."
+        ),
+        params=[
+            ActionParam("command", "Shell command"),
+            ActionParam("timeout", "Timeout in seconds", type="float", required=False, default=10.0),
+        ],
+        steps=[TaskStep("run_command", "Run the command",
+                        params=lambda v: {"command": v["command"], "timeout": v["timeout"]})],
     ),
     Task(
         id="chmod",
@@ -742,6 +915,15 @@ TASKS: list[Task] = [
         steps=[TaskStep("nac_reboot", "Reboot")],
     ),
 ]
+
+
+# Every registered action is a step of some task above, so the Tasks tab reaches
+# it, or is listed here with the reason it can't be one (tests/test_tasks.py
+# checks it). A new action therefore needs a Task (and its place in
+# tui/task_navigation.py), or an entry here.
+NO_TASK: dict[str, str] = {
+    "brw_settings_save": "takes the whole settings.ini text from the Browser tab's editor",
+}
 
 
 def get_task(task_id: str) -> Task:
