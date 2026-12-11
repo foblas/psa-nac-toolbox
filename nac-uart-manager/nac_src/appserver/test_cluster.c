@@ -306,14 +306,15 @@ int main(void)
             sprintf(sig, "%02x%02x00000000000001000000%02x", (919 + i) & 0xff, (919 + i) >> 8, want_lane[i]);
             CHECK(strstr(got, sig), "lane signal %d = %d", 919 + i, want_lane[i]);
         }
-        CHECK(strstr(got, "ad030000000000000100000000") && strstr(got, "ae030000000000000100000000"),
-              "NOM_SORTIE and PANNEAU empty: %s", got);
+        CHECK(strstr(got, "ad03000000000000100000000000000000000000000000000000000000") &&
+                  strstr(got, "ae030000000000000100000000"),
+              "NOM_SORTIE 16 zero bytes (a 25-byte frame, as TomTom's), PANNEAU empty: %s", got);
         CHECK(!strstr(got, "b2030000") && !strstr(got, "5a000000"), "the lanes alone");
     }
     cluster_body(&st, CLUSTER_LANE_END, &body);
     hex(&body, got);
     CHECK(strstr(got, "9b030000000000000100000001") && strstr(got, "ac030000000000000100000000") &&
-          strstr(got, "aa03000000000000010000001b") && strstr(got, "a2030000000000000100000000"),
+          strstr(got, "aa03000000000000010000001f") && strstr(got, "a2030000000000000100000000"),
           "the lanes' end: no lanes, FIN_CONSIGNE 0, distance invalid, bar off: %s", got);
 
     /* the setting */

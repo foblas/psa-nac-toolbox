@@ -48,6 +48,7 @@ static int g_sig_offset = 0;
 #define DISTANCE_UNKNOWN 0x1FFF
 #define ZOOM_DISTANCE_MAX 26      /* DISTANCE_CONS: PSA's table up to 2.4 km, as DISTANCE_PRECONS */
 #define ZOOM_DISTANCE_INVALID 0x1B
+#define LANE_DISTANCE_INVALID 0x1F  /* what TomTom ends its lanes with (capture 2026-12-11) */
 #define SEGMENT_BASIC 0x01
 #define SEGMENT_ARROW 0x02       /* SEG_ANGLE_n: 0 off, 1 basic, 2 arrow, 3 one way */
 #define PREVIEW_METERS 1000
@@ -441,10 +442,14 @@ static void put_lane(struct dbus_buffer *b, const struct cluster_state *s, int e
     put1(b, SIG_LANE_JUNCTION_VIEW, end ? 0 : s->lane_view);
     for (int i = 0; i < 8; i++)  /* as the zoom's bar */
         put1(b, SIG_LANE_SEG_DEC_1 + i, !end && i >= 8 - s->bar);
-    put1(b, SIG_LANE_DISTANCE, end ? ZOOM_DISTANCE_INVALID : s->distance);
+    put1(b, SIG_LANE_DISTANCE, end ? LANE_DISTANCE_INVALID : s->distance);
     put1(b, SIG_LANE_PICTO_BIFURCATION, end ? 0 : s->lane_picto);
     put1(b, SIG_LANE_FIN_CONSIGNE, end ? 0 : 1);
-    put_signal(b, SIG_LANE_NOM_SORTIE, &none, 1);
+    /* TomTom's frame is 25 bytes: NOM_SORTIE is a fixed 16 (zeros when
+     * there's no exit name). Sent as 1 byte, the frame was 10 bytes and the
+     * MATT showed only a blank picture (bench, 2026-12-10/11). */
+    unsigned char exit_name[16] = {0};
+    put_signal(b, SIG_LANE_NOM_SORTIE, exit_name, sizeof exit_name);
     put_signal(b, SIG_LANE_PANNEAU, &none, 1);
 }
 
