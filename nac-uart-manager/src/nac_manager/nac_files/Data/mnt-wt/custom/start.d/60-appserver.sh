@@ -10,6 +10,13 @@
 # PyPSADiag's Websocket mode (Tasks > Custom > ELM327 websocket for PyPSADiag;
 # nac_src/BLUETOOTH_SPP.md). Without that line it doesn't touch Bluetooth.
 #
+# It also keeps errorPageEnabled=false, the factory value, in the browser's
+# settings.ini. With true, Connected Apps replaces any page by an error page
+# while the NAC has no network, and that page (customErrorPagePath) is only a
+# placeholder that doesn't exist: the app served from here was thrown away at
+# every start before the Wi-Fi came up (nac_src/NAC_BROWSER.md). A
+# customErrorPagePath of one's own is left alone.
+#
 # Installed by nac-uart-manager from
 # src/nac_manager/nac_files/Data/mnt-wt/custom/start.d/60-appserver.sh;
 # source in nac_src/appserver/. Must keep LF line endings.
@@ -18,6 +25,23 @@ B=/Data/mnt-wt/custom/bin/nac-appserver
 W=/Data/mnt-wt/custom/www
 PIDFILE=/tmp/nac-appserver.pid
 ELM327_CONF=/Data/mnt-wt/custom/etc/elm327.conf
+BRW_INI=/Data/mnt-wt/ovip-sys-brw-webbrowser/userdata/brw/uid0bcid0/settings.ini
+
+error_page_on() {
+  grep -q '^errorPageEnabled=true' "$BRW_INI" 2>/dev/null &&
+    grep -q '^customErrorPagePath=.*/uidXaidY/' "$BRW_INI"
+}
+error_page_off() {
+  cp -p "$BRW_INI" "$BRW_INI.fix" &&
+    sed 's/^errorPageEnabled=true/errorPageEnabled=false/' "$BRW_INI" > "$BRW_INI.fix" &&
+    [ -s "$BRW_INI.fix" ] && mv "$BRW_INI.fix" "$BRW_INI" && sync
+}
+if error_page_on; then
+  error_page_off && echo "browser: errorPageEnabled was on, switched off"
+  # Connected Apps rewrites the file about now and can put the old value back,
+  # and reads the setting about 20 s later: look again in between.
+  (for i in 1 2 3 4 5; do sleep 3; error_page_on && error_page_off; done) < /dev/null > /dev/null 2>&1 &
+fi
 
 [ -x "$B" ] || { echo "$B missing"; exit 1; }
 mkdir -p "$W"

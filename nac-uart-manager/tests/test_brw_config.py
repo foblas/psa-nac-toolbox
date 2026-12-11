@@ -146,6 +146,19 @@ def test_check_value_and_lists():
     assert bc.join_list(e, ["A", "B"]) == "A, B"
 
 
+def test_error_page_needs_a_page_of_its_own():
+    """errorPageEnabled=true with the factory's placeholder path leaves Connected
+    Apps on "No such file" whenever it starts before the Wi-Fi is up."""
+    from nac_manager.actions.brw_config import SaveBrowserSettings
+    factory = "/mnt/userdata/browser/uidXaidY/errorlogger/errorpage.html"
+    ini = "[BrowserSettings]\nerrorPageEnabled={}\n\n[ErrorLogger]\ncustomErrorPagePath={}\n"
+    check = SaveBrowserSettings(_Runner()).check  # type: ignore[arg-type]
+    assert "customErrorPagePath" in check(content=ini.format("true", factory), base_sha="x")[0]
+    assert check(content=ini.format("false", factory), base_sha="x") == []
+    assert check(content=ini.format("true", "/Data/mine.html"), base_sha="x") == []
+    assert check(content=SETTINGS, base_sha="x") == []
+
+
 def _read_output(text: str = SETTINGS, sha: str | None = None, orig: bool = False) -> str:
     return (f"BRWINI_SHA={sha or bc.sha256(text)}\n" + ("BRWINI_ORIG\n" if orig else "") +
             "BRWINI_RUNNING=1\nBRWINI_BEGIN\n" + text + "BRWINI_END\nBRWFAC_BEGIN\n" + FACTORY + "BRWFAC_END\n")

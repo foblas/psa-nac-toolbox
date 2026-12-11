@@ -55,7 +55,6 @@ COMMON = [
     ("BrowserSettings", "javascriptCanOpenWindows"),
     ("BrowserSettings", "popupAllowed"),
     ("BrowserSettings", "defaultZoom"),
-    ("BrowserSettings", "errorPageEnabled"),
     ("Certificates", "sslErrorHandling"),
     ("Plugin", "activated"),
     ("Gestures", "gesturePanSupport"),
@@ -286,6 +285,16 @@ def check_value(e: Entry, value: str) -> str:
         return "one of " + ", ".join(c for c, _ in e.choices)
     if '"' in value or "\\" in value:
         return 'no " or \\ (Qt would read them as escapes)'
+    return ""
+
+
+def check_doc(doc: IniDoc) -> str:
+    """Why the file shouldn't be saved as it is ("" = it can)."""
+    on, page = doc.get("BrowserSettings", "errorPageEnabled"), doc.get("ErrorLogger", "customErrorPagePath")
+    if on and on.value == "true" and page and "/uidXaidY/" in page.value:
+        return ("errorPageEnabled=true needs an error page of your own in customErrorPagePath: the "
+                "factory path doesn't exist, and Connected Apps then shows only \"No such file\" "
+                "instead of any page while the NAC has no network. Set errorPageEnabled to false")
     return ""
 
 

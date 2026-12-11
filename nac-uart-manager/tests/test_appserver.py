@@ -120,6 +120,28 @@ def test_start_script(tmp_path):
     assert "started -w" in out and (tmp_path / "www").is_dir()
 
 
+@pytest.mark.skipif(not SH, reason="no POSIX sh")
+def test_start_script_switches_the_browsers_error_page_off(tmp_path):
+    ini = tmp_path / "settings.ini"
+    script = rf.read(asv.START).decode().replace(
+        "/Data/mnt-wt/ovip-sys-brw-webbrowser/userdata/brw/uid0bcid0/settings.ini", ini.as_posix())
+    head = script[:script.index('\n[ -x "$B" ]')].replace("sleep 3", "sleep 0.1")  # before the service starts
+
+    def run(text: str) -> str:
+        ini.write_bytes(text.encode())
+        return subprocess.run([SH, "-c", head + "\nwait"], capture_output=True, text=True).stdout
+
+    factory = "customErrorPagePath=/mnt/userdata/browser/uidXaidY/errorlogger/errorpage.html\n"
+    rest = "[BrowserSettings]\ntemplates=User1, LANG:%LANG%\nerrorPageEnabled={}\n"
+    assert "switched off" in run(rest.format("true") + factory)
+    assert ini.read_bytes().decode() == rest.format("false") + factory  # nothing else changed
+    assert not list(tmp_path.glob("*.fix"))
+    for text in (rest.format("false") + factory, rest.format("true") + "customErrorPagePath=/Data/mine.html\n"):
+        assert run(text) == "" and ini.read_bytes().decode() == text
+    ini.unlink()
+    assert subprocess.run([SH, "-c", head], capture_output=True, text=True).stdout == ""  # no browser yet
+
+
 class Runner:
     """Records commands and answers like the NAC's shell would. log: the
     service's log, as it is when the install reads it."""

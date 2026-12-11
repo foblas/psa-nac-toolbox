@@ -148,6 +148,59 @@ Security findings about this browser are in
   - The NAC's firewall accepts everything on loopback (`-i lo` and `-o lo`
     ACCEPT); other traffic is dropped unless a rule opens it.
 
+## "Error opening .../errorpage.html" at start (2026-12-12)
+
+Connected Apps often came up as a white page with only `Error opening
+/mnt/userdata/browser/uidXaidY/errorlogger/errorpage.html: No such file or
+directory`, until the browser was restarted.
+
+**Cause:** `errorPageEnabled=true` in `[BrowserSettings]` of the browser's
+`settings.ini`. The factory value is `false`.
+- With `true`, the HMI app (`libWebPortalAL`, `CPageWindow::sltUrlChanged`)
+  replaces **any** page that isn't local by the error page while the NAC has no
+  network. The `data:` start page counts as not local, although nac-appserver
+  serves the app on loopback and needs no network.
+- The error page is `customErrorPagePath`, which is a factory placeholder: the
+  path doesn't exist, so the engine shows its own "Error opening" text.
+- The browser creates its page about 62 s after power-up. The Wi-Fi was up
+  after 40 s on one boot and 218 s on another, so it depended on the boot.
+  After the network came, nothing loaded the start page again. A manual
+  restart worked because the Wi-Fi was up by then.
+
+The DLT log (app `WPAP`, context `WPAL`) of a failing boot:
+
+```
+62.00  setNetworkState ... state: 3                       (3 offline, 1 online)
+62.00  load data:text/html,<body onload=H='0x...';eval(System.Settings.Value('L'))>
+62.09  telematic link offline, opening error page. [ src/PageWindow.cpp : 448 ]
+63.23  OIP_BRW_PAGE_LOAD:LOADED ... [SUCCESS] data:text/html,...   (our page was fine)
+63.38  Error opening /mnt/userdata/.../errorpage.html: No such file or directory
+```
+
+The failed error page changes the URL again, which opens the error page again:
+370 loads in 156 s, each also written to `WebPortalErrorLogs.txt` on the flash.
+
+**Where the `true` came from:** the manager's Browser tab saved it on
+2026-11-19 (journal). Before the repair the file was still byte for byte that
+save. A save with `false` on 2026-12-02 isn't in this NAC's file, so it
+probably went to the other bench NAC (the journal doesn't tell them apart). It
+wasn't a start-up order change, and not the Android Auto hook.
+
+**Fix:**
+- `start.d/60-appserver.sh` sets it back to `false` at every boot, before the
+  browser reads it, and looks again for 15 s because the HMI app rewrites the
+  file at about the same time. It logs `browser: errorPageEnabled was on,
+  switched off`.
+- The manager refuses to save `errorPageEnabled=true`.
+- Both leave it alone when `customErrorPagePath` isn't the factory placeholder.
+  Even then, every page but a local one is replaced while offline.
+
+**Tested on the bench** (42.01.72.32) with the Wi-Fi held off until 130 s:
+with `true` in the file, the boot repaired it and the start page loaded at
+63 s with the link offline. On a second such boot a framebuffer picture at 95 s
+showed the app running, "Bridge not reachable". No error page in either log,
+and no restart.
+
 ## Frames and messages (measured 2026-12-02)
 
 - An iframe made by the page and filled with

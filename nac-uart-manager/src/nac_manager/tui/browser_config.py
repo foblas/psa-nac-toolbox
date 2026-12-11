@@ -406,6 +406,9 @@ class BrowserConfigScreen(WorkerErrorMixin, Vertical):
         if not lines:
             self.app.notify("Nothing changed")
             return
+        if problem := bc.check_doc(bc.IniDoc(text)):
+            self.app.notify(problem, severity="error", timeout=15)
+            return
         changed = sum(1 for x in lines if x.startswith("+") and not x.startswith("+++"))
         title = (f"Save {changed} changed line(s) to {bc.SETTINGS}?\nThe browser is stopped, the file "
                  "written and the browser started again (about 10 s); the page open now is gone."

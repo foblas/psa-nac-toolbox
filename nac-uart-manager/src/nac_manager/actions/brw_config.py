@@ -64,6 +64,8 @@ class SaveBrowserSettings(Action):
             issues.append("the new file is empty")
         if "\r" in content:
             issues.append("the new file has CR line endings")
+        if problem := bc.check_doc(bc.IniDoc(content)):
+            issues.append(problem)
         return issues
 
     def plan(self, **kwargs: Any) -> ActionPlan:
