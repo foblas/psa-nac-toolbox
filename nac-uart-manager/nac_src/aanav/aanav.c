@@ -27,7 +27,10 @@
  *     1.6 instead of 1.5, so the phone sends lane guidance; it then sends its
  *     turns as 0x8006/0x8007 only, which this library decodes (navpb.c) into
  *     the same turn and distance objects, with the lanes added (see "lanes"
- *     below). Every navigation message is also logged raw.
+ *     below). Every navigation message is also logged raw. At 1.6 the phone
+ *     also waits 2 minutes for the car before its Bluetooth pairing step, so
+ *     the hook tells it the car is ready after each service discovery
+ *     ("Bluetooth at 1.6" below).
  *
  * It changes nothing else: every other call goes to the real functions. It is
  * a no-op in any process other than the projection service, and when
@@ -70,6 +73,7 @@
 /* SetCallbacks(self, a1, table): the table the service built, without the
  * context word Cinemo puts first (Cinemo's own offsets are 4 more) */
 #define CB_FOCUS (0x14 / 4)
+#define CB_DISCOVERY (0x18 / 4) /* serviceDiscoveryRequest: NULL in the service's table */
 #define CB_NEXTTURN (0x64 / 4)
 #define CB_DISTANCE (0x68 / 4)
 
@@ -264,6 +268,69 @@ static void on_focus(void *ctx, void *a, void *b, void *c)
     pthread_attr_destroy(&at);
 }
 
+/* ---- Bluetooth at 1.6: tell the phone the car is ready for pairing ----------- */
+
+/* At 1.6 the phone holds back its BluetoothPairingRequest ("Bypassing the
+ * initial pairing request on purpose", state REQUESTING_CAR_PAIRING_PREPARATION)
+ * and waits up to 2 minutes for the car to say it is ready. Cinemo's 1.5 code
+ * says so only in answer to that request, and the NAC shows the projection only
+ * after the Bluetooth step, so every 1.6 start took 2 minutes longer (bench,
+ * 2026-12-11; ANDROID_AUTO.md). ICinemoAndroidAutoBluetooth::OnReadyForPairing
+ * (vtable +0x14) sends BluetoothPairingResponse (0x8002) {status 0,
+ * already_paired} at once, request or not, and fails harmlessly without a
+ * session. The phone takes it only once it waits (about 3.5 s after service
+ * discovery here; earlier it logs "Wrong transition"), so it is sent once a
+ * second for a while after each service discovery. */
+#define VT_BT_READY (0x14 / 4)
+#define READY_FIRST_S 2
+#define READY_LAST_S 12
+typedef int (*ready_fn)(void *self, int already_paired);
+static volatile int g_ready_session; /* counts service discoveries: a newer one ends the older thread */
+
+static void *ready_thread(void *arg)
+{
+    int session = (int)(long)arg, sent = 0, rc = -1;
+    unsigned *iid = dlsym(RTLD_DEFAULT, "_ZN27ICinemoAndroidAutoBluetooth3iidE");
+    void *bt = NULL;
+
+    if (!iid || !g_aa) {
+        emit("status", "\"msg\":\"bt ready: no Bluetooth IID or object\"");
+        return NULL;
+    }
+    sleep(READY_FIRST_S);
+    for (int s = READY_FIRST_S; s <= READY_LAST_S && session == g_ready_session; s++) {
+        if (!bt && (((qi_fn)g_orig_vt[VT_QUERYINTERFACE])(g_aa, &bt, *iid) != 0 || !bt)) {
+            bt = NULL;
+            emit("status", "\"msg\":\"bt ready: QueryInterface failed\"");
+            return NULL;
+        }
+        rc = ((ready_fn)(*(void ***)bt)[VT_BT_READY])(bt, 1);
+        if (rc == 0)
+            sent++;
+        sleep(1);
+    }
+    if (bt)
+        ((int (*)(void *))(*(void ***)bt)[VT_RELEASE])(bt);
+    emit("status", "\"msg\":\"bt ready\",\"sent\":%d,\"rc\":%d", sent, rc);
+    return NULL;
+}
+
+static void on_discovery(void *ctx)
+{
+    pthread_t t;
+    pthread_attr_t at;
+
+    (void)ctx;
+    emit("status", "\"msg\":\"service discovery\"");
+    if (!g_lanes_enabled)
+        return;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&t, &at, ready_thread, (void *)(long)++g_ready_session) != 0)
+        emit("status", "\"msg\":\"bt ready: no thread\"");
+    pthread_attr_destroy(&at);
+}
+
 /* ---- the hooks ----------------------------------------------------------- */
 
 /* The service's callbacks are small wrappers in its own code, which is loaded at
@@ -296,6 +363,10 @@ static int my_setcallbacks(void *self, void *a1, void *table, void *c)
         if (!t[CB_DISTANCE]) {
             t[CB_DISTANCE] = (void *)on_distance;
             filled |= 2;
+        }
+        if (g_lanes_enabled && !t[CB_DISCOVERY]) {
+            t[CB_DISCOVERY] = (void *)on_discovery;
+            filled |= 4;
         }
         if (t[CB_FOCUS] && t[CB_FOCUS] != (void *)on_focus) {
             g_orig_focus = (focus_fn)t[CB_FOCUS];
