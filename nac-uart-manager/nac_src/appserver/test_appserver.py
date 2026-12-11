@@ -1460,8 +1460,9 @@ def test_cluster_popup_sender():
 
 
 def test_cluster_lane_sender():
-    """Android Auto 1.6 lanes: held back (CLUSTER_SEND_LANES 0, the MATT drew a
-    blank picture): a turn with lanes gets its pop-up, but no ID_EXPORT_NAV_LANE"""
+    """Android Auto 1.6 lanes on the MATT, as TomTom's motorway exit (car capture
+    2026-12-11): the pop-up, then ID_EXPORT_NAV_LANE with the lanes, CARREFOUR 2
+    and PICTO_BIFURCATION 1, and 0x169 without its arrow while they show"""
     with tempfile.TemporaryDirectory() as www:
         sock, conf, sink = (os.path.join(www, n) for n in ("aanav.sock", "aanav.conf", "sink"))
         with open(conf, "w") as f:
@@ -1469,9 +1470,9 @@ def test_cluster_lane_sender():
         p, _ = start(www, "-s", "", "-A", sock, "-K", conf, "-y", sink)
         try:
             check(wait_for(lambda: os.path.exists(sock)), "nav socket created")
-            # as the hook sends a 1.6 turn: the bench's left turn with its two lanes
-            turn = {"type": "turn", "road": "Kőbányai út", "side": 1, "event": 4, "number": 0,
-                    "angle": 0, "imageLen": 0, "imageSeq": 0, "maneuver": 7, "lanes": "4*,1"}
+            # as the hook sends a 1.6 turn: an off-ramp on the right, the right lane of four
+            turn = {"type": "turn", "road": "M0", "side": 2, "event": 8, "number": 0,
+                    "angle": 0, "imageLen": 0, "imageSeq": 0, "maneuver": 7, "lanes": "1,1,5*,5"}
             dist = {"type": "distance", "meters": 1001, "seconds": 60, "display": 1000000, "unit": 2,
                     "destMeters": 184497, "destSeconds": 6592, "eta": "3:09"}
 
@@ -1479,8 +1480,15 @@ def test_cluster_lane_sender():
             nav_send(sock, dict(dist, meters=300))
             check(wait_for(lambda: any(call.get("946") == "01" for call in sink_calls(sink))),
                   "a 1.6 turn with lanes: the pop-up")
-            time.sleep(1.5)
-            check(not any("919" in call for call in sink_calls(sink)), "no lane message")
+            lanes = lambda: [call for call in sink_calls(sink) if call.get("919") == "03"]
+            check(wait_for(lambda: lanes()), "the lane message")
+            lane = lanes()[0]
+            check([lane.get(str(920 + i)) for i in range(8)] == ["01", "01", "0b", "0b", "08", "0d", "01", "01"],
+                  f"TomTom's four lanes: {lane}")
+            check(lane.get("928") == "02" and lane.get("929") == "00" and lane.get("939") == "01" and
+                  lane.get("940") == "01", f"CARREFOUR 2, no junction view type, exit by right, ongoing: {lane}")
+            check(wait_for(lambda: any(call.get("92") == "3f" for call in sink_calls(sink))),
+                  "0x169 without its arrow while the lanes show")
         finally:
             p.terminate()
             p.wait(5)

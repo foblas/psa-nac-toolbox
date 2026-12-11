@@ -295,12 +295,30 @@ int main(void)
     strcpy(ln_nav.lanes, "4*,1");
     cluster_state_from(&ln_nav, &st);
     CHECK(st.lane_count == 2 && st.lanes[3] == 7, "the state carries the lanes");
+    CHECK(st.lane_crossroad == 2 && st.lane_picto == 0, "lanes: TomTom's CARREFOUR 2, a turn no fork picture");
+    CHECK(cluster_lane_picto(8, 2) == 1 && cluster_lane_picto(8, 1) == 2 && cluster_lane_picto(9, 2) == 3 &&
+              cluster_lane_picto(4, 2) == 0 && cluster_lane_picto(8, 0) == 0,
+          "PICTO_BIFURCATION: off-ramp right 1, left 2, fork 3, else 0");
+    {
+        /* TomTom's motorway exit (car capture 2026-12-11): C0 11 BB 8D 11 20 .. .. */
+        struct nav_state exit_nav = {.active = 1, .event = 8, .side = 2, .meters = 300};
+        struct cluster_state ex;
+        strcpy(exit_nav.lanes, "1,1,5*,5");
+        cluster_state_from(&exit_nav, &ex);
+        CHECK(ex.lane_count == 4 && !memcmp(ex.lanes, "\1\1\x0b\x0b\x08\x0d\1\1", 8) &&
+                  ex.lane_crossroad == 2 && ex.lane_picto == 1 && ex.lane_view == 0,
+              "a right exit with 4 lanes: TomTom's lanes 1 1 11 11 8 13 1 1, CARREFOUR 2, PICTO_BIFURCATION 1");
+        struct cluster_state none_st;
+        struct nav_state plain = {.active = 1, .event = 8, .side = 2, .meters = 300};
+        cluster_state_from(&plain, &none_st);
+        CHECK(none_st.lane_crossroad == 0 && none_st.lane_picto == 0, "no lanes: no crossroad or fork picture");
+    }
     st.bar = 6;
     cluster_body(&st, CLUSTER_LANE, &body);
     hex(&body, got);
     {
-        /* 919 type 3, 920-927 lanes, 928/929 0, 930-937 bar, 938 distance, 939 0, 940 FIN_CONSIGNE 1 */
-        unsigned char want_lane[22] = {3, 1, 1, 1, 7, 11, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 10, 0, 1};
+        /* 919 type 3, 920-927 lanes, 928 CARREFOUR 2, 929 0, 930-937 bar, 938 distance, 939 0, 940 FIN_CONSIGNE 1 */
+        unsigned char want_lane[22] = {3, 1, 1, 1, 7, 11, 1, 1, 1, 2, 0, 0, 0, 1, 1, 1, 1, 1, 1, 10, 0, 1};
         for (int i = 0; i < 22; i++) {
             char sig[40];
             sprintf(sig, "%02x%02x00000000000001000000%02x", (919 + i) & 0xff, (919 + i) >> 8, want_lane[i]);

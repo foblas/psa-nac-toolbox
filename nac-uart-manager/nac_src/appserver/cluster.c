@@ -196,6 +196,18 @@ int cluster_lanes(const char *lanes, unsigned char out[CLUSTER_LANES])
     return shown;
 }
 
+int cluster_lane_picto(int event, int side)
+{
+    switch (event) {
+    case 8:                               /* off-ramp */
+        return side == AA_RIGHT ? 1 : side == AA_LEFT ? 2 : 0;
+    case 9:                               /* fork */
+        return 3;
+    default:
+        return 0;
+    }
+}
+
 void cluster_state_from(const struct nav_state *nav, struct cluster_state *out)
 {
     memset(out, 0, sizeof *out);
@@ -203,6 +215,10 @@ void cluster_state_from(const struct nav_state *nav, struct cluster_state *out)
     memset(out->lanes, CLUSTER_LANE_NONE, sizeof out->lanes);
     if (nav->active) {
         out->lane_count = cluster_lanes(nav->lanes, out->lanes);
+        if (out->lane_count) {  /* as TomTom's junction view (car capture 2026-12-11) */
+            out->lane_crossroad = CLUSTER_LANE_CROSSROAD;
+            out->lane_picto = (unsigned char)cluster_lane_picto(nav->event, nav->side);
+        }
         out->picto = cluster_picto(nav->event, nav->side);
         out->distance = cluster_distance_code(nav->meters);
         out->street_len = cluster_street(nav->road, out->street);
@@ -956,22 +972,23 @@ static void *sender_thread(void *arg)
         if (!want.active && !last_info.active && !last_detail.active && !lane_shown)
             continue;  /* not ours: leave the frames to the NAC's own navigation */
 
-        /* The lanes (Android Auto 1.6) would go with the pop-up, in a call of
-         * their own; held back (CLUSTER_SEND_LANES 0) until a TomTom capture
-         * shows the frame the MATT draws: ours turned the pop-up's picture
-         * blank (ANDROID_AUTO.md, "Lanes on the MATT") */
+        /* The lanes (Android Auto 1.6) go with the pop-up, in a call of their
+         * own. While they show, as TomTom: 0x169 without arrow and distance,
+         * the bar only in the lanes (ANDROID_AUTO.md, "Lanes on the MATT") */
         int want_lane = CLUSTER_SEND_LANES && want.zoom && want.lane_count > 0;
+        want.lane_takeover = (unsigned char)want_lane;
         int lane = want_lane ? !lane_shown || memcmp(want.lanes, last_lane.lanes, sizeof want.lanes) ||
                                    want.distance != last_lane.distance || want.bar != last_lane.bar
                              : lane_shown;
 
         int info = !info_valid || want.active != last_info.active || want.picto != last_info.picto ||
-                   want.distance != last_info.distance;
+                   want.distance != last_info.distance || want.lane_takeover != last_info.lane_takeover;
         int detail = !detail_valid || want.active != last_detail.active || want.zoom != last_detail.zoom ||
                      !same_street(&want, &last_detail) ||
                      (want.zoom && (want.distance != last_detail.distance ||
                                     want.picto != last_detail.picto || want.segment != last_detail.segment ||
-                                    want.bar != last_detail.bar));
+                                    want.bar != last_detail.bar ||
+                                    want.lane_takeover != last_detail.lane_takeover));
         if ((!info && !detail && !lane) || (failing && (int32_t)(now - retry_at) < 0))
             continue;
 

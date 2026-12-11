@@ -70,11 +70,22 @@ size_t cluster_street(const char *road, unsigned char *out);
  * Like the NAC, the lanes are centred in the 8 slots, the rest 1. */
 #define CLUSTER_LANES 8
 #define CLUSTER_LANE_NONE 1
-/* 1: the sender adds the lane message to the pop-up. 0 for now: the MATT
- * showed the pop-up with a blank picture instead of lanes (bench, 2026-12-10) */
+/* 1: the sender adds the lane message to the pop-up, as TomTom does (car
+ * capture, 2026-12-11). It was held back because the bench MATT drew only a
+ * blank picture or a simple junction from it; that MATT is a different unit
+ * from the car's (its 0x31C is 3 bytes, the car's 4) and drew the same from a
+ * full replay of TomTom's frames (ANDROID_AUTO.md, "Lanes on the MATT"). */
 #ifndef CLUSTER_SEND_LANES
-#define CLUSTER_SEND_LANES 0
+#define CLUSTER_SEND_LANES 1
 #endif
+/* The lane message's CARREFOUR as TomTom sent it at a motorway exit (2; 3
+ * earlier on the same route). Only a picture number, PSA's table gives none. */
+#define CLUSTER_LANE_CROSSROAD 2
+
+/* PICTO_BIFURCATION (PSA: 1 exit by right, 2 exit by left, 3 junction) for
+ * Android Auto's turn: off-ramp by its side, fork 3, else 0 (none). TomTom
+ * sent 1 at its motorway exit on the right. */
+int cluster_lane_picto(int event, int side);
 
 /* The LANE_GUID codes for the hook's lanes text ("4*,1", nav.h), centred;
  * returns the number of lanes shown (at most 8; with more, the 8 around the
@@ -96,7 +107,8 @@ struct cluster_state {
     int junction;   /* segment is a junction's exit, not a roundabout's: no SEG_MQ_RP,
                      * segment 8 (straight on) plain, as TomTom draws a turn */
     int lane_count; /* the turn's lanes (Android Auto 1.6), 0 for none; sent as
-                     * ID_EXPORT_NAV_LANE while the pop-up is open */
+                     * ID_EXPORT_NAV_LANE while the pop-up is open, with
+                     * CLUSTER_LANE_CROSSROAD, cluster_lane_picto() and the takeover */
     unsigned char lanes[CLUSTER_LANES];
     /* the lane message's CARREFOUR, JUNCTION_VIEW (NavigationApp's junction
      * type 0-9, its picture) and PICTO_BIFURCATION; 0 = none */

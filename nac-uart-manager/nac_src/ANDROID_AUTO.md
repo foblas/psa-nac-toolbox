@@ -478,7 +478,7 @@ directions, `*` after a recommended one, e.g. `4*,1`. The distance line adds
 `destMeters`, `destSeconds` and `eta`. There is no turn picture at 1.6
 (`imageLen` 0).
 
-### Lanes on the MATT: 0x229 ID_EXPORT_NAV_LANE (built 8f5f3cc, not yet seen)
+### Lanes on the MATT: 0x229 ID_EXPORT_NAV_LANE (built 8f5f3cc, sent again 2026-12-11, car test pending)
 
 The NAC's own navigation sends lanes in 0x229 as a third message type, next
 to NOMRUE (street) and ZOOM (pop-up). Decoded from the firmware
@@ -504,12 +504,15 @@ as straight; more than 8 lanes → the 8 around the recommended ones. The
 lanes go out **only while the pop-up (ZOOM) is open and the step has lanes**,
 in a setSignals call of their own right after the zoom, again when the lanes,
 distance or bar change, and end with every lane 1, FIN_CONSIGNE 0 and the
-distance invalid when the pop-up closes. CARREFOUR, JUNCTION_VIEW and
-PICTO_BIFURCATION go out as 0, the two strings empty.
+distance invalid when the pop-up closes. As TomTom's motorway exit (below):
+CARREFOUR 2, JUNCTION_VIEW 0, PICTO_BIFURCATION from the turn (PSA: 1 exit
+by right, 2 exit by left, 3 junction; off-ramp by its side, fork 3, else 0),
+and while the lanes show 0x169 has no arrow and no distance and the zoom no
+bar (the "takeover"). The strings: NOM_SORTIE 16 zeros, PANNEAU empty.
 
 **Bench, 2026-12-10: the MATT doesn't draw our lanes; the sender holds them
 back** (`CLUSTER_SEND_LANES` 0 in `cluster.h`, since the commit after
-36b71b4). With `LANES` on, a real route (Lockito + Maps) gave turns like
+36b71b4; on again since 2026-12-11, see "The bench MATT is another unit"). With `LANES` on, a real route (Lockito + Maps) gave turns like
 `"maneuver":14,"lanes":"1,1,3*"`, and the sender's frame reached the bus as
 intended (bridge monitor, NAC side): `10 0A C0 11 BB 81 11 00` /
 `21 00 01 00 00` (type 3, slots 1 1 11 11 8 1 1 1). Hand tests with
@@ -581,6 +584,26 @@ then, `FF FF 80 C2` now), `0x2E9` (`01 06 50 00` / `01 00 00 00`), `0x224`
 through TomTom's route. The capture holds only what the NAC sends on the
 destination network, so a frame from elsewhere (the car side) could also be
 the one.
+
+**The bench MATT is another unit (2026-12-11).** The MATT on the bench is not
+the one in the car (the owner; it is also why its `0x31C` is 3 bytes and the
+car's 4). A second car capture with the bridge's both directions
+(`AEE2010_dest_both_2026_12_11_18_37_12.txt`: what the bridge sends the MATT
+and what it receives from the NAC) was replayed to the bench MATT from start
+to end at its timing, with the bench bridge's own frames muted (bridge
+Lawicel `/slcan?bus=dst&mute=1`; the lawicel client's `capture_to_script.py`).
+That is everything the car's MATT got, car side included: speed, engine,
+0x361 configuration, VIN, and TomTom's 0x229/0x169/0x264/0x2E9/0x224. The
+bench MATT still drew no motorway picture. So the simple junction was the
+bench unit, not our frames, and "a frame from the car side" is ruled out.
+In the car, the junction view came with TomTom's lane frame at 18:36:58.5
+(`C0 11 BB 8D 11 20 | 00 23 ..`: four lanes, CARREFOUR 2, bar 0, distance
+code 4, PICTO_BIFURCATION 1, ongoing) and went with its end frame at
+18:37:01.4, about 3 s. Its earlier lane frames on the same approach
+(distance codes 13 and 11, bar `03`) didn't bring it up, as far as the
+owner saw. The sender sends the lanes again, with TomTom's values; whether
+the car's MATT draws them is the next test (in the car, or with its MATT on
+the bench).
 
 ## In nac-appserver: GET navigation.json
 
