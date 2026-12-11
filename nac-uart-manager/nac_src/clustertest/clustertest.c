@@ -20,7 +20,9 @@
  * 5 right, 8/9 U-turn left/right, ...) with '*' on the lanes to take, e.g.
  * --lanes "4*,4*,1,1". --view V (0-15), --crossroad C (0-15) and --jpicto J
  * (0-3) set the lane message's JUNCTION_VIEW, CARREFOUR and PICTO_BIFURCATION
- * (the MATT's junction view picture). --picto -1 sends "guidance ended" (and ends the lanes).
+ * (the MATT's junction view picture). --takeover sends them as TomTom does while its
+ * motorway junction view shows: 0x169 with no arrow or distance, the bar only in the
+ * lanes. --picto -1 sends "guidance ended" (and ends the lanes).
  * For trying what the MATT shows, e.g. a far turn. Don't use it while Android Auto guides (the sender would
  * overwrite it at the next change).
  *
@@ -47,13 +49,14 @@ static void usage(const char *prog)
 {
     fprintf(stderr, "usage: %s --offset N --text \"title\" [--artist \"artist\"]\n"
                     "       %s --offset N --picto P --meters M [--street \"name\"] [--bar 0-8]\n"
-                    "                 [--junction 1-15] [--lanes \"4*,1\"]   (P -1: guidance ended)\n",
+                    "                 [--junction 1-15] [--lanes \"4*,1\"]   (P -1: guidance ended)\n"
+                    "                 [--view V] [--crossroad C] [--jpicto J] [--takeover]\n",
             prog, prog);
 }
 
 int main(int argc, char **argv)
 {
-    int offset = 0, picto = -2, meters = -1, bar = -1, junction = 0, view = 0, crossroad = 0, jpicto = 0;
+    int offset = 0, picto = -2, meters = -1, bar = -1, junction = 0, view = 0, crossroad = 0, jpicto = 0, takeover = 0;
     const char *text = NULL, *artist = "", *street = "", *lanes = "";
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--offset") && i + 1 < argc)
@@ -80,13 +83,15 @@ int main(int argc, char **argv)
             crossroad = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--jpicto") && i + 1 < argc)
             jpicto = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--takeover"))
+            takeover = 1;
         else {
             usage(argv[0]);
             return 2;
         }
     }
     if (picto >= -1 && !text) {
-        cluster_test_lane_view(crossroad, view, jpicto);
+        cluster_test_lane_view(crossroad, view, jpicto, takeover);
         int rc = cluster_test_nav(offset, picto, meters, street, bar, junction, lanes);
         if (picto < 0) {
             printf("nac-clustertest: guidance ended");
@@ -106,6 +111,8 @@ int main(int argc, char **argv)
             }
             if (view || crossroad || jpicto)
                 printf(", junction view %d, crossroad %d, junction picto %d", view, crossroad, jpicto);
+            if (takeover)
+                printf(", as TomTom's junction view (0x169 arrow and distance off, bar only in the lanes)");
         }
         printf(" -> setSignals %s%s%s\n", rc == 0 ? "ACCEPTED" : "FAILED", rc == 0 ? "" : ": ",
                rc == 0 ? "" : cluster_last_error());

@@ -101,6 +101,10 @@ struct cluster_state {
     /* the lane message's CARREFOUR, JUNCTION_VIEW (NavigationApp's junction
      * type 0-9, its picture) and PICTO_BIFURCATION; 0 = none */
     unsigned char lane_crossroad, lane_view, lane_picto;
+    /* as TomTom while its motorway junction view shows (capture 2026-12-11):
+     * 0x169 without its arrow and distance (63, 0x1FFF), and the bar only in
+     * the lanes, the pop-up's SEG_DEC all 0 */
+    unsigned char lane_takeover;
 };
 
 /* The pop-up's countdown bar for the metres to the turn: all 8 segments lit
@@ -217,7 +221,7 @@ int cluster_test_nav(int offset, int picto, int meters, const char *street, int 
                      const char *lanes);
 /* For nac-clustertest: the lane message's CARREFOUR, JUNCTION_VIEW and
  * PICTO_BIFURCATION in the next cluster_test_nav (0 = none) */
-void cluster_test_lane_view(int crossroad, int view, int picto);
+void cluster_test_lane_view(int crossroad, int view, int picto, int takeover);
 
 /* Why the last connection to SensorFramework or setSignals call failed: the
  * step (system bus, getSockAddress, the peer socket, setSignals) and the

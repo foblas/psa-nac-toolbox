@@ -413,7 +413,7 @@ static void put_zoom(struct dbus_buffer *b, const struct cluster_state *s, int e
     put1(b, SIG_ZOOM_FIN_CONSIGNE, end ? 0 : 1);  /* 0: end of instruction, 1: ongoing */
     put1(b, SIG_ZOOM_DISTANCE, end ? ZOOM_DISTANCE_INVALID : s->distance);
     for (int i = 0; i < 8; i++)  /* the countdown bar goes out from SEG_DEC_1 */
-        put1(b, SIG_ZOOM_SEG_DEC_1 + i, !end && i >= 8 - s->bar);
+        put1(b, SIG_ZOOM_SEG_DEC_1 + i, !end && !s->lane_takeover && i >= 8 - s->bar);
     for (int i = 1; i <= 15; i++)  /* a junction: the road straight on as a plain segment */
         put1(b, SIG_ZOOM_SEG_ANGLE_1 + i - 1,
              end ? 0 : i == s->segment ? SEGMENT_ARROW : s->junction && i == 8 ? SEGMENT_BASIC : 0);
@@ -462,12 +462,12 @@ void cluster_body(const struct cluster_state *s, int parts, struct dbus_buffer *
     if (parts & CLUSTER_INFO) {
         put1(body, SIG_ETAT_NAV, s->active ? 1 : 0);
         put1(body, SIG_ETAT_CALCUL, 0);
-        put1(body, SIG_NUM_PICTO_PRECONS, (unsigned)s->picto);
+        put1(body, SIG_NUM_PICTO_PRECONS, s->lane_takeover ? 63u : (unsigned)s->picto);
         put2(body, SIG_ALT, 0x3FFF);               /* invalid */
         put1(body, SIG_PICTO_DRAP_ARRIVEE, 0);
         put1(body, SIG_PICTO_HEURE_ARRIVEE, 0);
         put2(body, SIG_ARRIVEE, 0x3FFF);           /* invalid: Android Auto 1.5 doesn't say */
-        put2(body, SIG_DISTANCE_PRECONS, s->distance);
+        put2(body, SIG_DISTANCE_PRECONS, s->lane_takeover ? 0x1FFFu : s->distance);
         put1(body, SIG_HEURE, 0x1F);               /* invalid */
         put1(body, SIG_MINUTE, 0x3F);              /* invalid */
     }
@@ -715,10 +715,11 @@ int cluster_test_inject(int offset, const char *song, const char *artist)
     return send_signals(&body);  /* connects first */
 }
 
-static int g_test_crossroad, g_test_view, g_test_picto;
+static int g_test_crossroad, g_test_view, g_test_picto, g_test_takeover;
 
-void cluster_test_lane_view(int crossroad, int view, int picto)
+void cluster_test_lane_view(int crossroad, int view, int picto, int takeover)
 {
+    g_test_takeover = takeover;
     g_test_crossroad = crossroad;
     g_test_view = view;
     g_test_picto = picto;
@@ -740,6 +741,7 @@ int cluster_test_nav(int offset, int picto, int meters, const char *street, int 
     s.lane_picto = (unsigned char)(g_test_picto & 3);
     if (!s.lane_count && (s.lane_view || s.lane_crossroad || s.lane_picto))
         s.lane_count = 1;  /* the junction view without lanes */
+    s.lane_takeover = s.active && s.lane_count && g_test_takeover;
     /* separate calls, as the sender makes them: the street, zoom or lanes go out only alone */
     int parts[4] = {CLUSTER_INFO, CLUSTER_STREET, 0, 0}, n = 2;
     if (!s.active) {
