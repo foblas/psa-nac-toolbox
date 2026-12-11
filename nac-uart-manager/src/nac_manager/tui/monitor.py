@@ -1,4 +1,4 @@
-"""Monitor tab: CPU, memory, temperature, network, disks and processes.
+"""Monitor tab: CPU, memory, temperature, network, Wi-Fi, disks and processes.
 
 Samples the NAC every few seconds while the tab is open (see
 nac_manager.monitor). Over the UART the interval is at least
@@ -22,6 +22,7 @@ from nac_manager.monitor import (
     SAMPLE_COMMAND,
     Sample,
     Snapshot,
+    Wifi,
     compute,
     human_kb,
     human_rate,
@@ -56,6 +57,28 @@ def bar(percent: float, width: int = 20) -> str:
     filled = max(0, min(width, round(percent / 100 * width)))
     color = "green" if percent < 60 else ("yellow" if percent < 85 else "red")
     return f"[{color}]{'█' * filled}[/][dim]{'░' * (width - filled)}[/]"
+
+
+def signal_bars(dbm: int) -> str:
+    """Four bars, coloured by strength: -60 dBm and up is good, below -75 weak."""
+    level = 4 if dbm >= -55 else 3 if dbm >= -65 else 2 if dbm >= -75 else 1 if dbm >= -85 else 0
+    color = "green" if dbm >= -60 else ("yellow" if dbm >= -70 else "red")
+    return f"[{color}]{'▂▄▆█'[:level]}[/][dim]{'▂▄▆█'[level:]}[/]"
+
+
+def wifi_line(w: Wifi) -> str:
+    parts = [f"{escape(w.iface)} [bold]{escape(w.essid)}[/]"]
+    if w.signal_dbm is not None:
+        snr = f" (SNR {w.snr_db} dB)" if w.snr_db is not None else ""
+        parts.append(f"{signal_bars(w.signal_dbm)} {w.signal_dbm} dBm{snr}")
+    if w.quality:
+        parts.append(f"quality {w.quality[0]}/{w.quality[1]}")
+    if w.bitrate_mbps is not None:
+        parts.append(f"{w.bitrate_mbps:g} Mb/s")
+    if w.freq_mhz:
+        ch = f" ch {w.channel}" if w.channel else ""
+        parts.append(f"{w.freq_mhz / 1000:g} GHz{ch}")
+    return "   ".join(parts)
 
 
 class MonitorScreen(WorkerErrorMixin, Vertical):
@@ -205,6 +228,8 @@ class MonitorScreen(WorkerErrorMixin, Vertical):
         nets = [f"{i}: ↓{human_rate(rx)} ↑{human_rate(tx)}" for i, (rx, tx) in sorted(snap.net_rates.items())
                 if i != "lo" and (rx or tx)]
         lines.append("Net    " + ("   ".join(nets) if nets else "[dim]idle[/]"))
+        lines.append("Wi-Fi  " + ("\n       ".join(wifi_line(w) for w in s.wifi) if s.wifi
+                                  else "[dim]not connected[/]"))
         counts: dict[str, int] = {}
         for p in s.procs.values():
             counts[p.state] = counts.get(p.state, 0) + 1

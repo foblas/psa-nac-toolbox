@@ -9,7 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from nac_manager.monitor import SAMPLE_COMMAND, compute, human_kb, human_rate, human_uptime, parse_sample
+from nac_manager.monitor import (
+    SAMPLE_COMMAND,
+    compute,
+    human_kb,
+    human_rate,
+    human_uptime,
+    parse_iwconfig,
+    parse_sample,
+)
 
 SAMPLE = (Path(__file__).parent / "data" / "monitor_sample.txt").read_text()
 
@@ -60,6 +68,22 @@ def test_a_reused_pid_is_not_a_cpu_spike():
     assert p.cpu == 0.0
 
 
+IWCONFIG = (Path(__file__).parent / "data" / "iwconfig_nac.txt").read_text()
+
+
+def test_wifi_from_real_iwconfig():
+    """unifi0 is connected; unifi1 repeats its numbers but isn't, so it's left out."""
+    wifi = parse_iwconfig(IWCONFIG.splitlines())
+    assert len(wifi) == 1
+    w = wifi[0]
+    assert (w.iface, w.essid, w.ap) == ("unifi0", "BlueOysterBar", "EC:75:0C:C9:64:1B")
+    assert (w.freq_mhz, w.channel, w.bitrate_mbps) == (2442, 7, 72.0)
+    assert (w.signal_dbm, w.noise_dbm, w.snr_db, w.quality) == (-57, -73, 16, (16, 40))
+    assert parse_iwconfig(["lo        no wireless extensions."]) == []
+    s = parse_sample(SAMPLE.replace("@@procs", "@@wifi\n" + IWCONFIG + "\n@@procs"), when=0.0)
+    assert [w.iface for w in s.wifi] == ["unifi0"] and len(s.procs) > 200
+
+
 def test_formatting():
     assert human_kb(512) == "512 KB" and human_kb(2048) == "2.0 MB" and human_kb(3 * 1024 * 1024) == "3.0 GB"
     assert human_rate(100) == "100 B/s" and human_rate(2048) == "2.0 KB/s"
@@ -93,9 +117,12 @@ async def test_monitor_tab_shows_a_snapshot(tmp_path):
         b = copy.deepcopy(a)
         b.when = 2.0
         b.cpu["cpu"] = [x + 200 for x in a.cpu["cpu"]]
+        b.wifi = parse_iwconfig(IWCONFIG.splitlines())
         screen._show(compute(a, b), 0.5)
         await pilot.pause()
-        assert "Memory" in str(app.query_one("#mon-summary", Static).render())
+        summary = str(app.query_one("#mon-summary", Static).render())
+        assert "Memory" in summary
+        assert "BlueOysterBar" in summary and "-57 dBm (SNR 16 dB)" in summary and "ch 7" in summary
         table = app.query_one("#mon-procs", DataTable)
         assert table.row_count == len(b.procs)
         app.query_one("#mon-filter", Input).value = "dlt-daemon"

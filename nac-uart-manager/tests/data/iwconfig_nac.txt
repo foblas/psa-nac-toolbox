@@ -1,0 +1,19 @@
+unifi0    IEEE 802.11abgn  ESSID:"BlueOysterBar"  
+          Mode:Managed  Frequency:2.442 GHz  Access Point: EC:75:0C:C9:64:1B   
+          Bit Rate=72 Mb/s   
+          RTS thr:off   Fragment thr:off
+          Encryption key:off
+          Power Management period:500ms  mode:All packets received
+          Link Quality:16/40  Signal level:-57 dBm  Noise level:-73 dBm
+          Rx invalid nwid:0  Rx invalid crypt:0  Rx invalid frag:0
+          Tx excessive retries:0  Invalid misc:0   Missed beacon:0
+
+unifi1    IEEE 802.11abgn  ESSID:""  
+          Mode:Managed  Frequency:2.437 GHz  
+          RTS thr:off   Fragment thr:off
+          Encryption key:off
+          Power Management period:500ms  mode:All packets received
+          Link Quality:16/40  Signal level:-57 dBm  Noise level:-73 dBm
+          Rx invalid nwid:0  Rx invalid crypt:0  Rx invalid frag:0
+          Tx excessive retries:0  Invalid misc:0   Missed beacon:0
+

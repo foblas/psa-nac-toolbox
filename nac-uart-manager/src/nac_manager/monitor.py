@@ -1,7 +1,7 @@
 """System monitor: one shell command samples the NAC, Python does the maths.
 
 Each sample reads /proc/stat (CPU per core), /proc/meminfo, the CPU
-temperature, /proc/net/dev, df, and one line per process (pid, state,
+temperature, /proc/net/dev, df, the Wi-Fi link (iwconfig), and one line per process (pid, state,
 CPU ticks, threads, RSS pages, name). Rates (CPU %, process CPU %,
 network bytes/s) come from the difference between two samples.
 
@@ -10,6 +10,7 @@ A sample is ~10 KB: fine over SSH, about a second over the 115200-baud UART.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -37,6 +38,9 @@ SAMPLE_COMMAND = "; ".join([
     # automounts (/media/nav: the maps on eMMC p4) aren't mounted by this.
     "echo @@df",
     "df -k / /tmp $(awk '$1 ~ /^(\\/dev\\/|ubi)/ && !seen[$1]++ { print $2 }' /proc/mounts) 2>/dev/null",
+    # Wi-Fi link: ESSID, frequency, bit rate, signal and noise per interface
+    # The NAC has wireless-tools' iwconfig but no iw, and no wpa_cli socket.
+    "echo @@wifi", "iwconfig 2>/dev/null",
     "echo @@procs", _PROCS,
     "echo @@end",
 ])
@@ -66,6 +70,35 @@ class Disk:
 
 
 @dataclass
+class Wifi:
+    iface: str
+    essid: str = ""
+    ap: str = ""
+    freq_mhz: int = 0
+    bitrate_mbps: float | None = None
+    quality: tuple[int, int] | None = None  # e.g. (16, 40)
+    signal_dbm: int | None = None
+    noise_dbm: int | None = None
+
+    @property
+    def channel(self) -> int | None:
+        f = self.freq_mhz
+        if f == 2484:
+            return 14
+        if 2412 <= f < 2484:
+            return (f - 2407) // 5
+        if 5000 <= f < 5900:
+            return (f - 5000) // 5
+        return None
+
+    @property
+    def snr_db(self) -> int | None:
+        if self.signal_dbm is None or self.noise_dbm is None:
+            return None
+        return self.signal_dbm - self.noise_dbm
+
+
+@dataclass
 class Sample:
     when: float
     cpu: dict[str, list[int]] = field(default_factory=dict)  # "cpu", "cpu0".. -> jiffies
@@ -75,6 +108,7 @@ class Sample:
     temp_c: float | None = None
     net: dict[str, tuple[int, int]] = field(default_factory=dict)  # iface -> (rx, tx) bytes
     disks: list[Disk] = field(default_factory=list)
+    wifi: list[Wifi] = field(default_factory=list)  # associated interfaces only
     procs: dict[int, Proc] = field(default_factory=dict)
 
 
@@ -87,6 +121,53 @@ def _sections(text: str) -> dict[str, list[str]]:
             out[current] = []
         elif current is not None and line.strip():
             out[current].append(line.rstrip())
+    return out
+
+
+_IW_FIELDS = {
+    "essid": re.compile(r'ESSID:"([^"]*)"'),
+    "ap": re.compile(r"Access Point:\s*([0-9A-Fa-f:]{17})"),
+    "freq": re.compile(r"Frequency[:=]\s*([\d.]+)\s*GHz"),
+    "rate": re.compile(r"Bit Rate[:=]\s*([\d.]+)\s*Mb/s"),
+    "quality": re.compile(r"Link Quality[:=]\s*(\d+)/(\d+)"),
+    "signal": re.compile(r"Signal level[:=]\s*(-?\d+)\s*dBm"),
+    "noise": re.compile(r"Noise level[:=]\s*(-?\d+)\s*dBm"),
+}
+
+
+def parse_iwconfig(lines: list[str]) -> list[Wifi]:
+    """Interfaces that are associated with an access point, from iwconfig.
+
+    An interface block starts on an unindented line. One that isn't
+    associated (no Access Point, empty ESSID) is left out: on the NAC
+    unifi1 repeats unifi0's signal numbers without being connected.
+    """
+    blocks: list[tuple[str, str]] = []
+    for line in lines:
+        if line and not line[0].isspace():
+            name, _, rest = line.partition(" ")
+            blocks.append((name, rest))
+        elif blocks:
+            blocks[-1] = (blocks[-1][0], blocks[-1][1] + " " + line.strip())
+    out: list[Wifi] = []
+    for name, text in blocks:
+        if "no wireless extensions" in text:
+            continue
+        m = {k: r.search(text) for k, r in _IW_FIELDS.items()}
+        if not m["ap"] or not (m["essid"] and m["essid"].group(1)):
+            continue
+        w = Wifi(name, essid=m["essid"].group(1), ap=m["ap"].group(1).upper())
+        if m["freq"]:
+            w.freq_mhz = round(float(m["freq"].group(1)) * 1000)
+        if m["rate"]:
+            w.bitrate_mbps = float(m["rate"].group(1))
+        if m["quality"]:
+            w.quality = (int(m["quality"].group(1)), int(m["quality"].group(2)))
+        if m["signal"]:
+            w.signal_dbm = int(m["signal"].group(1))
+        if m["noise"]:
+            w.noise_dbm = int(m["noise"].group(1))
+        out.append(w)
     return out
 
 
@@ -131,6 +212,7 @@ def parse_sample(text: str, when: float | None = None) -> Sample:
         if len(f) >= 6 and f[1].isdigit() and f[5] not in seen:
             seen.add(f[5])
             s.disks.append(Disk(f[5], int(f[1]), int(f[2]), int(f[3])))
+    s.wifi = parse_iwconfig(sec.get("wifi", []))
     for line in sec.get("procs", []):
         f = line.split(None, 5)
         if len(f) == 6 and f[0].isdigit():
