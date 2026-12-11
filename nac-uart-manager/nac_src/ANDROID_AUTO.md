@@ -558,6 +558,30 @@ Since 0fd146d nac-appserver sends NOM_SORTIE as 16 bytes and ends the lanes
 with distance 31, so its frame is TomTom's layout byte for byte (checked on
 the bus with `nac-clustertest --lanes '1,1,5*,5' --crossroad 2 --jpicto 1`).
 
+- While TomTom's junction view shows, its `0x169` has no arrow and no
+  distance (`BF 3F FF .. .. FF FB ..`: NUM_PICTO_PRECONS 63, DISTANCE_PRECONS
+  0x1FFF). It is the ordinary arrow frame turned off. (`nac-clustertest --takeover`
+  sends that, and puts the bar only in the lanes.)
+- 0x1E9, as `--sig` showed: byte 0 VITESSE_LIMITE (153), byte 1
+  VITESSE_CONSEIL (154), PICTO_POI_RADAR (155) in byte 2 from `10`, and
+  DISPO_AFF_VIT (156) is byte 2's `08`.
+
+**Bench, 2026-12-11, the owner watching the MATT:** with the 25-byte frame
+the blank picture became a **simple junction** (an arrow drawing with the
+lanes), never the motorway picture. Tried, each still the simple junction:
+300 m instead of 800 m, the street frame `M5` before it (`04 81 4D 35 00`,
+as TomTom), no bar in the zoom, `--takeover`, 0x129 and 0x1E9 set
+byte for byte to the capture's (`--sig 21=000000`, `--sig
+153=FF,154=46,155=00,156=01`), and a replay of TomTom's whole exit
+sequence at its timing (`/tmp/replay.sh`: zoom 100 m, 300 m, street, then
+lanes every second from 300 m with 8 segments down to 150 m with 5).
+What still differed from the capture: the NAC's own `0x264` (`FD E8 70 02`
+then, `FF FF 80 C2` now), `0x2E9` (`01 06 50 00` / `01 00 00 00`), `0x224`
+(`77 70 A0` / `77 70 80`) and `0x31C` (4 bytes then, 3 now), all constant
+through TomTom's route. The capture holds only what the NAC sends on the
+destination network, so a frame from elsewhere (the car side) could also be
+the one.
+
 ## In nac-appserver: GET navigation.json
 
 nac-appserver (`appserver/nav.c`) is the one reader of `/tmp/nac-aanav.sock`
