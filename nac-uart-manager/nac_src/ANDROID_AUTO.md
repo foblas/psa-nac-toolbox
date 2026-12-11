@@ -532,10 +532,31 @@ type 0-9 mapped 1:1; maneuver 5 forces 2, 7 forces 1),
 the lanes; `CNavExportFunctionJunctionView` writes them into NavLaneMsg (and
 `Nav2JVMsg`, the same signals in `0x0A9`, which SensorFramework rejects here
 and nothing on the bench acknowledges). Which value makes the MATT switch
-from the pop-up to that screen is still unknown. **Next:** capture 0x229
-during a TomTom route while the junction view shows (bridge monitor, NAC
-side, network Destination / Incoming), and send the same values by hand
-(`nac-clustertest ... --lanes L --view V --crossroad C --jpicto J`).
+from the pop-up to that screen is still unknown.
+
+**TomTom's own frames (owner's capture of a motorway exit, 2026-12-11):**
+0x229 type 3 is **25 bytes**, ours was 10. NOM_SORTIE is a fixed 16 bytes
+(zeros, no exit name), PANNEAU 1 byte. During the junction view:
+
+```
+229 10 19 C0 11 BB 8D 11 20   type 3, lanes 1 1 11 11 8 13 1 1, CARREFOUR 2 / JUNCTION_VIEW 0
+229 21 7F 63 00 00 00 00 00   SEG_DEC 7F (bar), byte 7 = DISTANCE(5) PICTO_BIFURCATION(2) FIN_CONSIGNE(1): 12, 1, 1
+229 22 00 ... / 23 00 ...      NOM_SORTIE (16 zeros), PANNEAU
+229 10 08 6E 00 00 00 00 00 / 21 01 00   the zoom alongside: distance 14, no bar, PICTO 1, no name
+```
+
+- Byte 5: CARREFOUR is the high nibble (`--crossroad 2` gives `20`); TomTom
+  sent 3 earlier on the route, 2 at the exit. JUNCTION_VIEW stayed 0.
+- The bar moves to the lane frame. The zoom's SEG_DEC is 0 while lanes show.
+- Lanes end with every lane 1, bar 0, distance 31 (`F8`), FIN_CONSIGNE 0.
+  The zoom's end also uses distance 31.
+- TomTom also sends the same lane frames as `0x0A9` (first byte `30`). Only
+  their first frames are on the bus: nothing sends a flow control for
+  `0x0A9`, so the MATT reads 0x229 (its flow control is `269 30 00 0A`).
+
+Since 0fd146d nac-appserver sends NOM_SORTIE as 16 bytes and ends the lanes
+with distance 31, so its frame is TomTom's layout byte for byte (checked on
+the bus with `nac-clustertest --lanes '1,1,5*,5' --crossroad 2 --jpicto 1`).
 
 ## In nac-appserver: GET navigation.json
 
