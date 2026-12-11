@@ -50,14 +50,15 @@ static void usage(const char *prog)
     fprintf(stderr, "usage: %s --offset N --text \"title\" [--artist \"artist\"]\n"
                     "       %s --offset N --picto P --meters M [--street \"name\"] [--bar 0-8]\n"
                     "                 [--junction 1-15] [--lanes \"4*,1\"]   (P -1: guidance ended)\n"
-                    "                 [--view V] [--crossroad C] [--jpicto J] [--takeover]\n",
-            prog, prog);
+                    "                 [--view V] [--crossroad C] [--jpicto J] [--takeover]\n"
+                    "       %s --sig ID=HEX[,ID=HEX...]   (raw signals, decimal IDs, no offset)\n",
+            prog, prog, prog);
 }
 
 int main(int argc, char **argv)
 {
     int offset = 0, picto = -2, meters = -1, bar = -1, junction = 0, view = 0, crossroad = 0, jpicto = 0, takeover = 0;
-    const char *text = NULL, *artist = "", *street = "", *lanes = "";
+    const char *text = NULL, *artist = "", *street = "", *lanes = "", *sig = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--offset") && i + 1 < argc)
             offset = atoi(argv[++i]);
@@ -85,10 +86,18 @@ int main(int argc, char **argv)
             jpicto = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--takeover"))
             takeover = 1;
+        else if (!strcmp(argv[i], "--sig") && i + 1 < argc)
+            sig = argv[++i];
         else {
             usage(argv[0]);
             return 2;
         }
+    }
+    if (sig) {
+        int rc = cluster_test_raw(sig);
+        printf("nac-clustertest: signals %s -> setSignals %s%s%s\n", sig, rc == 0 ? "ACCEPTED" : "FAILED",
+               rc == 0 ? "" : ": ", rc == 0 ? "" : cluster_last_error());
+        return rc == 0 ? 0 : 1;
     }
     if (picto >= -1 && !text) {
         cluster_test_lane_view(crossroad, view, jpicto, takeover);

@@ -222,6 +222,9 @@ int cluster_test_nav(int offset, int picto, int meters, const char *street, int 
 /* For nac-clustertest: the lane message's CARREFOUR, JUNCTION_VIEW and
  * PICTO_BIFURCATION in the next cluster_test_nav (0 = none) */
 void cluster_test_lane_view(int crossroad, int view, int picto, int takeover);
+/* For nac-clustertest --sig: one setSignals call with the given signals,
+ * "ID=HEX[,ID=HEX...]" (decimal IDs, no offset), e.g. "21=000000,28=02" */
+int cluster_test_raw(const char *spec);
 
 /* Why the last connection to SensorFramework or setSignals call failed: the
  * step (system bus, getSockAddress, the peer socket, setSignals) and the

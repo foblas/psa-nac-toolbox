@@ -1,6 +1,7 @@
 #include "cluster.h"
 #include "media.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -701,6 +702,46 @@ static int send_signals(const struct dbus_buffer *body)
 
 /* Testing (nac-clustertest): one media frame at the offset given (not the
  * CLUSTER_OFFSET setting), with the title and artist given. */
+int cluster_test_raw(const char *spec)
+{
+    g_sig_offset = 0;
+    struct dbus_buffer body;
+    memset(&body, 0, sizeof body);
+    dbus_put_u32(&body, 0);
+    dbus_pad(&body, 8);
+    size_t start = body.size;
+    const char *p = spec;
+    while (*p) {
+        char *end;
+        long id = strtol(p, &end, 10);
+        if (end == p || *end != '=' || id < 0 || id > 65535) {
+            snprintf(last_error, sizeof last_error, "bad --sig \"%s\": want ID=HEX[,ID=HEX...]", spec);
+            return -1;
+        }
+        p = end + 1;
+        unsigned char v[64];
+        size_t n = 0;
+        while (isxdigit((unsigned char)p[0]) && isxdigit((unsigned char)p[1]) && n < sizeof v) {
+            char h[3] = {p[0], p[1], 0};
+            v[n++] = (unsigned char)strtoul(h, NULL, 16);
+            p += 2;
+        }
+        if (!n || (*p && *p != ',')) {
+            snprintf(last_error, sizeof last_error, "bad value in --sig \"%s\"", spec);
+            return -1;
+        }
+        put_signal(&body, (int)id, v, n);
+        if (*p == ',')
+            p++;
+    }
+    dbus_set_u32(&body, 0, (uint32_t)(body.size - start));
+    if (body.bad) {
+        snprintf(last_error, sizeof last_error, "the frame doesn't fit in a request");
+        return -1;
+    }
+    return send_signals(&body);
+}
+
 int cluster_test_inject(int offset, const char *song, const char *artist)
 {
     g_sig_offset = offset;
