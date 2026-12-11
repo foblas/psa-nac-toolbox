@@ -284,27 +284,63 @@ static void on_focus(void *ctx, void *a, void *b, void *c)
  *
  * With LANES on, the hook therefore hands the service a pairing request itself:
  * it wraps the service's callback (Cinemo calls it as fn(ctx, address, method)
- * from table +0x3c), remembers the address of every real request in
- * PHONE_PATH, and when no request has come INJECT_S seconds after a service
- * discovery, calls the service's callback with the last address. The phone's
- * own request still comes 2 minutes later and is passed on as usual. Without a
- * remembered address (the first 1.6 connect) nothing is injected. */
+ * from table +0x3c) and remembers, in PHONE_PATH, the address of every real
+ * request under the phone's key: the label and device name it sent in its
+ * service discovery request. When no request has come INJECT_S seconds after a
+ * service discovery and the phone's key is remembered, it calls the service's
+ * callback with that phone's address. The phone's own request still comes 2
+ * minutes later and is passed on as usual. A phone not remembered yet (its
+ * first 1.6 connect), or one without a key, gets nothing injected: the hook
+ * never hands the service another phone's address. */
 #define CB_PAIRING (0x3c / 4)
 #define INJECT_S 5
-#define PHONE_PATH "/Data/mnt-wt/custom/var/aanav-phone"
-#define PHONE_MAX 32
+#define PHONE_PATH "/Data/mnt-wt/custom/var/aanav-phones"
+#define ADDR_MAX 32
+#define KEY_MAX 96
+#define PHONES_MAX 8
 typedef void (*pairing_fn)(void *ctx, const char *address, int method);
+struct phone { char addr[ADDR_MAX]; int method; char key[KEY_MAX]; };
 static pairing_fn g_svc_pairing;
 static void *g_ctx;                 /* Cinemo's context word, the same for every callback */
 static volatile int g_session;      /* counts service discoveries */
 static volatile int g_request_session; /* the session of the last real pairing request */
-static char g_phone[PHONE_MAX];
-static int g_phone_method = 2;      /* numeric comparison, as the bench phone asks */
+static char g_key[KEY_MAX];         /* the current session's phone, "" if unknown */
+static struct phone g_phones[PHONES_MAX]; /* most recent first */
+static int g_nphones;
 
-static void phone_load(void)
+/* A COW std::string's data as Cinemo hands it out: length at -12, capacity at
+ * -8, NUL-terminated. Returns the length, or -1 when p doesn't look like one. */
+static int cow_len(const char *p)
 {
-    char buf[PHONE_MAX + 8];
-    int fd = open(PHONE_PATH, O_RDONLY | O_CLOEXEC), n, method;
+    if ((unsigned long)p < 0x10000UL)
+        return -1;
+    const int *h = (const int *)p - 3;
+    if (h[0] < 0 || h[0] > h[1] || h[0] > 255 || p[h[0]])
+        return -1;
+    return h[0];
+}
+
+/* label|name with only printable characters, spaces as '_': fit for a line of PHONE_PATH */
+static void make_key(char *key, const char *label, const char *name)
+{
+    int n = 0;
+    const char *parts[2] = {label, name};
+    for (int i = 0; i < 2; i++) {
+        if (i)
+            key[n++] = '|';
+        for (const char *s = parts[i]; s && *s && n < KEY_MAX - 2; s++)
+            key[n++] = (*s == ' ') ? '_' : (*s > ' ' && *s < 0x7f && *s != '|') ? *s : '?';
+    }
+    key[n] = 0;
+    if (!strcmp(key, "|"))
+        key[0] = 0;  /* neither sent */
+}
+
+/* PHONE_PATH: one phone a line, "<address> <method> <key>", most recent first */
+static void phones_load(void)
+{
+    static char buf[PHONES_MAX * (ADDR_MAX + KEY_MAX + 16)];
+    int fd = open(PHONE_PATH, O_RDONLY | O_CLOEXEC), n;
     if (fd < 0)
         return;
     n = read(fd, buf, sizeof buf - 1);
@@ -312,42 +348,74 @@ static void phone_load(void)
     if (n <= 0)
         return;
     buf[n] = 0;
-    int sp = 0;
-    while (buf[sp] && buf[sp] != ' ')
-        sp++;
-    if (!buf[sp] || sp == 0 || sp >= PHONE_MAX)
-        return;
-    buf[sp] = 0;
-    method = 0;
-    for (int i = sp + 1; buf[i] >= '0' && buf[i] <= '9'; i++)
-        method = method * 10 + (buf[i] - '0');
     pthread_mutex_lock(&g_lock);
-    strcpy(g_phone, buf);
-    g_phone_method = method > 0 ? method : 2;
+    g_nphones = 0;
+    for (char *line = buf; *line && g_nphones < PHONES_MAX;) {
+        char *end = line, *f[3] = {line, NULL, NULL};
+        int k = 1;
+        while (*end && *end != '\n') {
+            if (*end == ' ' && k < 3) {
+                *end = 0;
+                f[k++] = end + 1;
+            }
+            end++;
+        }
+        char *next = *end ? end + 1 : end;
+        *end = 0;
+        if (k == 3 && *f[2] && strlen(f[0]) < ADDR_MAX && strlen(f[2]) < KEY_MAX) {
+            struct phone *p = &g_phones[g_nphones++];
+            int m = 0;
+            for (const char *s = f[1]; *s >= '0' && *s <= '9'; s++)
+                m = m * 10 + (*s - '0');
+            strcpy(p->addr, f[0]);
+            p->method = m > 0 ? m : 2;
+            strcpy(p->key, f[2]);
+        }
+        line = next;
+    }
     pthread_mutex_unlock(&g_lock);
 }
 
-/* "<address> <method>\n", written through a temporary file only when it changes */
-static void phone_save(const char *address, int method)
+/* g_lock held. Index of the phone with this key, or -1 */
+static int phone_find(const char *key)
 {
-    char line[PHONE_MAX + 16];
-    int n, fd, ok;
+    for (int i = 0; key[0] && i < g_nphones; i++)
+        if (!strcmp(g_phones[i].key, key))
+            return i;
+    return -1;
+}
 
-    if (!address || !*address || strlen(address) >= PHONE_MAX)
+/* Puts (key, address, method) first and writes the file (through a temporary
+ * file) when anything changed. */
+static void phone_save(const char *key, const char *address, int method)
+{
+    static char out[PHONES_MAX * (ADDR_MAX + KEY_MAX + 16)];
+    int n = 0, fd, ok, i;
+    struct phone p;
+
+    if (!key[0] || !address || !*address || strlen(address) >= ADDR_MAX)
         return;
     pthread_mutex_lock(&g_lock);
-    if (!strcmp(g_phone, address) && g_phone_method == method) {
+    i = phone_find(key);
+    if (i == 0 && !strcmp(g_phones[0].addr, address) && g_phones[0].method == method) {
         pthread_mutex_unlock(&g_lock);
         return;
     }
-    strcpy(g_phone, address);
-    g_phone_method = method;
+    strcpy(p.addr, address);
+    p.method = method;
+    strcpy(p.key, key);
+    if (i < 0)
+        i = g_nphones < PHONES_MAX ? g_nphones++ : PHONES_MAX - 1;  /* the oldest goes */
+    memmove(&g_phones[1], &g_phones[0], (size_t)i * sizeof p);
+    g_phones[0] = p;
+    for (i = 0; i < g_nphones; i++)
+        n += snprintf(out + n, sizeof out - n, "%s %d %s\n", g_phones[i].addr, g_phones[i].method,
+                      g_phones[i].key);
     pthread_mutex_unlock(&g_lock);
-    n = snprintf(line, sizeof line, "%s %d\n", address, method);
     fd = open(PHONE_PATH ".new", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0)
         return;
-    ok = write(fd, line, n) == n;
+    ok = write(fd, out, n) == n;
     close(fd);
     if (ok)
         rename(PHONE_PATH ".new", PHONE_PATH);
@@ -355,43 +423,62 @@ static void phone_save(const char *address, int method)
 
 static void on_pairing(void *ctx, const char *address, int method)
 {
+    char key[KEY_MAX];
+    int i;
+
     g_request_session = g_session;
-    emit("status", "\"msg\":\"pairing request\",\"method\":%d,\"known\":%d", method,
-         address && !strcmp(address, g_phone));
-    phone_save(address, method);
+    pthread_mutex_lock(&g_lock);
+    strcpy(key, g_key);
+    i = phone_find(key);
+    int known = i >= 0 && address && !strcmp(g_phones[i].addr, address);
+    pthread_mutex_unlock(&g_lock);
+    emit("status", "\"msg\":\"pairing request\",\"method\":%d,\"known\":%d", method, known);
+    phone_save(key, address, method);
     if (g_svc_pairing)
         g_svc_pairing(ctx, address, method);
 }
 
 static void *inject_thread(void *arg)
 {
-    int session = (int)(long)arg, method;
-    char phone[PHONE_MAX];
+    int session = (int)(long)arg, method = 0, i;
+    char addr[ADDR_MAX] = "";
 
     sleep(INJECT_S);
     if (session != g_session || g_request_session == session || !g_svc_pairing || !g_ctx)
         return NULL;  /* a newer session, or the phone asked by itself */
     pthread_mutex_lock(&g_lock);
-    strcpy(phone, g_phone);
-    method = g_phone_method;
+    if ((i = phone_find(g_key)) >= 0) {
+        strcpy(addr, g_phones[i].addr);
+        method = g_phones[i].method;
+    }
     pthread_mutex_unlock(&g_lock);
-    if (!phone[0]) {
-        emit("status", "\"msg\":\"pairing: no phone remembered yet, nothing injected\"");
+    if (!addr[0]) {
+        emit("status", "\"msg\":\"pairing: phone not remembered yet, nothing injected\"");
         return NULL;
     }
     emit("status", "\"msg\":\"pairing: injected the remembered phone's request\",\"method\":%d", method);
-    g_svc_pairing(g_ctx, phone, method);
+    g_svc_pairing(g_ctx, addr, method);
     return NULL;
 }
 
-static void on_discovery(void *ctx)
+/* Cinemo: fn(ctx, icon, len, icon, len, icon, len, label, device name), from the
+ * phone's ServiceDiscoveryRequest; the last two are std::string data */
+static void on_discovery(void *ctx, const char *i1, int n1, const char *i2, int n2, const char *i3, int n3,
+                         const char *label, const char *name)
 {
     pthread_t t;
     pthread_attr_t at;
     int session = ++g_session;
+    char key[KEY_MAX], esc[2 * KEY_MAX];
 
+    (void)i1, (void)i2, (void)i3;
     g_ctx = ctx;
-    emit("status", "\"msg\":\"service discovery\"");
+    make_key(key, cow_len(label) >= 0 ? label : NULL, cow_len(name) >= 0 ? name : NULL);
+    pthread_mutex_lock(&g_lock);
+    strcpy(g_key, key);
+    pthread_mutex_unlock(&g_lock);
+    json_escape(esc, sizeof esc, key);
+    emit("status", "\"msg\":\"service discovery\",\"phone\":\"%s\",\"icons\":[%d,%d,%d]", esc, n1, n2, n3);
     if (!g_lanes_enabled || !g_svc_pairing)
         return;
     pthread_attr_init(&at);
@@ -438,7 +525,7 @@ static int my_setcallbacks(void *self, void *a1, void *table, void *c)
             t[CB_DISCOVERY] = (void *)on_discovery;
             g_svc_pairing = (pairing_fn)t[CB_PAIRING];
             t[CB_PAIRING] = (void *)on_pairing;
-            phone_load();
+            phones_load();
             filled |= 4;
         }
         if (t[CB_FOCUS] && t[CB_FOCUS] != (void *)on_focus) {

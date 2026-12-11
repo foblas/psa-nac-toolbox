@@ -52,6 +52,7 @@ STUB(strcmp)
 STUB(readlink)
 /* lanes experiment (aanav.c) */
 STUB(dl_iterate_phdr)
+STUB(memmove)
 #endif
 
 #ifdef STUB_LIBDL
