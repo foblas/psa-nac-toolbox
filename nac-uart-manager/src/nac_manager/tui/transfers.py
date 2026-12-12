@@ -14,6 +14,7 @@ from textual import work
 from nac_manager.tui.worker_errors import WorkerErrorMixin
 from nac_manager.app import NACManager
 from nac_manager.models import TransferProgress
+from nac_manager.tasks import default_dropbear_path
 
 
 class TransfersScreen(WorkerErrorMixin, VerticalScroll):
@@ -58,9 +59,8 @@ class TransfersScreen(WorkerErrorMixin, VerticalScroll):
 
     def on_mount(self) -> None:
         # Try to auto-detect dropbear path
-        candidate = Path(__file__).resolve().parents[4] / "manual_method" / "dropbearmulti"
-        if candidate.exists():
-            self.query_one("#tf-local-path", Input).value = str(candidate)
+        if path := default_dropbear_path():
+            self.query_one("#tf-local-path", Input).value = path
 
     def _fill_ips(self) -> None:
         """Auto-fill IPs from device info if available."""

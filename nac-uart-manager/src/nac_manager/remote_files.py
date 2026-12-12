@@ -92,9 +92,11 @@ class CopyResult:
 
 
 def is_binary(nac_path: str) -> bool:
-    """Built files are binary: the programs (custom/bin/) and the NAC settings page (one
-    line of minified script, no newline at the end); everything else in nac_files/ is LF text."""
-    return "/custom/bin/" in nac_path or nac_path.endswith("/custom/share/appserver/nac-page.js")
+    """Built files are binary: the programs (custom/bin/ and dropbearmulti) and the NAC
+    settings page (one line of minified script, no newline at the end); everything else in
+    nac_files/ is LF text."""
+    return ("/custom/bin/" in nac_path or nac_path == "/tmp/ssh/dropbearmulti"
+            or nac_path.endswith("/custom/share/appserver/nac-page.js"))
 
 
 def copy(runner: Any, path: str, data: bytes, mode: str = "644", uploader: Any = None,

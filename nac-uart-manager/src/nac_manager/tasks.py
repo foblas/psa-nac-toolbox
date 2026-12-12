@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from nac_manager import remote_files
 from nac_manager.actions.base import ActionParam, ActionPlan
 from nac_manager.actions.registry import get_action, get_action_class
 from nac_manager.actions.backup import GROUP_PARAM_INFO, OUT_PARAM, USB_PARAM
@@ -34,6 +35,8 @@ from nac_manager.models import DangerLevel, DeviceInfo
 from nac_manager.shell.command_runner import CommandRunner
 
 Params = dict[str, Any]
+
+DROPBEAR_BIN = "/tmp/ssh/dropbearmulti"
 
 _DANGER_ORDER = list(DangerLevel)
 
@@ -153,7 +156,8 @@ def guess_host_ip(nac_ip: str) -> str:
 
 
 def default_dropbear_path() -> str:
-    candidate = Path(__file__).resolve().parents[3] / "manual_method" / "dropbearmulti"
+    """The bundled SSH server, kept in nac_files/ like everything else put on the NAC."""
+    candidate = remote_files.local_path(DROPBEAR_BIN)
     return str(candidate) if candidate.exists() else ""
 
 

@@ -6,7 +6,7 @@ import nac_manager.app  # noqa: F401  (registers actions)
 from nac_manager.actions.registry import get_action_class
 from nac_manager.models import DangerLevel, DeviceInfo
 from nac_manager.shell.command_runner import CommandRunner
-from nac_manager.tasks import TASKS, coerce_values, context_defaults, get_task
+from nac_manager.tasks import TASKS, coerce_values, context_defaults, default_dropbear_path, get_task
 from nac_manager.transports.serial_uart import MockTransport
 
 
@@ -150,14 +150,9 @@ def test_dropbear_start_uses_only_options_the_bundled_binary_supports():
     import re
     from pathlib import Path
 
-    import pytest
-
     from nac_manager.actions.services import StartDropbear
 
-    binary = Path(__file__).resolve().parents[2] / "manual_method" / "dropbearmulti"
-    if not binary.exists():
-        pytest.skip("bundled dropbearmulti not present")
-    data = binary.read_bytes()
+    data = Path(default_dropbear_path()).read_bytes()
     start = data.index(b"Dropbear server v")
     help_text = data[start:data.index(b"-V    Version", start)].decode("ascii", "replace")
     supported = set(re.findall(r"^-([A-Za-z])", help_text, re.MULTILINE))
@@ -174,12 +169,7 @@ def test_bundled_dropbear_has_tmp_ssh_paths_compiled_in():
     `scp -O` fail with "scp: not found"."""
     from pathlib import Path
 
-    import pytest
-
-    binary = Path(__file__).resolve().parents[2] / "manual_method" / "dropbearmulti"
-    if not binary.exists():
-        pytest.skip("bundled dropbearmulti not present")
-    data = binary.read_bytes()
+    data = Path(default_dropbear_path()).read_bytes()
     assert b"/tmp/ssh:/usr/sbin:/usr/bin:/sbin:/bin\0" in data  # DEFAULT_ROOT_PATH
     assert b"/tmp/ssh:/usr/bin:/bin\0" in data  # DEFAULT_PATH
     assert b"/tmp/ssh/sftp-server\0" in data  # SFTPSERVER_PATH

@@ -13,10 +13,14 @@ Write-Host "  iptables -I INPUT 1 -p tcp --dport ${port} -j ACCEPT"
 Write-Host "  iptables -I OUTPUT 1 -p tcp --sport ${port} -j ACCEPT"
 
 
-$files = @("dropbearmulti")
+$nacFiles = Join-Path $PSScriptRoot "..\..\nac-uart-manager\src\nac_manager\nac_files"
+$files = @(
+    (Join-Path $nacFiles "tmp\ssh\dropbearmulti"),
+    (Join-Path $PSScriptRoot "start.sh")
+)
 
-foreach ($name in $files) {
-    $path = Join-Path $PSScriptRoot $name
+foreach ($path in $files) {
+    $name = Split-Path $path -Leaf
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         Write-Warning "File not found: $path -- skipping"
         continue
@@ -52,23 +56,10 @@ foreach ($name in $files) {
 }
 
 Write-Host ""
-Write-Host "Run this on the NAC to enable exec"
-Write-Host "  chmod 700 /tmp/ssh/dropbear /tmp/ssh/dropbearkey"
-
-Write-Host ""
 Write-Host "Run these commands on the NAC to disable the transfer port"
 Write-Host "  iptables -D INPUT -p tcp --dport ${port} -j ACCEPT"
 Write-Host "  iptables -D OUTPUT -p tcp --sport ${port} -j ACCEPT"
 
 Write-Host ""
-Write-Host "Run these commands on the NAC to accept a connection"
-Write-Host "  mkdir -p /tmp/ssh"
-Write-Host "  iptables -I INPUT 1 -p tcp --dport 2222 -j ACCEPT"
-Write-Host "  iptables -I OUTPUT 1 -p tcp --sport 2222 -j ACCEPT"
-
-Write-Host ""
-Write-Host "Start SSH on the NAC"
-Write-Host "chmod +x /tmp/ssh/dropbearkey"
-Write-Host "/tmp/ssh/dropbearkey -t ed25519 -f /tmp/ssh/hostkey"
-Write-Host "/tmp/ssh/dropbear -F -B -p 2222 -r /tmp/ssh/hostkey"
-Write-Host "chmod +x /tmp/ssh/start.sh"
+Write-Host "Start SSH on the NAC (port 2222)"
+Write-Host "  sh /tmp/ssh/start.sh"
