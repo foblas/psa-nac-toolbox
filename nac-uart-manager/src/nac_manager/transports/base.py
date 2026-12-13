@@ -6,9 +6,14 @@ import abc
 
 
 class Transport(abc.ABC):
+    name = "UART"  # what the user sees commands go over
     # Longest command line the far end accepts (None: no limit). A longer
     # line would be cut off and leave the shell waiting for its rest.
     max_line: int | None = None
+
+    # A console: echo, prompt, perhaps a login, and Ctrl+C. False: a bare
+    # shell reading its commands from a pipe or socket.
+    has_terminal = True
 
     @abc.abstractmethod
     def open(self) -> None: ...

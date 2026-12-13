@@ -94,24 +94,44 @@ def multimedia(host: str, action: str) -> None:
 
 # --- a minimal WebSocket client ------------------------------------------------
 
+OPCODES = {0x0: "continuation", 0x1: "text", 0x2: "binary", 0x8: "close", 0x9: "ping", 0xA: "pong"}
+
+
 class WebSocket:
-    """Client side of RFC 6455, enough for the monitor: receive text
-    messages (fragmented or not), answer pings, close."""
+    """Client side of RFC 6455, enough for the monitor and the console relay:
+    send and receive messages (fragmented or not), answer pings, close."""
 
     def __init__(self, host: str, path: str, port: int = 80, timeout: float = 5.0,
-                 *, origin: str | None = None) -> None:
+                 *, origin: str | None = None,
+                 trace: Callable[[str, str, bytes | None], None] | None = None) -> None:
+        """*trace("TX" | "RX", what, bytes)* is called for the handshake and
+        every frame (see relay_log.py)."""
+        self._trace = trace or (lambda direction, what, data=None: None)
+        self._send_lock = threading.Lock()  # recv() answers pings while another thread sends
         self.sock = socket.create_connection((host, port), timeout=timeout)
+        try:
+            self._handshake(host, path, origin)
+        except BaseException:
+            self.sock.close()
+            raise
+
+    def _handshake(self, host: str, path: str, origin: str | None) -> None:
         key = base64.b64encode(os.urandom(16)).decode()
         origin_header = f"Origin: {origin}\r\n" if origin is not None else ""
-        self.sock.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n"
-                           f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
-                           f"Sec-WebSocket-Version: 13\r\n{origin_header}\r\n").encode())
+        request = (f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n"
+                   f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+                   f"Sec-WebSocket-Version: 13\r\n{origin_header}\r\n").encode()
+        self._trace("TX", "handshake", request)
+        self.sock.sendall(request)
         head = b""
-        while b"\r\n\r\n" not in head:
-            chunk = self.sock.recv(1024)
-            if not chunk:
-                raise BridgeError("connection closed during the handshake")
-            head += chunk
+        try:
+            while b"\r\n\r\n" not in head:
+                chunk = self.sock.recv(1024)
+                if not chunk:
+                    raise BridgeError("connection closed during the handshake")
+                head += chunk
+        finally:
+            self._trace("RX", "handshake", head)
         status, _, rest = head.partition(b"\r\n\r\n")
         first = status.split(b"\r\n")[0]
         if b" 101 " not in first:
@@ -137,14 +157,28 @@ class WebSocket:
             head += bytes([0x80 | 126]) + struct.pack(">H", n)
         else:
             head += bytes([0x80 | 127]) + struct.pack(">Q", n)
-        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+        frame = head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        with self._send_lock:
+            self._trace("TX", OPCODES.get(opcode, str(opcode)), payload)
+            self.sock.sendall(frame)
 
     def send_text(self, text: str) -> None:
         self._send(0x1, text.encode("utf-8"))
 
+    def send_binary(self, data: bytes) -> None:
+        self._send(0x2, data)
+
+    def ping(self, data: bytes = b"") -> None:
+        self._send(0x9, data)
+
     def recv(self) -> str | None:
-        """The next text message; None when the server closed the socket.
+        """The next message as text; None when the server closed the socket.
         socket.timeout propagates (the caller decides how long to wait)."""
+        data = self.recv_bytes()
+        return None if data is None else data.decode("utf-8", "replace")
+
+    def recv_bytes(self) -> bytes | None:
+        """Like recv(), with the message's bytes as they are."""
         parts: list[bytes] = []
         while True:
             b0, b1 = self._read(2)
@@ -155,9 +189,13 @@ class WebSocket:
             elif n == 127:
                 n = struct.unpack(">Q", self._read(8))[0]
             mask = self._read(4) if b1 & 0x80 else b""
+            what = OPCODES.get(opcode, f"unknown opcode {opcode}") + ("" if fin else " (more follows)")
+            if len(self._buf) < n:  # a wrong length would leave us waiting here
+                self._trace("RX", f"{what}: header announcing {n} bytes", None)
             payload = self._read(n)
             if mask:
                 payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            self._trace("RX", what, payload)
             if opcode == 0x8:  # close
                 try:
                     self._send(0x8, payload[:2])
@@ -171,7 +209,7 @@ class WebSocket:
                 continue
             parts.append(payload)
             if fin:
-                return b"".join(parts).decode("utf-8", "replace")
+                return b"".join(parts)
 
     def close(self) -> None:
         try:

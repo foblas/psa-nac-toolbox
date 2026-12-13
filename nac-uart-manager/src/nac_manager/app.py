@@ -23,9 +23,11 @@ from nac_manager.models import (
 from nac_manager.shell.command_runner import CommandRunner
 from nac_manager.shell.discovery import DeviceDiscovery
 from nac_manager.shell.hybrid_runner import SSH, HybridRunner
+from nac_manager.relay_log import RelayLog
 from nac_manager.permanent_ssh import PermanentSshStatus, parse_status, status_command
 from nac_manager.transports.base import Transport
 from nac_manager.transports.serial_uart import SerialTransport
+from nac_manager.transports.ws_shell import WsShellTransport, parse_relay_url
 
 # Import action modules so they register themselves
 import nac_manager.actions.device_info  # noqa: F401
@@ -78,7 +80,7 @@ class NACManager:
 
     @property
     def connected(self) -> bool:
-        """Connected over the UART, or over SSH alone (connect_ssh)."""
+        """Connected over the UART or a relay, or over SSH alone (connect_ssh)."""
         if self._transport is not None:
             return self._transport.is_open()
         return self._runner is not None and self._runner.channel == SSH
@@ -90,6 +92,8 @@ class NACManager:
     def connection_label(self) -> str:
         if self.ssh_only and self._runner:
             return f"SSH {self._runner.ssh_target}"
+        if isinstance(self._transport, WsShellTransport):
+            return self._transport.url
         return self.config.serial.port
 
     @property
@@ -111,6 +115,13 @@ class NACManager:
     def channel(self) -> str:
         """Where commands go: "ssh", "uart", or "" when not connected."""
         return self._runner.channel if self._runner else ""
+
+    @property
+    def channel_name(self) -> str:
+        """The channel as shown to the user: "SSH", "UART" or "relay"."""
+        if self.channel == SSH:
+            return "SSH"
+        return self._transport.name if self._transport else "UART"
 
     def channel_description(self) -> str:
         return self._runner.describe() if self._runner else "not connected"
@@ -156,7 +167,7 @@ class NACManager:
         if channel == SSH:
             self._log(f"Commands now go over SSH ({reason})")
         else:
-            self._log(f"Commands go over the UART (SSH: {reason or 'not available'})",
+            self._log(f"Commands go over the {self.channel_name}" + (f" (SSH: {reason})" if reason else ""),
                       "warning" if reason else "info")
         if self._on_channel:
             self._on_channel(self.channel_description())
@@ -181,8 +192,22 @@ class NACManager:
         self._runner.configure_ssh(host, int(net.ssh_port))
         return bool(host) and self._runner.probe()
 
+    def set_use_ssh(self, on: bool) -> None:
+        """Send commands over SSH when it answers, or always over the UART /
+        relay. Takes effect now; a connection over SSH alone stays on SSH."""
+        self.config.network.use_ssh = on
+        if not self._runner:
+            return
+        if self.ssh_only:
+            if not on:
+                self._log("This connection is SSH only: it stays on SSH.", "warning")
+        elif not self.setup_ssh() and on:
+            self._log(f"SSH doesn't answer, commands stay on the {self.channel_name}", "warning")
+
     def _log(self, msg: str, level: str = "info") -> None:
         log.log(getattr(logging, level.upper(), logging.INFO), msg)
+        if isinstance(self._transport, WsShellTransport):
+            self._transport.note(f"manager: {msg}")
         if self._on_log:
             self._on_log(msg, level)
 
@@ -193,7 +218,8 @@ class NACManager:
         self._journal.close()
 
     def connect(self, port: str | None = None, transport: Transport | None = None) -> bool:
-        """Connect to the NAC UART console."""
+        """Connect to the NAC's console: the UART, or *transport*."""
+        self.disconnect()  # also what is left of a connection that was lost
         if transport:
             self._transport = transport
         else:
@@ -207,20 +233,43 @@ class NACManager:
         try:
             self._transport.open()
             self._runner = HybridRunner(CommandRunner(self._transport), on_change=self._channel_changed)
-            self._log(f"Serial port opened: {self.config.serial.port}")
+            if isinstance(self._transport, WsShellTransport):
+                self._log(f"Relay opened: {self._transport.url}")
+            else:
+                self._log(f"Serial port opened: {self.config.serial.port}")
 
             # Sync prompt
             if self._runner.sync_prompt(timeout=5.0):
                 self._log("Shell synchronized")
                 return True
+            elif isinstance(self._transport, WsShellTransport):
+                self._log("The relay accepted the connection, but no shell on the NAC answers. Is the NAC "
+                          "connected to the relay, and is no earlier command still running there?", "error")
+                self.disconnect()
+                return False
             else:
                 self._log("Shell sync failed — try pressing Enter", "warning")
                 return True  # Still connected, just not synced
         except Exception as e:
             self._log(f"Connection failed: {e}", "error")
+            self._transport.close()
             self._transport = None
             self._runner = None
             return False
+
+    def connect_relay(self, url: str) -> bool:
+        """Connect to a shell on the NAC through a WebSocket relay
+        (e.g. ws://192.168.4.1/ws/shell). ValueError: not a usable address."""
+        parse_relay_url(url)  # a wrong address leaves no empty log
+        relay_log = RelayLog(self.config.relay.log_dir) if self.config.relay.log_dir else None
+        if relay_log:
+            self._log(f"Relay traffic log: {relay_log.path.resolve()}")
+        return self.connect(transport=WsShellTransport(url, on_lost=self._relay_lost, log=relay_log))
+
+    def _relay_lost(self, reason: str) -> None:
+        self._log(f"The relay connection was lost: {reason}", "warning")
+        if self._on_state:
+            self._on_state()
 
     def connect_ssh(self, host: str, port: int) -> bool:
         """Connect over SSH alone (Dropbear must be running), without the UART.
@@ -328,7 +377,7 @@ class NACManager:
                 self._log("The NAC is rebooting: disconnected. Connect again in about a minute.", "warning")
             else:
                 self._permanent_ssh = None
-                self._log("The NAC is rebooting: commands go over the UART until SSH is back.", "warning")
+                self._log(f"The NAC is rebooting: commands go over the {self.channel_name} until SSH is back.", "warning")
             if self._on_state:
                 self._on_state()
             return

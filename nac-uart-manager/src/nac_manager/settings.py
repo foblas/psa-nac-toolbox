@@ -32,6 +32,29 @@ def set_last_port(port: str) -> None:
     _save(data)
 
 
+def get_last_relay() -> str:
+    """Address of the last WebSocket relay connected to from the Dashboard."""
+    return _load().get("last_relay", "")
+
+
+def set_last_relay(url: str) -> None:
+    data = _load()
+    data["last_relay"] = url
+    _save(data)
+
+
+def get_use_ssh(default: bool) -> bool:
+    """The Dashboard's "Commands over SSH" checkbox (*default*: never changed)."""
+    value = _load().get("use_ssh")
+    return value if isinstance(value, bool) else default
+
+
+def set_use_ssh(on: bool) -> None:
+    data = _load()
+    data["use_ssh"] = on
+    _save(data)
+
+
 def get_last_ssh() -> tuple[str, int | None]:
     """(host, port) of the last SSH connection from the Dashboard."""
     data = _load()

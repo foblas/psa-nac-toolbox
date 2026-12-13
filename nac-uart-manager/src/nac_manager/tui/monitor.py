@@ -244,7 +244,7 @@ class MonitorScreen(WorkerErrorMixin, Vertical):
         if not any(d.mount == "/media/nav" for d in s.disks):
             disk_lines.append("[dim]/media/nav         maps      not mounted now (mounts when used)[/]")
         self.query_one("#mon-disks", Static).update("\n".join(disk_lines))
-        via = "SSH" if self.manager.channel == "ssh" else "UART"
+        via = self.manager.channel_name
         self._set_status(f"[dim]sampled over {via} in {took:.1f}s[/]")
         self._show_procs()
 

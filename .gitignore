@@ -15,6 +15,7 @@ build/
 .eggs/
 screenshots/
 backups/
+relay_logs/
 42.01.72.32_NAC-r0_extracted/
 .vs/
 

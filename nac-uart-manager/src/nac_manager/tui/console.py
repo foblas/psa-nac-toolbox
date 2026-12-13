@@ -21,7 +21,7 @@ class ConsoleScreen(WorkerErrorMixin, Vertical):
 
     def compose(self) -> ComposeResult:
         yield Static(
-            "Interactive UART console — commands typed here are sent directly. "
+            "Interactive NAC console — commands typed here are sent directly. "
             "Programmatic commands from other tabs are not mixed in.",
             classes="section-title",
         )

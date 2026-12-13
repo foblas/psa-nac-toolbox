@@ -7,6 +7,11 @@ stopbits = 1
 timeout = 1.0
 # flow_control = "none"  # none | rtscts | xonxoff
 
+[relay]
+# A shell on the NAC over a WebSocket instead of the serial port (Dashboard: Connect relay)
+# url = "ws://192.168.4.1/ws/shell"
+# log_dir = "relay_logs"     # a file with all traffic per connection; "" for none
+
 [network]
 # nac_interface = "unifi0"   # discovered automatically
 # nac_ip = ""                # discovered automatically

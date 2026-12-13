@@ -10,20 +10,22 @@ A command whose SSH session dies while it runs is not repeated on the UART
 (it may already have done its work): it fails, and the next command picks
 the channel again. Console-only operations (prompt sync, raw keystrokes)
 always use the UART.
+
+"The UART" here is the direct connection: the serial console, or a shell on the
+NAC through a WebSocket relay (WsShellTransport).
 """
 
 from __future__ import annotations
 
 import copy
 import logging
-import re
 import threading
 import time
 from typing import Callable
 
 from nac_manager.models import CommandResult
 from nac_manager.nac_ssh import NacSsh, SshError
-from nac_manager.shell.command_runner import CommandRunner
+from nac_manager.shell.command_runner import CommandRunner, detach_command
 from nac_manager.shell.quoting import shell_quote
 from nac_manager.transports.base import Transport
 from nac_manager.transports.ssh_shell import SshShellTransport
@@ -32,22 +34,6 @@ log = logging.getLogger(__name__)
 
 SSH = "ssh"
 UART = "uart"
-
-_SIMPLE_COMMAND = re.compile(r"^[^;&|(){}`\n]+$")
-
-
-def detach_command(command: str) -> str:
-    """*command* started in the background with its stdio off the SSH session.
-
-    Otherwise the process would hold the session's output, and its output
-    would mix into later commands' (the command's own redirections, written
-    after these, still win).
-    """
-    redirect = "</dev/null >/dev/null 2>&1"
-    if _SIMPLE_COMMAND.match(command):
-        return f"{redirect} {command} & echo $!"
-    return f"{{ {command}; }} {redirect} & echo $!"
-
 
 class HybridRunner:
     PROBE_INTERVAL = 30.0  # seconds between attempts while SSH is down
@@ -95,6 +81,9 @@ class HybridRunner:
             self._close_ssh()
             self._ssh = NacSsh(host, port, timeout=self.CONNECT_TIMEOUT) if host else None
             self._next_probe = 0.0
+            if not host:
+                self.last_error = ""
+                self._set_channel(UART if self._uart else "", "")
 
     def probe(self) -> bool:
         """Try SSH now (e.g. after Dropbear was started). True if it's in use."""
@@ -135,15 +124,20 @@ class HybridRunner:
         """"ssh" or "uart": where the last command went (or the next would)."""
         return self._channel
 
+    @property
+    def console_name(self) -> str:
+        """"UART" or "relay": what the console is connected through."""
+        return getattr(getattr(self._uart, "transport", None), "name", "UART")
+
     def describe(self) -> str:
         if self._channel == SSH:
             return f"SSH {self.ssh_target}"
         if not self._ssh:
-            return "UART"
+            return self.console_name
         why = f": {self.last_error}" if self.last_error else ""
         if self._uart is None:
             return f"nothing: SSH {self.ssh_target} unavailable{why}"
-        return f"UART (SSH {self.ssh_target} unavailable{why})"
+        return f"{self.console_name} (SSH {self.ssh_target} unavailable{why})"
 
     # --- channel selection ---------------------------------------------------
 

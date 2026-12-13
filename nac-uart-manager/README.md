@@ -8,6 +8,7 @@ A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC he
 - **Interactive Console** — Direct UART shell with command history
 - **Commands over SSH** — once Dropbear runs, commands go through one persistent SSH shell
   (fast); the UART is the fallback whenever SSH isn't available
+- **Shell over a WebSocket relay** — works without the serial cable, through a relay such as `ws://192.168.4.1/ws/shell`
 - **Action Framework** — Extensible registry of device management actions with preview, execute, verify, and undo
 - **File Transfer** — Windows-to-NAC binary transfer via UART-managed netcat receiver with SHA-256 verification
 - **Dropbear SSH Deployment** — One-click transfer and setup of dropbearmulti with automatic symlink creation
@@ -46,10 +47,49 @@ quickly). The Dashboard shows which way commands go ("Commands via SSH ..." / "C
   that was running when the session died is not repeated on the UART (it may already have run).
 - Firewall rule changes and starting Dropbear always run on the UART console, so they can't cut
   off their own connection. The Console tab is always the UART.
-- `use_ssh = false` under `[network]` keeps everything on the UART.
+- Untick **UART / relay: send commands over SSH when it answers** on the Dashboard to keep every command
+  on the UART or the relay. It works while connected too, and is remembered; until it is first changed,
+  `use_ssh` under `[network]` decides (the command line always goes by that). Tools that need SSH (the live
+  view, screenshots, backups) still use it.
 - **Connect SSH** on the Dashboard connects without the UART at all (Dropbear must already be
   running, e.g. permanent SSH). Everything then goes over SSH, with no fallback. The address
   and port are remembered, like the COM port (`~/.nac-manager/settings.json`).
+
+## Shell through a WebSocket relay
+
+**Connect relay** on the Dashboard uses a shell on the NAC through a WebSocket relay (an ESP32) instead
+of the COM port, for example `ws://192.168.4.1/ws/shell` (`192.168.4.1` alone means the same). The NAC
+runs `/bin/sh` with a TCP connection to the relay; this PC must be on the relay's network. The address
+is remembered; the first one comes from `url` under `[relay]`.
+On the command line: `nac-manager action run <id> --relay ws://192.168.4.1/ws/shell`.
+
+It takes the serial port's place everywhere: where this README says UART, the relay does the same, and
+commands go over SSH when Dropbear answers. The differences:
+
+- The relay also accepts a connection when the NAC isn't connected to it. The manager then reports that
+  no shell answers, instead of "Connected".
+- The shell has no terminal, so there is no Ctrl+C: after a command that hangs, the next ones wait until
+  it ends. Reconnecting doesn't help, because the relay keeps the same shell.
+- Commands get an empty input, so `cat` or `sh` in the Console tab returns at once.
+- SSH needs a route from this PC to the NAC's own address. If there is none, untick the SSH
+  checkbox on the Dashboard, or the manager tries SSH again every 30 s, and a command waits for that attempt.
+- Only `ws://` works, not `wss://`. The connection is neither encrypted nor has a login of its own.
+- When the relay goes away, the Dashboard shows Disconnected (after up to about 25 s if the Wi-Fi
+  just dropped). Connect again by hand.
+
+If it doesn't work, run the test while on the relay's network (about half a minute, changes nothing on
+the NAC):
+
+```bash
+python -m nac_manager relay-test                  # or: relay-test ws://<address>/ws/shell
+```
+
+It checks that the relay is alive, that a shell answers, that long output and long commands arrive
+complete, and that connecting a second time works.
+
+Every relay connection, from the test or the Dashboard, also writes a file to `relay_logs/`
+(`log_dir` under `[relay]`; the Activity Log shows its name) with the handshake and every message in
+both directions, with timestamps. It holds everything typed and shown in the shell.
 
 ## Permanent SSH (starts at every boot)
 
@@ -197,7 +237,7 @@ src/nac_manager/
 ├── config.py            # TOML configuration
 ├── models.py            # Data models
 ├── events.py            # Textual message bus events
-├── transports/          # Serial UART, SSH shell, mock transport
+├── transports/          # Serial UART, WebSocket relay, SSH shell, mock transport
 ├── shell/               # Command runner, SSH/UART hybrid runner, discovery, quoting
 ├── actions/             # Extensible action framework
 │   ├── base.py          # Action base class

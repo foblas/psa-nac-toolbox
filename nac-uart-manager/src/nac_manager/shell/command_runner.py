@@ -17,6 +17,22 @@ log = logging.getLogger(__name__)
 _ANSI_RE = re.compile(rb"\x1b\[[0-9;]*[A-Za-z]|\x1b\].*?\x07|\x1b\(B")
 
 
+_SIMPLE_COMMAND = re.compile(r"^[^;&|(){}`\n]+$")
+
+
+def detach_command(command: str) -> str:
+    """*command* started in the background with its stdio off the session.
+
+    Otherwise the process would hold the session's output, and its output
+    would mix into later commands' (the command's own redirections, written
+    after these, still win).
+    """
+    redirect = "</dev/null >/dev/null 2>&1"
+    if _SIMPLE_COMMAND.match(command):
+        return f"{redirect} {command} & echo $!"
+    return f"{{ {command}; }} {redirect} & echo $!"
+
+
 def strip_ansi(data: bytes) -> bytes:
     return _ANSI_RE.sub(b"", data)
 
@@ -46,7 +62,21 @@ class CommandRunner:
         3. Black screen — sends Enter to wake, then handles 1 or 2
         """
         with self._lock:
+            if not getattr(self._transport, "has_terminal", True):
+                return self._sync_bare_shell(timeout)
             return self._sync_prompt_unlocked(timeout)
+
+    def _sync_bare_shell(self, timeout: float) -> bool:
+        """A shell without a terminal prints nothing by itself and takes
+        Ctrl+C for a part of the command, so only the probe can tell."""
+        # End a line left unfinished, and get error messages too.
+        self._transport.write(b"\nexec 2>&1\n")
+        deadline = time.monotonic() + timeout
+        while (left := deadline - time.monotonic()) > 0:
+            # Again every 2 s: the shell may only just be connecting
+            if self._try_sync(timeout=min(2.0, left)):
+                return True
+        return False
 
     def _try_sync(self, timeout: float = 3.0) -> bool:
         nonce = secrets.token_hex(6)
@@ -123,11 +153,15 @@ class CommandRunner:
         with self._lock:
             return self._run_unlocked(command, timeout)
 
-    @staticmethod
-    def _frame(command: str, nonce: str) -> str:
+    def _frame(self, command: str, nonce: str) -> str:
         # Frame: print start marker, run command, capture $?, print end marker.
         # The console echoes the command line back, so the markers are built
         # from printf format arguments and never appear literally in the echo.
+        if not getattr(self._transport, "has_terminal", True):
+            # A command that reads its input (e.g. `cat`) would swallow the
+            # ones after it, and can't be stopped. On its own line, so that a
+            # comment or "&" at the end of *command* is fine.
+            command = f"{{ {command}\n}} </dev/null"
         return (
             f"printf '__NACSTART_%s__\\n' {nonce}; "
             f"{command}; "
@@ -296,7 +330,10 @@ class CommandRunner:
 
     def run_background(self, command: str, timeout: float = 5.0) -> CommandResult:
         """Start a background command and capture its PID."""
-        bg_cmd = f"{command} & echo $!"
+        if getattr(self._transport, "has_terminal", True):
+            bg_cmd = f"{command} & echo $!"
+        else:
+            bg_cmd = detach_command(command)
         return self.run(bg_cmd, timeout=timeout)
 
     def send_raw(self, data: str) -> None:

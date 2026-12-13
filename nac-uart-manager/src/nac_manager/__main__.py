@@ -10,6 +10,9 @@ from pathlib import Path
 from nac_manager.config import load_config
 
 
+RELAY_HELP = "WebSocket relay to a shell on the NAC, instead of a serial port (e.g. ws://192.168.4.1/ws/shell)"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="nac-manager",
@@ -40,16 +43,21 @@ def main() -> None:
     act_run.add_argument("action_id", help="Action ID to run")
     act_run.add_argument("params", nargs="*", help="Parameters as key=value pairs")
     act_run.add_argument("--port", help="Serial port")
+    act_run.add_argument("--relay", metavar="URL", help=RELAY_HELP)
 
     act_undo = act_sub.add_parser("undo", help="Undo a journal entry")
     act_undo.add_argument("journal_id", help="Journal entry ID")
     act_undo.add_argument("--port", help="Serial port")
+    act_undo.add_argument("--relay", metavar="URL", help=RELAY_HELP)
 
     j = sub.add_parser("journal", help="Show journal entries")
     j.add_argument("--limit", type=int, default=20)
     j.add_argument("--export", action="store_true")
 
     ports_cmd = sub.add_parser("ports", help="List serial ports")
+
+    relay = sub.add_parser("relay-test", help="Try a WebSocket relay step by step and log everything to a file")
+    relay.add_argument("url", nargs="?", help="Relay address (default: url under [relay] in the config)")
 
     args = parser.parse_args()
 
@@ -67,6 +75,22 @@ def _tui_mode(config) -> None:
     app.run()
 
 
+def _cli_connect(manager, args) -> None:
+    """Connect to --relay, --port or the configured serial port, or exit."""
+    port = args.port or manager.config.serial.port
+    if not args.relay and not port:
+        print("Error: specify --port or --relay, or set serial.port in config", file=sys.stderr)
+        sys.exit(1)
+    try:
+        connected = manager.connect_relay(args.relay) if args.relay else manager.connect(port)
+    except ValueError as e:  # not a relay address
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    if not connected:
+        print("Connection failed", file=sys.stderr)
+        sys.exit(1)
+
+
 def _cli_mode(args, config) -> None:
     from nac_manager.app import NACManager
     from nac_manager.transports.serial_uart import list_serial_ports
@@ -79,6 +103,16 @@ def _cli_mode(args, config) -> None:
             for p in list_serial_ports():
                 print(f"{p['device']:10s}  {p['description']}")
             return
+
+        if args.command == "relay-test":
+            from nac_manager.relay_test import run_relay_test
+            sys.stdout.reconfigure(errors="replace")  # the console's bytes may not fit cp1252
+            try:
+                ok = run_relay_test(args.url or config.relay.url, config.relay.log_dir or ".")
+            except ValueError as e:  # not a relay address
+                print(f"Error: {e}", file=sys.stderr)
+                ok = False
+            sys.exit(0 if ok else 1)
 
         if args.command == "journal":
             entries = manager.journal.list_entries(limit=args.limit)
@@ -106,13 +140,7 @@ def _cli_mode(args, config) -> None:
                 return
 
             if args.action_command == "run":
-                port = getattr(args, "port", None) or config.serial.port
-                if not port:
-                    print("Error: specify --port or set serial.port in config", file=sys.stderr)
-                    sys.exit(1)
-                if not manager.connect(port):
-                    print("Connection failed", file=sys.stderr)
-                    sys.exit(1)
+                _cli_connect(manager, args)
                 manager.discover_device()
 
                 params = {}
@@ -131,13 +159,7 @@ def _cli_mode(args, config) -> None:
                 return
 
             if args.action_command == "undo":
-                port = getattr(args, "port", None) or config.serial.port
-                if not port:
-                    print("Error: specify --port", file=sys.stderr)
-                    sys.exit(1)
-                if not manager.connect(port):
-                    print("Connection failed", file=sys.stderr)
-                    sys.exit(1)
+                _cli_connect(manager, args)
                 result = manager.undo_action(args.journal_id)
                 if result:
                     print(f"Undo: {result.status.value}")
@@ -156,7 +178,7 @@ def _cli_mode(args, config) -> None:
 
         # Default: show help
         print("Use --no-tui with a subcommand, or run without --no-tui for TUI mode.")
-        print("Subcommands: status, ports, action list, action run, journal")
+        print("Subcommands: status, ports, relay-test, action list, action run, journal")
 
     finally:
         manager.close_journal()
