@@ -1,6 +1,6 @@
 # SSH on the NAC by hand
 
-A fallback for when the NAC UART Manager can't be used. Its "Enable SSH access" task
+A fallback for when the NAC UART Manager can't be used. Its "Set up SSH access" task
 does all of this by itself.
 
 1. Run `transfer.ps1` on the PC and follow what it prints. It sends `start.sh` and the

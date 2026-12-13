@@ -1,6 +1,8 @@
 # NAC UART Manager
 
-A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC head unit through its debug UART serial console.
+Part of [psa-nac-toolbox](../README.md), where the apps and the first setup are introduced.
+
+A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC head unit, and to install and configure the toolbox's apps on it. It starts from the NAC's debug UART serial console and works over SSH once that is set up.
 
 ## Features
 
@@ -22,6 +24,8 @@ A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC he
 - **Swipe volume** — drag along the top bar of the NAC's screen to change the volume; a small C program on the NAC (`nac_src/topswipe`), configurable through `/Data/mnt-wt/custom/etc/topswipe.conf` (Tasks → Apps & updates → Swipe volume)
 - **App service** — serves the bridge's web app from the NAC itself on `ws://127.0.0.1:18300`, so Connected Apps starts without waiting for the bridge's Wi-Fi; a small C program on the NAC (`nac_src/appserver`), used by the bridge app's loader v4 (Tasks → Apps & updates → App service; see `WEBAPP_ROADMAP.md`)
 - **Android Auto turn-by-turn** — the phone's next turn and the distance to it while Android Auto navigates, for the web app (nac-appserver's `navigation.json`); a small hook loaded into the NAC's Android Auto service (`nac_src/aanav`), switched on and off through `/Data/mnt-wt/custom/etc/aanav.conf` (Tasks → Apps & updates → Android Auto turns; see [nac_src/ANDROID_AUTO.md](nac_src/ANDROID_AUTO.md))
+- **Wireless Android Auto** — Android Auto without the cable, over the NAC's own hotspot (`nac_src/aawifi`; Tasks → Apps & updates → Wireless Android Auto; see [nac_src/AA_WIRELESS.md](nac_src/AA_WIRELESS.md))
+- **Android Auto full screen** — Android Auto across the whole screen instead of a window; firmware 42.01.72.32 only (`nac_src/aafs`; Tasks → Apps & updates → Android Auto full screen; see [nac_src/AA_FULLSCREEN.md](nac_src/AA_FULLSCREEN.md))
 - **App updates** — apply a release bundle from the manager or from a FAT32 USB stick (Tasks → Apps & updates → Update NAC apps). See [USB_UPDATES.md](USB_UPDATES.md).
 - **Programs for the NAC** — C sources in `nac_src/`, cross-compiled on a Linux build machine by `tools/build_nac.py` (see [nac_src/BUILD.md](nac_src/BUILD.md))
 - **Screenshot** (over SSH) — save what a NAC display shows as PNG (Tasks → Take a screenshot, or `nac-screenshot`)
