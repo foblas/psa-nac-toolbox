@@ -20,7 +20,7 @@ class OpenUrl(Action):
     danger = DangerLevel.LOW
     reversibility = Reversibility.PARTIAL
     params = [
-        ActionParam("url", "URL (http://, https://, data:, file://)"),
+        ActionParam("url", "URL (http://, https://, data:, file://)", presets=browser.URL_PRESETS),
         ActionParam("show", "Bring up the browser screen", type="bool", required=False, default=True),
     ]
 

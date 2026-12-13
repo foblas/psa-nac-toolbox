@@ -8,6 +8,19 @@ from nac_manager.shell.command_runner import CommandRunner
 from nac_manager.transports.serial_uart import MockTransport
 
 
+async def settle(pilot, done, timeout: float = 3.0) -> None:
+    """Let a Textual test app run until done() is true, for at most timeout seconds.
+
+    One pilot.pause() isn't always enough for a chain of messages (a Select
+    filling an Input, a list highlight rebuilding a pane) when the machine is
+    busy, as with pytest -n auto. The test's own assert then reports a failure.
+    """
+    for _ in range(int(timeout / 0.05)):
+        if done():
+            return
+        await pilot.pause(0.05)
+
+
 @pytest.fixture
 def mock_transport():
     t = MockTransport()

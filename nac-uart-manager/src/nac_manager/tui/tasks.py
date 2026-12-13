@@ -12,7 +12,7 @@ from textual import work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Checkbox, Collapsible, Input, Label, OptionList, RichLog, Static
+from textual.widgets import Button, Checkbox, Collapsible, Input, Label, OptionList, RichLog, Select, Static
 from textual.widgets.option_list import Option
 
 from nac_manager import usbupdate as uu
@@ -384,6 +384,14 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             else:
                 rows.append(Horizontal(label, field, Static("", classes="form-error", id=f"te-{wid}"),
                                        classes="form-row"))
+            if p.presets and p.type != "bool":
+                # Picking one fills the field above, which can still be edited freely.
+                presets = Select([(f"{lab}  {v}", v) for v, lab in p.presets], prompt="Presets…",
+                                 compact=True, id=f"preset-{wid}")
+                presets.param_name = p.name  # type: ignore[attr-defined]
+                spacer = Static("", classes="preset-spacer")
+                spacer.styles.width = width
+                rows.append(Horizontal(spacer, presets, classes="form-row"))
         form = self.query_one("#task-form", Vertical)
         await form.remove_children()
         if rows:
@@ -447,6 +455,15 @@ class TasksScreen(WorkerErrorMixin, Horizontal):
             await self._rebuild_navigation()
             return
         self._field_changed(event.input, event.value)
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        name = getattr(event.select, "param_name", None)
+        if not name or event.select.id != f"preset-tp-{self._form_gen}-{name}" or not isinstance(event.value, str):
+            return
+        for field in self.query(f"#tp-{self._form_gen}-{name}"):
+            if isinstance(field, Input):
+                field.value = str(event.value)  # its Changed event updates the form values
+                field.focus()
 
     async def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
         self._field_changed(event.checkbox, event.value)

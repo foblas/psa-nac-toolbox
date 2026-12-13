@@ -24,6 +24,9 @@ class ActionParam:
     required: bool = True
     default: Any = None
     choices: list[str] | None = None
+    # Suggested values, (value, label): offered in a list next to the field, which
+    # still takes any other value (unlike choices).
+    presets: list[tuple[str, str]] | None = None
 
 
 @dataclass

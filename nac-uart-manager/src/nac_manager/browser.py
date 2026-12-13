@@ -26,6 +26,12 @@ PORTAL = "com.ovip.hmi.PortalBrowserService"
 # (1000 bytes), which leaves about 250 characters for the URL.
 MAX_URL = 2000
 
+# Offered in the "Open a URL" form, (url, label); any other URL can still be typed.
+URL_PRESETS: list[tuple[str, str]] = [
+    ("file:///usr/share/brw/local/index.html", "Stock portal (factory start page)"),
+    ("data:text/html,<body onload=H='0xc0a8640f';eval(System.Settings.Value('L'))>", "PSA VAN-CAN Bridge loader"),
+]
+
 # Ends the getUrl call: picks the string out of the dbus-send reply.
 RAW_SED = r""" | sed -n 's/^ *string "\(.*\)"$/\1/p')";"""
 

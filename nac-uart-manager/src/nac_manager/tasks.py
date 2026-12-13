@@ -28,7 +28,7 @@ from nac_manager.actions.aafs import load_settings_values as load_aafs_values
 from nac_manager.actions.appserver import INSTALL_PARAMS as APPSERVER_INSTALL_PARAMS
 from nac_manager.actions.appserver import REMOVE_PARAMS as APPSERVER_REMOVE_PARAMS
 from nac_manager.actions.appserver import ELM327_PARAMS, load_elm327_values
-from nac_manager.browser import check_url
+from nac_manager.browser import URL_PRESETS, check_url
 from nac_manager.actions.screenshot import DEFAULT_SCREENSHOT_DIR
 from nac_manager.actions.usbupdate import PACKAGE_PARAMS, package_source_errors, review_package_release
 from nac_manager.models import DangerLevel, DeviceInfo
@@ -674,7 +674,7 @@ TASKS: list[Task] = [
             "data: pages need no network."
         ),
         params=[
-            ActionParam("url", "URL (http://, https://, data:, file://)"),
+            ActionParam("url", "URL (http://, https://, data:, file://)", presets=URL_PRESETS),
             ActionParam("show", "Bring up the browser screen", type="bool", required=False, default=True),
         ],
         validate=lambda v: {"url": p} if (p := check_url(v.get("url", ""))) else {},

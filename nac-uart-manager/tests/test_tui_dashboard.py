@@ -7,6 +7,7 @@ import textwrap
 from nac_manager.config import AppConfig
 from nac_manager.permanent_ssh import PermanentSshStatus
 from nac_manager.tasks import get_task
+from tests.conftest import settle
 
 
 async def test_dashboard_has_ssh_connect_and_tasks_follow_permanent_ssh(tmp_path, monkeypatch):
@@ -200,7 +201,7 @@ async def test_tasks_groups_installed_apps_and_lists_every_task(tmp_path):
         assert "Update NAC apps" in str(title.render())
 
         listing.highlighted = listing.get_option_index("app-topswipe")
-        await pilot.pause()
+        await settle(pilot, lambda: str(context.render()) == "Installed version 5")
         assert str(title.render()) == "Swipe volume"
         assert str(context.render()) == "Installed version 5"
         actions = app.query_one("#task-app-actions").query(Button)

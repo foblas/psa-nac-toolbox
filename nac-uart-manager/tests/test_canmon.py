@@ -4,6 +4,7 @@ per-ID table with change tracking, and the CAN tab."""
 from __future__ import annotations
 
 from nac_manager import canmon
+from tests.conftest import settle
 
 # Real lines from the bench (nac-vucspy on /dev/vuc_spy)
 E6 = "     0  30: 01 01 00 00 48 3b 2a 00 aa aa 05 11 02 03 00 2a 3f 55 00 e6 08 00 ff ff ff ff 00 00 00 19"
@@ -145,8 +146,9 @@ async def test_can_tab_shows_the_table(tmp_path):
         channels = app.query_one("#ch-table", DataTable)
         assert channels.row_count == 1 and str(channels.get_row("102")[2]) == "vuc_can"
         app.query_one("#vuc-views").active = "vuc-ch"  # a hidden RichLog shows its lines once visible
-        await pilot.pause()
-        ch_log = " | ".join(s.text for s in app.query_one("#ch-log", RichLog).lines)
+        ch_rich = app.query_one("#ch-log", RichLog)
+        await settle(pilot, lambda: bool(ch_rich.lines))  # a layout pass or more
+        ch_log = " | ".join(s.text for s in ch_rich.lines)
         assert "NEW from 02 vuc_can" in ch_log
 
         # the filter keeps only the IDs asked for
