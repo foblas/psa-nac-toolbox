@@ -208,9 +208,12 @@ def test_api(port):
 
 
 def test_refusals(port):
-    for origin in ("http://example.com", "file://", None):
+    for origin in ("http://example.com", "file:///x", "file", "null ", None):
         ws = Ws(port, origin=origin)
         check(ws.status.split()[1] == "403", f"origin {origin}: {ws.status}")
+    # a file: page on the NAC (share/appserver/nac-page.html) sends exactly "file://"
+    ws = Ws(port, origin="file://")
+    check(ws.status.split()[1] == "101", f"origin file://: {ws.status}")
     s = socket.create_connection(("127.0.0.1", port), timeout=5)
     s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
     check(b" 400 " in s.recv(1024).split(b"\r\n")[0], "plain HTTP refused")

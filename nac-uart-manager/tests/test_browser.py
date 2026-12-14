@@ -75,6 +75,24 @@ def test_command_loads_the_exact_url_and_shows_the_screen(tmp_path):
 
 
 @pytest.mark.skipif(not SH, reason="no POSIX sh")
+def test_nac_page_preset_is_the_loader_the_app_service_installs(tmp_path):
+    from nac_manager import appserver, remote_files, usbupdate
+    url = browser.NAC_PAGE_URL
+    assert url == appserver.PAGE_LOADER_URL
+    assert (url, "NAC settings page (needs the app service)") in browser.URL_PRESETS
+    assert browser.check_url(url) == ""
+    assert "share/appserver/nac-page.html" in usbupdate.APPS["appserver"]
+    assert appserver.PAGE_LOADER in appserver.remove_command()
+    page = remote_files.local_path(appserver.PAGE_LOADER).read_bytes()
+    assert b"\r" not in page and page.isascii()
+    text = page.decode()
+    assert "ws://127.0.0.1:18300/?nacpage=1" in text and "nac-close" in text
+    assert "</scr' + 'ipt>" in text and text.count("</script>") == 1  # the outer one only
+    res = browser.parse_open(_run(tmp_path, url))
+    assert res.loaded and (tmp_path / "url").read_text() == url
+
+
+@pytest.mark.skipif(not SH, reason="no POSIX sh")
 def test_command_without_show_and_without_a_browser(tmp_path):
     res = browser.parse_open(_run(tmp_path, "https://example.com", show=False))
     assert res.loaded and not res.shown

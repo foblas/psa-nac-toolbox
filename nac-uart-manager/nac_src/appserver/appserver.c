@@ -62,7 +62,8 @@
  * and distance, and keeps the latest for GET navigation.json. It decodes
  * nothing itself: a decoding fix goes into the web app, not into this program.
  *
- * Only connections whose Origin is "null" (the data: start page) are accepted,
+ * Only connections whose Origin is "null" (the data: start page) or "file://"
+ * (a page on the NAC itself, e.g. share/appserver/nac-page.html) are accepted,
  * unless -o is given (tests).
  *
  * Usage: nac-appserver [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa]
@@ -1234,7 +1235,10 @@ static void handle(struct conn *c)
         return;
     }
     header(c->buf, "Origin", origin, sizeof origin);
-    if (!any_origin && !c->network && strcmp(origin, "null") != 0) {
+    /* "null": the data: start page. "file://": a page on the NAC's own disk, such as
+     * share/appserver/nac-page.html (the NAC settings page on its own); the browser
+     * sends that for every file: page. */
+    if (!any_origin && !c->network && strcmp(origin, "null") != 0 && strcmp(origin, "file://") != 0) {
         debug("refused origin '%s' for %s", origin, target);
         http_error(c->fd, "403 Forbidden", "nac-appserver: only the NAC start page may connect\n");
         return;

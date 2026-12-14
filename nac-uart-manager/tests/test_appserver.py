@@ -102,6 +102,7 @@ def test_status_and_remove_commands():
     assert not asv.parse_status("AS_STOPPED\n").running
     assert asv.WWW in asv.remove_command() and asv.WWW not in asv.remove_command(keep_copy=True)
     assert asv.PAGE in asv.remove_command(keep_copy=True)  # the settings page goes with the program
+    assert asv.PAGE_LOADER in asv.remove_command(keep_copy=True)  # and so does its loader
     assert ":18300 " in asv.status_command()
 
 
@@ -198,8 +199,9 @@ def test_install_copies_the_programs_and_reports_the_first_check(monkeypatch):
     action, journal = _install(monkeypatch, runner)
     assert journal.status == ActionStatus.VERIFIED, journal.error
     assert list(action.uploader.files) == [asv.BIN + ".tmp", asv.URLPSA_BIN + ".tmp", asv.START + ".tmp",
-                                           asv.PAGE + ".tmp"]
+                                           asv.PAGE + ".tmp", asv.PAGE_LOADER + ".tmp"]
     assert action.uploader.files[asv.PAGE + ".tmp"] == rf.read(asv.PAGE)
+    assert action.uploader.files[asv.PAGE_LOADER + ".tmp"] == rf.read(asv.PAGE_LOADER)
     assert journal.after_state["first check"].startswith("start page: loader, bridge 192.168.100.15")
     assert journal.after_state["app copy"] == "present"
 

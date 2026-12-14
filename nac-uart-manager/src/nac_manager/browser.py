@@ -26,10 +26,15 @@ PORTAL = "com.ovip.hmi.PortalBrowserService"
 # (1000 bytes), which leaves about 250 characters for the URL.
 MAX_URL = 2000
 
+# The NAC settings page (webapp-nac) on its own, without the bridge's web app: a loader
+# installed with the app service (nac_files/.../share/appserver/nac-page.html).
+NAC_PAGE_URL = "file:///Data/mnt-wt/custom/share/appserver/nac-page.html"
+
 # Offered in the "Open a URL" form, (url, label); any other URL can still be typed.
 URL_PRESETS: list[tuple[str, str]] = [
     ("file:///usr/share/brw/local/index.html", "Stock portal (factory start page)"),
     ("data:text/html,<body onload=H='0xc0a8640f';eval(System.Settings.Value('L'))>", "PSA VAN-CAN Bridge loader"),
+    (NAC_PAGE_URL, "NAC settings page (needs the app service)"),
 ]
 
 # Ends the getUrl call: picks the string out of the dbus-send reply.

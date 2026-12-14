@@ -24,7 +24,8 @@ installed.
   (`nac_src/BROWSER_SECURITY_RESEARCH.md`), so the app's origin is `null`.
   Loader v4 gets `bootloader.js` and the bundle over
   `ws://127.0.0.1:18300` from nac-appserver, or from the bridge.
-- **nac-appserver accepts only `Origin: null`** and already answers requests
+- **nac-appserver accepts only `Origin: null`** (and, since 2026-12-14,
+  `file://`, for the loader below) and already answers requests
   that never reach the bridge: `media.json`, `mediaart.json`,
   `navigation.json`, `navturn.json`, `canframes.json` (requests like
   `{"GET", "media.json"}` on the `?api=1` socket). Those keep working when
@@ -133,6 +134,24 @@ server in nac-appserver, its WebSocket requests would carry a real origin
 (refused today), and an `http://` page gets the browser's `System.*` objects,
 which the research notes show are dangerous. The page stays in the web app's
 `null`-origin world.
+
+**Opened on its own (2026-12-14):** `share/appserver/nac-page.html`, installed
+with the app service, is a small loader: it fetches the page over
+`?nacpage=1` like the bridge app and writes it into a full-screen iframe; the
+page's Back (`nac-close`) goes `history.back()`. Open it with Tasks → Browser:
+open a URL, preset "NAC settings page", which is
+`file:///Data/mnt-wt/custom/share/appserver/nac-page.html` (short enough for
+the UART console too). This page runs in the `file:` origin, not `null`:
+- The browser sends `Origin: file://` for every `file:` page (measured on the
+  bench: `refused origin 'file://'`), so nac-appserver now accepts exactly
+  that too. A `file:` page already has more than nac-appserver offers (it
+  reads any file, calls `System.*`), so this opens nothing new, and `file:`
+  pages come only from the NAC's own disk or a stick set as the start page.
+- With the service started with `-o`, the whole page worked from the loader
+  on the bench: 43,664 bytes in, the 6 apps listed, their settings shown.
+- All `file:` pages share one localStorage with the stock portal
+  (IDEAS.md): the page must never clear it.
+- A self-contained setup page for the apps could start the same way later.
 
 ## Opening it and going back
 

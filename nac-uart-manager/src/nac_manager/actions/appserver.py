@@ -55,7 +55,7 @@ class InstallAppServer(Action):
                 "stop a running nac-appserver",
                 f"copy {asv.BIN} and {asv.URLPSA_BIN} (over SSH, SHA-256 checked)",
                 f"copy {asv.START}",
-                f"copy {asv.PAGE} (the NAC settings page)",
+                f"copy {asv.PAGE} (the NAC settings page) and {asv.PAGE_LOADER} (opens it on its own)",
                 f"start it: sh {asv.START}",
                 "wait for its first check: it reads the NAC's start page (URL_PSA) and, when that names "
                 f"a bridge, downloads the app from it into {asv.WWW}",
@@ -96,6 +96,8 @@ class InstallAppServer(Action):
             # one line of 40 KB or so: over SSH, like a program
             remote_files.copy(self._runner, asv.PAGE, remote_files.read(asv.PAGE), "644",
                               uploader=self.uploader, binary=True)
+            remote_files.copy(self._runner, asv.PAGE_LOADER, remote_files.read(asv.PAGE_LOADER), "644",
+                              uploader=self.uploader)
         except remote_files.CopyError as e:
             self._complete_substep(step, "error")
             return _fail(journal, start, str(e))
@@ -118,7 +120,7 @@ class InstallAppServer(Action):
         journal.after_state = {
             "running": f"pid {status.running or '?'}, ws://127.0.0.1:{asv.PORT}",
             "program": f"{asv.BIN} ({'updated' if prog.changed else 'unchanged'})",
-            "NAC settings page": asv.PAGE,
+            "NAC settings page": f"{asv.PAGE}; on its own: {asv.PAGE_LOADER_URL}",
             "first check": result or f"no result within {FIRST_CHECK_WAIT:.0f} s (see {asv.LOG})",
             "app copy": "present" if status.copy else
             "none yet: the service fetches it as soon as the NAC's start page names a bridge "

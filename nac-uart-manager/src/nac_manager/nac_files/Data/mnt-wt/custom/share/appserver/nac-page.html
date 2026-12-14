@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NAC</title>
+</head>
+<body style="margin:0;background:#17212b;color:#fff;font:20px sans-serif">
+<script>
+// The NAC settings page (webapp-nac) on its own, without the bridge's web app:
+//   file:///Data/mnt-wt/custom/share/appserver/nac-page.html
+// (Tasks: Browser, open a URL). It fetches the page from nac-appserver as the bridge
+// app does (?nacpage=1, chunks-v1: metadata, then the text; NAC_SETTINGS_PLAN.md)
+// and writes it into a full-screen iframe. The page's Back ('nac-close') goes back
+// to the page the browser showed before. ES5: the NAC's browser is an old WebKit.
+(function () {
+    var meta = null, received = 0, chunks = [];
+    var socket = new WebSocket('ws://127.0.0.1:18300/?nacpage=1');
+    function say(text) {
+        socket.onclose = null;
+        document.body.textContent = text;
+    }
+    function show(page) {
+        var frame = document.createElement('iframe');
+        frame.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;border:0';
+        document.body.appendChild(frame);
+        var doc = frame.contentDocument;
+        doc.open();
+        doc.write('<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">' +
+            '</head><body style="margin:0;background:#17212b"><script>' + page + '</scr' + 'ipt></body></html>');
+        doc.close();
+    }
+    socket.onmessage = function (event) {
+        if (!meta) {
+            try { meta = JSON.parse(event.data); } catch (error) { meta = {}; }
+            if (meta.ok !== true || !(meta.totalBytes > 0)) {
+                say('No NAC page: ' + (meta.error || 'unexpected answer'));
+            }
+            return;
+        }
+        chunks.push(event.data);
+        received += event.data.length;
+        if (received < meta.totalBytes) { return; }
+        socket.onclose = null;
+        socket.close();
+        show(chunks.join(''));
+    };
+    socket.onclose = function () {
+        say('Cannot load the NAC page from nac-appserver (ws://127.0.0.1:18300).');
+    };
+    window.addEventListener('message', function (event) {
+        if (event.data === 'nac-close') { history.back(); }
+    }, false);
+})();
+</script>
+</body>
+</html>

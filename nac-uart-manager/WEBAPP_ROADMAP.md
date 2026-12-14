@@ -321,7 +321,8 @@ four steps, validates the approach before the littlefs move:
   `{"ok":false,...}` for bad resume requests and unknown resources.
 - Without both files it closes with 1011, so loader v4 moves on to the bridge.
 - `?api=1` reads the request and answers `{"ok":false,"error":"bridge-offline"}`.
-- Only `Origin: null` may connect (`-o` for tests).
+- Only `Origin: null` may connect (`-o` for tests); since 2026-12-14 also
+  `file://`, for `file:` pages on the NAC (NAC_SETTINGS_PLAN.md).
 - `make test` runs `appserver/test_appserver.py` on the build VM: handshake,
   transfers, resume cases, refusals, a silent client next to a normal one,
   SHA-256 padding edges and SHA-1/base64 against Python. All pass.
