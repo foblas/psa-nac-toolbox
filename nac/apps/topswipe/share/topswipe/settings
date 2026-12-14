@@ -1,9 +1,9 @@
 # Swipe volume: the settings the NAC settings page shows and may change.
-# Read by nac-appserver; format in nac-uart-manager/NAC_SETTINGS_PLAN.md
+# Read by nac-appserver; format in docs/development/NAC_SETTINGS_PLAN.md
 # ("Settings described by the apps"). Keys, defaults and ranges are those of
-# nac_src/topswipe/gesture.c (tests/test_topswipe.py checks they agree).
+# nac/apps/topswipe/src/gesture.c (manager/tests/test_topswipe.py checks they agree).
 # Installed by nac-uart-manager or a USB stick from
-# src/nac_manager/nac_files/Data/mnt-wt/custom/share/topswipe/settings.
+# nac/apps/topswipe/share/topswipe/settings.
 # Every app's on/off switch is its first setting and off by default.
 # A change runs start.d/70-topswipe.sh: it starts the program, makes it re-read
 # its settings, or stops it (a SIGHUP alone can't start one switched off at boot).

@@ -6,7 +6,7 @@
 # them all at the next boot.
 #
 # Installed by nac-uart-manager from
-# src/nac_manager/nac_files/Data/mnt-wt/custom/start.sh (Tasks > Enable SSH
+# nac/system/startup/Data/mnt-wt/custom/start.sh (Tasks > Enable SSH
 # access, "Keep after reboot"). Must keep LF line endings.
 
 mkdir -p /tmp/nac-custom

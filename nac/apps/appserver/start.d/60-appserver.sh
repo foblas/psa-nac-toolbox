@@ -8,18 +8,18 @@
 # With "websocket=<port>" in /Data/mnt-wt/custom/etc/elm327.conf it also keeps
 # the paired Bluetooth ELM327 ready and serves ws://<NAC>:<port>/ws for
 # PyPSADiag's Websocket mode (Tasks > Custom > ELM327 websocket for PyPSADiag;
-# nac_src/BLUETOOTH_SPP.md). Without that line it doesn't touch Bluetooth.
+# docs/research/BLUETOOTH_SPP.md). Without that line it doesn't touch Bluetooth.
 #
 # It also keeps errorPageEnabled=false, the factory value, in the browser's
 # settings.ini. With true, Connected Apps replaces any page by an error page
 # while the NAC has no network, and that page (customErrorPagePath) is only a
 # placeholder that doesn't exist: the app served from here was thrown away at
-# every start before the Wi-Fi came up (nac_src/NAC_BROWSER.md). A
+# every start before the Wi-Fi came up (docs/research/NAC_BROWSER.md). A
 # customErrorPagePath of one's own is left alone.
 #
 # Installed by nac-uart-manager from
-# src/nac_manager/nac_files/Data/mnt-wt/custom/start.d/60-appserver.sh;
-# source in nac_src/appserver/. Must keep LF line endings.
+# nac/apps/appserver/start.d/60-appserver.sh;
+# source in nac/apps/appserver/src/. Must keep LF line endings.
 
 B=/Data/mnt-wt/custom/bin/nac-appserver
 W=/Data/mnt-wt/custom/www

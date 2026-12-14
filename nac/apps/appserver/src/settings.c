@@ -1,5 +1,5 @@
 /* GET and POST settings.json: the custom apps' settings for the NAC settings
- * page (settings.h; nac-uart-manager/NAC_SETTINGS_PLAN.md). */
+ * page (settings.h; docs/development/NAC_SETTINGS_PLAN.md). */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>

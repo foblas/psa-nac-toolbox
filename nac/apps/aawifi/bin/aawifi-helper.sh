@@ -1,5 +1,5 @@
 #!/bin/sh
-# Wireless Android Auto: the rare actions of nac-aawifi daemon (nac_src/aawifi/,
+# Wireless Android Auto: the rare actions of nac-aawifi daemon (nac/apps/aawifi/src/,
 # AA_WIRELESS.md). Must keep LF line endings.
 #
 #   aawifi-helper.sh ap-on SSID KEYFILE   the NAC's own hotspot (wifimgr) with

@@ -10,8 +10,8 @@
 # it when switched off.
 #
 # Installed by nac-uart-manager from
-# src/nac_manager/nac_files/Data/mnt-wt/custom/start.d/70-topswipe.sh
-# (Tasks > Swipe volume: install); source in nac_src/topswipe/.
+# nac/apps/topswipe/start.d/70-topswipe.sh
+# (Tasks > Swipe volume: install); source in nac/apps/topswipe/src/.
 # Must keep LF line endings.
 
 B=/Data/mnt-wt/custom/bin/nac-topswipe

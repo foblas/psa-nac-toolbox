@@ -4,7 +4,7 @@
 # on interface IFACE. Settings: /Data/mnt-wt/ssh/ssh.conf.
 #
 # Installed by nac-uart-manager from
-# src/nac_manager/nac_files/Data/mnt-wt/custom/start.d/50-ssh.sh (Tasks >
+# nac/system/ssh/Data/mnt-wt/custom/start.d/50-ssh.sh (Tasks >
 # Enable SSH access, "Keep after reboot"); removed by Tasks > Remove
 # permanent SSH. Must keep LF line endings.
 

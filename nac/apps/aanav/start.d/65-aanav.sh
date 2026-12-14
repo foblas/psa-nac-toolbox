@@ -3,7 +3,7 @@
 # and run again by nac-uart-manager after a change (Tasks > Android Auto
 # turn-by-turn). Loads libnac-aanav.so into the NAC's Android Auto service, so
 # the phone sends its turns and distances (nac-appserver: GET navigation.json).
-# See nac_src/ANDROID_AUTO.md.
+# See docs/research/ANDROID_AUTO.md.
 #
 # Settings: /Data/mnt-wt/custom/etc/aanav.conf (ENABLED=0 leaves the service
 # alone; START=1 also asks the phone to start the feed; TURN_IMAGE=1, the
@@ -28,8 +28,8 @@
 # or the library change. Status for the manager: STATE.
 #
 # Installed by nac-uart-manager from
-# src/nac_manager/nac_files/Data/mnt-wt/custom/start.d/65-aanav.sh; the
-# library's source is nac_src/aanav/. Must keep LF line endings.
+# nac/apps/aanav/start.d/65-aanav.sh; the
+# library's source is nac/apps/aanav/src/. Must keep LF line endings.
 
 L=/Data/mnt-wt/custom/bin/libnac-aanav.so
 C=/Data/mnt-wt/custom/etc/aanav.conf

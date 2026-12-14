@@ -1,7 +1,7 @@
 #!/bin/sh
 # Android Auto full screen: started at every boot by /Data/mnt-wt/custom/start.sh,
 # and run again by nac-uart-manager or the NAC settings page after a change
-# (Tasks > Android Auto full screen). See nac_src/AA_FULLSCREEN.md.
+# (Tasks > Android Auto full screen). See docs/research/AA_FULLSCREEN.md.
 #
 # Settings: /Data/mnt-wt/custom/etc/aafs.conf (FULLSCREEN=1 to switch it on;
 # HIDE_COLUMNS=1, the default, also moves the side columns away while Android
@@ -42,8 +42,8 @@
 # start.sh starts them all at once: each takes LOCK first.
 #
 # Installed by nac-uart-manager from
-# src/nac_manager/nac_files/Data/mnt-wt/custom/start.d/64-aafs.sh; the
-# library's source is nac_src/aafs/. Must keep LF line endings.
+# nac/apps/aafs/start.d/64-aafs.sh; the
+# library's source is nac/apps/aafs/src/. Must keep LF line endings.
 
 C=/Data/mnt-wt/custom/etc/aafs.conf
 L=/Data/mnt-wt/custom/bin/libnac-aafs.so

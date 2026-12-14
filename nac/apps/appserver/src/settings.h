@@ -1,4 +1,4 @@
-/* The NAC settings page's API (nac-uart-manager/NAC_SETTINGS_PLAN.md): the
+/* The NAC settings page's API (docs/development/NAC_SETTINGS_PLAN.md): the
  * apps under CUSTOM/apps, and the settings each one describes in
  * CUSTOM/share/<app>/settings, read and changed over the api=1 socket.
  *

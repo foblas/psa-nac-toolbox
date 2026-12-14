@@ -2,7 +2,7 @@
 # Wireless Android Auto: started at every boot by /Data/mnt-wt/custom/start.sh
 # (after 65-aanav.sh, which loads libnac-aawifi.so into the Android Auto
 # service), and run again by nac-uart-manager after a change (Tasks > Wireless
-# Android Auto). See nac_src/AA_WIRELESS.md.
+# Android Auto). See docs/research/AA_WIRELESS.md.
 #
 # Settings: /Data/mnt-wt/custom/etc/aawifi.conf (WIRELESS=1 to switch it on).
 #
@@ -29,7 +29,7 @@
 # network until then). RESCUE=0 switches it off too.
 #
 # Installed by nac-uart-manager from
-# src/nac_manager/nac_files/Data/mnt-wt/custom/start.d/66-aawifi.sh. Must keep
+# nac/apps/aawifi/start.d/66-aawifi.sh. Must keep
 # LF line endings.
 
 CUSTOM=/Data/mnt-wt/custom

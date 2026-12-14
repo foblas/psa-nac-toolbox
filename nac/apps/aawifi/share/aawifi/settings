@@ -1,5 +1,5 @@
 # Wireless Android Auto: the settings the NAC settings page shows and may change.
-# Read by nac-appserver; format in nac-uart-manager/NAC_SETTINGS_PLAN.md
+# Read by nac-appserver; format in docs/development/NAC_SETTINGS_PLAN.md
 # ("Settings described by the apps"). Keys and defaults are those of
 # src/nac_manager/aawifi.py (tests/test_aawifi.py checks they agree). SSID and
 # PORT stay with the manager's Task.
@@ -9,7 +9,7 @@
 # on or off restarts the Android Auto service and Bluetooth. A change of the
 # other keys only restarts the daemon, which drops a wireless session.
 # Installed by nac-uart-manager or a USB stick from
-# src/nac_manager/nac_files/Data/mnt-wt/custom/share/aawifi/settings.
+# nac/apps/aawifi/share/aawifi/settings.
 # Must keep LF line endings.
 title=Wireless Android Auto
 file=etc/aawifi.conf

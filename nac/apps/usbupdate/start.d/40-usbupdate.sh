@@ -1,7 +1,7 @@
 #!/bin/sh
 # USB updates: started at every boot by /Data/mnt-wt/custom/start.sh.
 # Installs, updates and removes NAC apps from a USB stick (see
-# USB_UPDATE_PLAN.md in nac-uart-manager). Every 5 s it looks at the sticks
+# docs/development/USB_UPDATE_PLAN.md). Every 5 s it looks at the sticks
 # the NAC has mounted under /media for
 #   nac-update-<app>-<version>.tar.gz   install or update that app
 #   nac-release-<version>.tar.gz        update the installed apps as a release
@@ -17,7 +17,7 @@
 #   40-usbupdate.sh --selftest  check this script can work here (exit 0 = yes)
 #
 # Installed by nac-uart-manager from
-# src/nac_manager/nac_files/Data/mnt-wt/custom/start.d/40-usbupdate.sh.
+# nac/apps/usbupdate/start.d/40-usbupdate.sh.
 # Written for the NAC's BusyBox 1.21.1 sh. Must keep LF line endings.
 
 MEDIA=${MEDIA:-/media}

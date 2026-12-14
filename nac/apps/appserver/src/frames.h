@@ -1,5 +1,5 @@
 /* The NAC's CAN frames as they are, for the web app to decode itself (with the
- * AEE2010 table, can_table/ in nac-uart-manager) when the bridge can't be
+ * AEE2010 table, can_table/ in this repository) when the bridge can't be
  * reached: GET canframes.json, always answered by the NAC. Keeps the latest
  * frame of every ID and the last FRAMES_RING frames in order.
  *

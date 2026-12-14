@@ -22,7 +22,8 @@
  * shell doesn't have it, and pclInitLibrary then fails with -36).
  *
  * Usage: nac-urlpsa [-a application-name] [-V]
- * See nac_src/SELF_TELECODING.md (how URL_PSA was found) and WEBAPP_ROADMAP.md.
+ * See docs/research/SELF_TELECODING.md (how URL_PSA was found) and
+ * docs/development/WEBAPP_ROADMAP.md.
  */
 #include "parse.h"
 

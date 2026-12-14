@@ -17,7 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_BRIDGE = Path(r"C:\GIT\espidf\PSAVanCanBridgeNext_github_build")
-HEADER = ("// Generated from nac-uart-manager/can_table/aee2010.json by can_table/copy_to_webapp.py;\n"
+HEADER = ("// Generated from dropbear/can_table/aee2010.json by can_table/copy_to_webapp.py;\n"
           "// change it there. The AEE2010 CAN table: see that folder's README.md.\n")
 
 
@@ -25,7 +25,7 @@ def wanted() -> dict[str, str]:
     decoder = (HERE / "decoder.js").read_text(encoding="utf-8").replace("\r\n", "\n")
     decoder = decoder.replace(
         "// Table-driven CAN decoder:",
-        "// Copied from nac-uart-manager/can_table/decoder.js by copy_to_webapp.py; change it there.\n"
+        "// Copied from dropbear/can_table/decoder.js by copy_to_webapp.py; change it there.\n"
         "// Table-driven CAN decoder:", 1)
     table = json.loads((HERE / "aee2010.json").read_text(encoding="utf-8"))
     module = HEADER + "export default " + json.dumps(table, indent=4) + ";\n"
