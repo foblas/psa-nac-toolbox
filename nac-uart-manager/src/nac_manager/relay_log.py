@@ -21,8 +21,8 @@ MAX_FILE = 20_000_000
 class RelayLog:
     """Writing it never fails: a full disk must not break the connection."""
 
-    def __init__(self, folder: str | Path) -> None:
-        self.path = Path(folder) / f"relay-{datetime.datetime.now():%Y%m%d-%H%M%S-%f}.log"
+    def __init__(self, folder: str | Path, prefix: str = "relay") -> None:
+        self.path = Path(folder) / f"{prefix}-{datetime.datetime.now():%Y%m%d-%H%M%S-%f}.log"
         self._start = time.monotonic()
         self._size = 0
         self._lock = threading.Lock()

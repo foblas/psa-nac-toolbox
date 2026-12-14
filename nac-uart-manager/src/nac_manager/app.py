@@ -27,6 +27,8 @@ from nac_manager.relay_log import RelayLog
 from nac_manager.permanent_ssh import PermanentSshStatus, parse_status, status_command
 from nac_manager.transports.base import Transport
 from nac_manager.transports.serial_uart import SerialTransport
+from nac_manager.transports.bare_shell import BareShellTransport
+from nac_manager.transports.tcp_shell import TcpShellTransport, parse_shell_address
 from nac_manager.transports.ws_shell import WsShellTransport, parse_relay_url
 
 # Import action modules so they register themselves
@@ -80,7 +82,7 @@ class NACManager:
 
     @property
     def connected(self) -> bool:
-        """Connected over the UART or a relay, or over SSH alone (connect_ssh)."""
+        """Connected over the UART, a relay or a TCP shell, or over SSH alone (connect_ssh)."""
         if self._transport is not None:
             return self._transport.is_open()
         return self._runner is not None and self._runner.channel == SSH
@@ -92,7 +94,7 @@ class NACManager:
     def connection_label(self) -> str:
         if self.ssh_only and self._runner:
             return f"SSH {self._runner.ssh_target}"
-        if isinstance(self._transport, WsShellTransport):
+        if isinstance(self._transport, BareShellTransport):
             return self._transport.url
         return self.config.serial.port
 
@@ -118,7 +120,7 @@ class NACManager:
 
     @property
     def channel_name(self) -> str:
-        """The channel as shown to the user: "SSH", "UART" or "relay"."""
+        """The channel as shown to the user: "SSH", "UART", "relay" or "TCP shell"."""
         if self.channel == SSH:
             return "SSH"
         return self._transport.name if self._transport else "UART"
@@ -206,7 +208,7 @@ class NACManager:
 
     def _log(self, msg: str, level: str = "info") -> None:
         log.log(getattr(logging, level.upper(), logging.INFO), msg)
-        if isinstance(self._transport, WsShellTransport):
+        if isinstance(self._transport, BareShellTransport):
             self._transport.note(f"manager: {msg}")
         if self._on_log:
             self._on_log(msg, level)
@@ -233,8 +235,8 @@ class NACManager:
         try:
             self._transport.open()
             self._runner = HybridRunner(CommandRunner(self._transport), on_change=self._channel_changed)
-            if isinstance(self._transport, WsShellTransport):
-                self._log(f"Relay opened: {self._transport.url}")
+            if isinstance(self._transport, BareShellTransport):
+                self._log(f"{self._transport.title} opened: {self._transport.url}")
             else:
                 self._log(f"Serial port opened: {self.config.serial.port}")
 
@@ -242,9 +244,9 @@ class NACManager:
             if self._runner.sync_prompt(timeout=5.0):
                 self._log("Shell synchronized")
                 return True
-            elif isinstance(self._transport, WsShellTransport):
-                self._log("The relay accepted the connection, but no shell on the NAC answers. Is the NAC "
-                          "connected to the relay, and is no earlier command still running there?", "error")
+            elif isinstance(self._transport, BareShellTransport):
+                self._log(f"Connected to {self._transport.url}, but no shell on the NAC answers. "
+                          + self._transport.no_shell_hint, "error")
                 self.disconnect()
                 return False
             else:
@@ -264,10 +266,20 @@ class NACManager:
         relay_log = RelayLog(self.config.relay.log_dir) if self.config.relay.log_dir else None
         if relay_log:
             self._log(f"Relay traffic log: {relay_log.path.resolve()}")
-        return self.connect(transport=WsShellTransport(url, on_lost=self._relay_lost, log=relay_log))
+        return self.connect(transport=WsShellTransport(url, on_lost=self._shell_lost, log=relay_log))
 
-    def _relay_lost(self, reason: str) -> None:
-        self._log(f"The relay connection was lost: {reason}", "warning")
+    def connect_tcp_shell(self, address: str) -> bool:
+        """Connect straight to a bare shell the NAC serves on a TCP port
+        (e.g. 192.168.4.2:31337). ValueError: not a usable address."""
+        parse_shell_address(address)
+        shell_log = RelayLog(self.config.relay.log_dir, prefix="tcp") if self.config.relay.log_dir else None
+        if shell_log:
+            self._log(f"TCP shell traffic log: {shell_log.path.resolve()}")
+        return self.connect(transport=TcpShellTransport(address, on_lost=self._shell_lost, log=shell_log))
+
+    def _shell_lost(self, reason: str) -> None:
+        name = self._transport.name if self._transport else "shell"
+        self._log(f"The {name} connection was lost: {reason}", "warning")
         if self._on_state:
             self._on_state()
 

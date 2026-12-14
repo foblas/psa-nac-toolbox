@@ -14,8 +14,8 @@ from textual import work
 from nac_manager.tui.worker_errors import WorkerErrorMixin
 from nac_manager.app import NACManager
 from nac_manager.settings import (
-    get_last_port, get_last_relay, get_last_ssh, get_use_ssh,
-    set_last_port, set_last_relay, set_last_ssh, set_use_ssh,
+    get_last_port, get_last_relay, get_last_ssh, get_last_tcp_shell, get_use_ssh,
+    set_last_port, set_last_relay, set_last_ssh, set_last_tcp_shell, set_use_ssh,
 )
 from nac_manager.shell.quoting import validate_ip, validate_port
 from nac_manager.transports.serial_uart import list_serial_ports
@@ -55,13 +55,18 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
                         value=get_last_relay() or self.manager.config.relay.url, id="relay-url-input")
             yield Button("Connect relay", id="btn-connect-relay", variant="primary")
         with Horizontal():
+            yield Label("Shell", classes="conn-label")
+            yield Input(placeholder="TCP shell on the NAC, e.g. 192.168.4.2:31337",
+                        value=get_last_tcp_shell() or self.manager.config.tcp_shell.address, id="tcp-shell-input")
+            yield Button("Connect shell", id="btn-connect-tcp-shell", variant="primary")
+        with Horizontal():
             yield Label("SSH", classes="conn-label")
             yield Input(placeholder="NAC IP address", value=last_host or net.nac_ip, id="ssh-host-input")
             yield Input(placeholder="Port", value=str(last_ssh_port or net.ssh_port), id="ssh-port-input")
             yield Button("Connect SSH", id="btn-connect-ssh", variant="primary")
             yield Button("Disconnect", id="btn-disconnect", variant="error", disabled=True)
 
-        yield Checkbox("UART / relay: send commands over SSH when it answers", value=net.use_ssh, id="use-ssh")
+        yield Checkbox("UART / relay / shell: send commands over SSH when it answers", value=net.use_ssh, id="use-ssh")
 
         yield Static("", id="connection-status")
         yield Static("", id="channel-status")
@@ -75,6 +80,7 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         connect = {"btn-connect": self._connect_uart, "btn-connect-relay": self._connect_relay,
+                   "btn-connect-tcp-shell": self._connect_tcp_shell,
                    "btn-connect-ssh": self._connect_ssh}.get(event.button.id or "")
         if connect:
             # Prevent a second connect while this one is still in progress
@@ -149,6 +155,24 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
         set_last_relay(url)
         return self.manager.connection_label()
 
+    def _connect_tcp_shell(self) -> str | None:
+        """Open the shell the NAC serves on a TCP port."""
+        address = self.query_one("#tcp-shell-input", Input).value.strip()
+        if not address:
+            self.add_log("Enter the shell's address, e.g. 192.168.4.2:31337", "warning")
+            return None
+        self._status(f"Connecting to {address}...")
+        try:
+            connected = self.manager.connect_tcp_shell(address)
+        except ValueError as e:
+            self.add_log(str(e), "warning")
+            return None
+        if not connected:
+            self.add_log(f"Could not connect to {address}", "error")
+            return None
+        set_last_tcp_shell(address)
+        return self.manager.connection_label()
+
     def _connect_ssh(self) -> str | None:
         host = self.query_one("#ssh-host-input", Input).value.strip()
         port_text = self.query_one("#ssh-port-input", Input).value.strip()
@@ -206,7 +230,7 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
         widget.update(f"[{color}]{escape(text)}[/]" if color else escape(text))
 
     def set_channel(self, description: str) -> None:
-        """Show where commands go: SSH, the UART or the relay (main thread)."""
+        """Show where commands go: SSH, the UART, the relay or the TCP shell (main thread)."""
         self.query_one("#channel-status", Static).update(escape(f"Commands via {description}"))
         if self.manager.connected:
             self.app.sub_title = f"Connected: {self.manager.connection_label()} · commands via {self.manager.channel_name}"
@@ -229,6 +253,7 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
     def _update_buttons(self, connected: bool) -> None:
         self.query_one("#btn-connect", Button).disabled = connected
         self.query_one("#btn-connect-relay", Button).disabled = connected
+        self.query_one("#btn-connect-tcp-shell", Button).disabled = connected
         self.query_one("#btn-connect-ssh", Button).disabled = connected
         self.query_one("#btn-disconnect", Button).disabled = not connected
 

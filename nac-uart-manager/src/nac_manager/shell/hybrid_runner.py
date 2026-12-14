@@ -11,8 +11,9 @@ A command whose SSH session dies while it runs is not repeated on the UART
 the channel again. Console-only operations (prompt sync, raw keystrokes)
 always use the UART.
 
-"The UART" here is the direct connection: the serial console, or a shell on the
-NAC through a WebSocket relay (WsShellTransport).
+"The UART" here is the direct connection: the serial console, or a bare shell on
+the NAC through a WebSocket relay (WsShellTransport) or straight over TCP
+(TcpShellTransport).
 """
 
 from __future__ import annotations
@@ -126,7 +127,7 @@ class HybridRunner:
 
     @property
     def console_name(self) -> str:
-        """"UART" or "relay": what the console is connected through."""
+        """"UART", "relay" or "TCP shell": what the console is connected through."""
         return getattr(getattr(self._uart, "transport", None), "name", "UART")
 
     def describe(self) -> str:

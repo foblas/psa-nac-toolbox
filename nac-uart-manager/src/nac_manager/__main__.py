@@ -11,6 +11,7 @@ from nac_manager.config import load_config
 
 
 RELAY_HELP = "WebSocket relay to a shell on the NAC, instead of a serial port (e.g. ws://192.168.4.1/ws/shell)"
+SHELL_HELP = "A bare shell the NAC serves on a TCP port, instead of a serial port (e.g. 192.168.4.2:31337)"
 
 
 def main() -> None:
@@ -44,11 +45,13 @@ def main() -> None:
     act_run.add_argument("params", nargs="*", help="Parameters as key=value pairs")
     act_run.add_argument("--port", help="Serial port")
     act_run.add_argument("--relay", metavar="URL", help=RELAY_HELP)
+    act_run.add_argument("--shell", metavar="HOST:PORT", help=SHELL_HELP)
 
     act_undo = act_sub.add_parser("undo", help="Undo a journal entry")
     act_undo.add_argument("journal_id", help="Journal entry ID")
     act_undo.add_argument("--port", help="Serial port")
     act_undo.add_argument("--relay", metavar="URL", help=RELAY_HELP)
+    act_undo.add_argument("--shell", metavar="HOST:PORT", help=SHELL_HELP)
 
     j = sub.add_parser("journal", help="Show journal entries")
     j.add_argument("--limit", type=int, default=20)
@@ -76,14 +79,20 @@ def _tui_mode(config) -> None:
 
 
 def _cli_connect(manager, args) -> None:
-    """Connect to --relay, --port or the configured serial port, or exit."""
+    """Connect to --relay, --shell, --port or the configured serial port, or exit."""
     port = args.port or manager.config.serial.port
-    if not args.relay and not port:
-        print("Error: specify --port or --relay, or set serial.port in config", file=sys.stderr)
+    shell = getattr(args, "shell", None)
+    if not args.relay and not shell and not port:
+        print("Error: specify --port, --relay or --shell, or set serial.port in config", file=sys.stderr)
         sys.exit(1)
     try:
-        connected = manager.connect_relay(args.relay) if args.relay else manager.connect(port)
-    except ValueError as e:  # not a relay address
+        if args.relay:
+            connected = manager.connect_relay(args.relay)
+        elif shell:
+            connected = manager.connect_tcp_shell(shell)
+        else:
+            connected = manager.connect(port)
+    except ValueError as e:  # not a relay or shell address
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     if not connected:

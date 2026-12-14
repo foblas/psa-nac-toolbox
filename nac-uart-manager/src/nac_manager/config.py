@@ -76,7 +76,13 @@ class BridgeConfig:
 class RelayConfig:
     """A WebSocket relay to a shell on the NAC, instead of the serial port."""
     url: str = "ws://192.168.4.1/ws/shell"
-    log_dir: str = "relay_logs"  # one file per connection with all its traffic; "": none
+    log_dir: str = "relay_logs"  # one file per connection with all its traffic (also a TCP shell's); "": none
+
+
+@dataclass
+class TcpShellConfig:
+    """A bare shell the NAC serves on a TCP port (nc -llp31337 -e/bin/sh), instead of the serial port."""
+    address: str = "192.168.4.2:31337"
 
 
 @dataclass
@@ -89,6 +95,7 @@ class AppConfig:
     build: BuildConfig = field(default_factory=BuildConfig)
     bridge: BridgeConfig = field(default_factory=BridgeConfig)
     relay: RelayConfig = field(default_factory=RelayConfig)
+    tcp_shell: TcpShellConfig = field(default_factory=TcpShellConfig)
 
 
 def _merge_section(dc: Any, raw: dict[str, Any]) -> None:
@@ -101,7 +108,7 @@ def load_config(path: Path | None = None) -> AppConfig:
     cfg = AppConfig()
     if path and path.exists():
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-        for section_name in ("serial", "network", "paths", "timeouts", "journal", "build", "bridge", "relay"):
+        for section_name in ("serial", "network", "paths", "timeouts", "journal", "build", "bridge", "relay", "tcp_shell"):
             if section_name in raw:
                 _merge_section(getattr(cfg, section_name), raw[section_name])
     return cfg

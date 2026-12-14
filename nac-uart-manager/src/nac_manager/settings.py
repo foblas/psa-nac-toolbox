@@ -43,6 +43,17 @@ def set_last_relay(url: str) -> None:
     _save(data)
 
 
+def get_last_tcp_shell() -> str:
+    """Address (host:port) of the last TCP shell connected to from the Dashboard."""
+    return _load().get("last_tcp_shell", "")
+
+
+def set_last_tcp_shell(address: str) -> None:
+    data = _load()
+    data["last_tcp_shell"] = address
+    _save(data)
+
+
 def get_use_ssh(default: bool) -> bool:
     """The Dashboard's "Commands over SSH" checkbox (*default*: never changed)."""
     value = _load().get("use_ssh")

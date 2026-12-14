@@ -11,6 +11,7 @@ A Windows-hosted Python terminal application to manage a Peugeot/Citroën NAC he
 - **Commands over SSH** — once Dropbear runs, commands go through one persistent SSH shell
   (fast); the UART is the fallback whenever SSH isn't available
 - **Shell over a WebSocket relay** — works without the serial cable, through a relay such as `ws://192.168.4.1/ws/shell`
+- **Shell straight over TCP** — also without the cable, to a shell the NAC serves itself, such as `nc -llp31337 -e/bin/sh`
 - **Action Framework** — Extensible registry of device management actions with preview, execute, verify, and undo
 - **File Transfer** — Windows-to-NAC binary transfer via UART-managed netcat receiver with SHA-256 verification
 - **Dropbear SSH Deployment** — One-click transfer and setup of dropbearmulti with automatic symlink creation
@@ -94,6 +95,22 @@ complete, and that connecting a second time works.
 Every relay connection, from the test or the Dashboard, also writes a file to `relay_logs/`
 (`log_dir` under `[relay]`; the Activity Log shows its name) with the handshake and every message in
 both directions, with timestamps. It holds everything typed and shown in the shell.
+
+## Shell straight over TCP
+
+**Connect shell** on the Dashboard connects straight to a bare shell the NAC serves on a TCP port, with no
+relay in between: for example the one `nc -llp31337 -e/bin/sh` starts, at `192.168.4.2:31337` (the port
+may be left out: 31337). The address is remembered; the first one comes from `address` under `[tcp_shell]`.
+On the command line: `nac-manager action run <id> --shell 192.168.4.2:31337`.
+
+It works like the relay (see above: no terminal, no Ctrl+C, commands over SSH when Dropbear answers),
+with these differences:
+
+- Each connection gets its own shell. One left busy by a command that hangs is not met again: reconnect.
+- If nothing listens on the port, or the NAC's firewall drops this PC, connecting fails at once (or after
+  5 s) instead of seeming to work.
+- Command lines may be longer (4000 bytes instead of 1400).
+- The traffic log goes to `relay_logs/` too, named `tcp-*.log`.
 
 ## Permanent SSH (starts at every boot)
 
@@ -241,7 +258,7 @@ src/nac_manager/
 ├── config.py            # TOML configuration
 ├── models.py            # Data models
 ├── events.py            # Textual message bus events
-├── transports/          # Serial UART, WebSocket relay, SSH shell, mock transport
+├── transports/          # Serial UART, WebSocket relay, TCP shell, SSH shell, mock transport
 ├── shell/               # Command runner, SSH/UART hybrid runner, discovery, quoting
 ├── actions/             # Extensible action framework
 │   ├── base.py          # Action base class

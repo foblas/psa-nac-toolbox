@@ -10,7 +10,11 @@ timeout = 1.0
 [relay]
 # A shell on the NAC over a WebSocket instead of the serial port (Dashboard: Connect relay)
 # url = "ws://192.168.4.1/ws/shell"
-# log_dir = "relay_logs"     # a file with all traffic per connection; "" for none
+# log_dir = "relay_logs"     # a file with all traffic per connection (also the TCP shell's); "" for none
+
+[tcp_shell]
+# A bare shell the NAC serves on a TCP port, e.g. nc -llp31337 -e/bin/sh (Dashboard: Connect shell)
+# address = "192.168.4.2:31337"
 
 [network]
 # nac_interface = "unifi0"   # discovered automatically
