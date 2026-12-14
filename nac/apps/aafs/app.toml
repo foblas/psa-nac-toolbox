@@ -1,0 +1,8 @@
+name = "Android Auto full screen"
+order = 6
+files = [
+    "bin/libnac-aafs.so",
+    "start.d/64-aafs.sh",
+    "etc/aafs.conf",
+    "share/aafs/settings",
+]

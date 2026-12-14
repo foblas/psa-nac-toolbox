@@ -12,7 +12,7 @@ You have several methods to jailbreak the NAC:
 * [NAC shell bridge](https://github.com/morcibacsi/nac-shell-bridge) which creates a WebSocket relay to the shell on the NAC
 * [RP2040 based uart gadget](https://github.com/morcibacsi/nac-uart-gadget-rp2040) which creates a passwordless root on the UART on the NAC
 
-![Android Auto with Google Maps across the full width of a NAC's screen, on a test bench](images/android-auto-fullscreen.jpg)
+![Android Auto with Google Maps across the full width of a NAC's screen, on a test bench](docs/images/android-auto-fullscreen.jpg)
 
 It has two parts:
 
@@ -27,19 +27,19 @@ It has two parts:
 
 | App | What it does | Firmware |
 |---|---|---|
-| **Wireless Android Auto** | Android Auto without the cable, over the NAC's own Wi-Fi hotspot ([notes](nac-uart-manager/nac_src/AA_WIRELESS.md)) | 42.01.72.32, 44.07.05.22 |
-| **Android Auto full screen** | Uses the whole 1920x720 screen instead of a window in the middle ([notes](nac-uart-manager/nac_src/AA_FULLSCREEN.md)) | 42.01.72.32 only |
-| **Android Auto turns** | Receives the next turn from Android Auto and can show it on the car's displays ([notes](nac-uart-manager/nac_src/ANDROID_AUTO.md)) | 42.01.72.32; 44.07.05.22 needs a display offset setting |
+| **Wireless Android Auto** | Android Auto without the cable, over the NAC's own Wi-Fi hotspot ([notes](docs/research/AA_WIRELESS.md)) | 42.01.72.32, 44.07.05.22 |
+| **Android Auto full screen** | Uses the whole 1920x720 screen instead of a window in the middle ([notes](docs/research/AA_FULLSCREEN.md)) | 42.01.72.32 only |
+| **Android Auto turns** | Receives the next turn from Android Auto and can show it on the car's displays ([notes](docs/research/ANDROID_AUTO.md)) | 42.01.72.32; 44.07.05.22 needs a display offset setting |
 | **Swipe volume** | Drag along the top bar of the screen to change the volume | 42.01.72.32 |
-| **App service** | Serves the web app of a separate VAN/CAN bridge project, and the NAC settings page, from the NAC itself ([notes](nac-uart-manager/WEBAPP_ROADMAP.md)) | 42.01.72.32 |
-| **USB updater** | Installs, updates and removes the apps from a FAT32 USB stick ([guide](nac-uart-manager/USB_UPDATES.md)) | 42.01.72.32 |
+| **App service** | Serves the web app of a separate VAN/CAN bridge project, and the NAC settings page, from the NAC itself ([notes](docs/development/WEBAPP_ROADMAP.md)) | 42.01.72.32 |
+| **USB updater** | Installs, updates and removes the apps from a FAT32 USB stick ([guide](docs/guides/USB_UPDATES.md)) | 42.01.72.32 |
 
 The firmware column shows what each app was made for or tried on, on a bench NAC. On
 other versions, expect that something may not work.
 
 ## Tools on the PC
 
-![The manager's Dashboard, connected to a NAC over SSH, with its firmware version and device details](images/dashboard.png)
+![The manager's Dashboard, connected to a NAC over SSH, with its firmware version and device details](docs/images/dashboard.png)
 
 - **SSH** on the NAC, once or at every boot
 - **Live view:** the NAC's screen in your browser, with remote touch
@@ -50,15 +50,15 @@ other versions, expect that something may not work.
   adapter paired with the NAC
 - **Files, firewall, services and browser** on the NAC
 
-The [manager's README](nac-uart-manager/README.md) describes them all.
+The [manager's README](manager/README.md) describes them all.
 
 The **live view**, with the NAC's screen in a browser. Clicks and drags on it are touches on the NAC:
 
-![The live view page in a browser, showing the NAC's Connectivity screen](images/browser-live-view.png)
+![The live view page in a browser, showing the NAC's Connectivity screen](docs/images/browser-live-view.png)
 
 The **Monitor** tab, with the NAC's load, Wi-Fi signal, free space and processes:
 
-![The Monitor tab, showing CPU, memory, network, filesystems and the process list](images/monitor.png)
+![The Monitor tab, showing CPU, memory, network, filesystems and the process list](docs/images/monitor.png)
 
 ## Before you start
 
@@ -77,7 +77,7 @@ The **Monitor** tab, with the NAC's load, Wi-Fi signal, free space and processes
 You need Windows and Python 3.11 or newer.
 
 ```powershell
-cd nac-uart-manager
+cd manager
 pip install -e .
 python -m nac_manager
 ```
@@ -89,7 +89,7 @@ python -m nac_manager
 4. Install the apps you want from **Tasks → Apps & updates**. Each one's switch is in its
    settings there.
 
-![The Tasks tab, with the apps and their versions under Apps & updates](images/tasks.png)
+![The Tasks tab, with the apps and their versions under Apps & updates](docs/images/tasks.png)
 
 If the manager can't be used, SSH can also be [set up by hand](docs/manual-ssh/README.md).
 
@@ -97,15 +97,39 @@ If the manager can't be used, SSH can also be [set up by hand](docs/manual-ssh/R
 
 | Folder | |
 |---|---|
-| [`nac-uart-manager/`](nac-uart-manager/README.md) | The manager, and the apps it installs |
-| [`nac-uart-manager/nac_src/`](nac-uart-manager/nac_src/BUILD.md) | C sources of the programs for the NAC, how to build them, and research notes |
-| [`nac-uart-manager/can_table/`](nac-uart-manager/can_table/README.md) | Table of the AEE2010 CAN frames the NAC sees |
+| [`manager/`](manager/README.md) | Windows application, device communication and tests |
+| [`nac/apps/`](nac/apps) | Each app's code, scripts, settings and USB file list |
+| [`nac/webapp/`](nac/webapp/README.md) | Settings page served by the NAC |
+| [`nac/`](nac/BUILD.md) | System files, standalone tools, common C code and prebuilt ARM programs |
+| [`tools/`](tools) | PC build, packaging and bench utilities |
+| [`can_table/`](can_table/README.md) | Table of the AEE2010 CAN frames the NAC sees |
+| [`docs/research/`](docs/research) | Firmware notes and experiments |
+| [`docs/development/`](docs/development) | Development plans and environment notes |
 | [`docs/manual-ssh/`](docs/manual-ssh/README.md) | Setting up SSH without the manager |
 
-[CAN.md](CAN.md) describes how CAN messages reach the NAC's own programs.
+[CAN.md](docs/research/CAN.md) describes how CAN messages reach the NAC's own programs.
 
-The project started as a manager for the NAC's UART console, which is why the folder is
-still called `nac-uart-manager`.
+## Building and testing
+
+Run these commands from the repository root with Python 3.11 or newer.
+
+```powershell
+python -m pip install -e "./manager[dev]"
+python -m pytest
+python nac/nac_payload.py
+python tools/make_usb_update.py --list
+```
+
+The manager and [USB builder](docs/guides/USB_UPDATES.md) assemble `payload/`
+automatically. It mirrors the NAC filesystem and is safe to regenerate. Edit
+the inputs under `nac/`. The checkout includes the [ARM programs](nac/BUILD.md)
+and [built settings page](nac/webapp/README.md), so installing apps requires
+neither a cross-compiler nor Node.js.
+
+If upgrading an old checkout, reinstall the editable manager from its new
+location. Keep local settings and history in `manager/`. Close the manager
+before moving an existing `config.toml`, `nac_journal.db*`, backups, screenshots
+and relay logs from `nac-uart-manager/`. USB releases now go in the root `dist/`.
 
 This project is not affiliated with or endorsed by Stellantis, its brands or Continental.
 

@@ -1,0 +1,5 @@
+name = "USB updater"
+order = 1
+files = [
+    "start.d/40-usbupdate.sh",
+]

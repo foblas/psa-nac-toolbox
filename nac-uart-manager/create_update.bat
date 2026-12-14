@@ -1,1 +1,0 @@
-python tools\make_usb_update.py --release %1

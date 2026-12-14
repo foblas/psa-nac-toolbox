@@ -1,0 +1,11 @@
+name = "Wireless Android Auto"
+order = 5
+requires = ["aanav"]  # its boot script loads the wireless hook
+files = [
+    "bin/libnac-aawifi.so",
+    "bin/nac-aawifi",
+    "bin/aawifi-helper.sh",
+    "start.d/66-aawifi.sh",
+    "etc/aawifi.conf",
+    "share/aawifi/settings",
+]

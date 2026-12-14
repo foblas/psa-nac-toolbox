@@ -5,7 +5,9 @@ __pycache__/
 dist/
 # The built NAC settings page is versioned, like the built NAC programs: the USB package
 # builder takes it from here, and Node is needed only to rebuild it.
-!nac-uart-manager/webapp-nac/dist/
+!nac/webapp/dist/
+/payload/
+/nac/out/
 build/
 .pytest_cache/
 *.db
@@ -20,4 +22,4 @@ relay_logs/
 .vs/
 
 # per-machine settings (COM port, build VM address and user)
-nac-uart-manager/config.toml
+manager/config.toml

@@ -6,7 +6,7 @@ in the docs named here; this file is the short list to read first.
 ## Editing files
 
 - **Backslash escapes.** For code with backslash escapes (C `printf("...\n")`,
-  sed `\1`, shell `\(`), for example in `nac-uart-manager/nac_src/` and the NAC
+  sed `\1`, shell `\(`), for example in `nac/` and the NAC
   shell scripts, use your editor tool directly. Don't write the change as
   Python or sed run from a shell heredoc or `python -c`. The shell or the
   Python string literal interprets the escapes on the way: `\n` becomes a real
@@ -37,7 +37,7 @@ in the docs named here; this file is the short list to read first.
 ## The bench NAC
 
 - **Rebooting the NAC.** The only reboot that is clean and works is the one
-  the manager's reboot task uses (`nac-uart-manager/src/nac_manager/actions/reboot.py`):
+  the manager's reboot task uses (`manager/src/nac_manager/actions/reboot.py`):
 
   ```sh
   sync; setsid sh -c 'sleep 2; DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket /sbin/reboot >/tmp/nac-reboot.log 2>&1; echo rc=$? >>/tmp/nac-reboot.log' </dev/null >/dev/null 2>&1 &
@@ -59,17 +59,17 @@ in the docs named here; this file is the short list to read first.
 - **Commands outside an SSH login shell** (UART console, scripts, daemons)
   need `DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket`.
   Without it, D-Bus calls, the reboot included, silently do nothing.
-  See `nac-uart-manager/nac_src/BUILD.md`.
+  See `nac/BUILD.md`.
 - **UART console** (`root`, empty password): a wait loop left running blocks
   it. Send Ctrl-C before the next command.
 - **Reading the DLT log** (`dlt-receive`) needs temporary loopback firewall
   rules for port 3490. Remove them afterwards. See
-  `nac-uart-manager/nac_src/ANDROID_AUTO.md`.
+  `docs/research/ANDROID_AUTO.md`.
 - **Don't restart `AndroidAutoApp`** to reload a hook: it leaves the NAC's
   Bluetooth stuck until `bluetooth.service` is restarted. See
-  `nac-uart-manager/nac_src/AA_WIRELESS.md`.
+  `docs/research/AA_WIRELESS.md`.
 - **Wireless Android Auto with `CLIENT_OFF=1` cuts SSH** while a session runs.
   Use the UART then.
-- **Building NAC programs** (`nac-uart-manager/tools/build_nac.py`): commit the
+- **Building NAC programs** (`tools/build_nac.py`): commit the
   source first and build from a clean tree. The programs carry
   `git describe --dirty` as their version.

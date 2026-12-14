@@ -1,0 +1,9 @@
+name = "Android Auto turns"
+order = 4
+files = [
+    "bin/libnac-aanav.so",
+    "bin/nac-aanavmon",
+    "start.d/65-aanav.sh",
+    "etc/aanav.conf",
+    "share/aanav/settings",
+]

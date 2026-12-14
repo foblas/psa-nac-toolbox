@@ -1,0 +1,9 @@
+name = "App service"
+order = 2
+files = [
+    "bin/nac-appserver",
+    "bin/nac-urlpsa",
+    "start.d/60-appserver.sh",
+    "share/appserver/nac-page.js",
+    "share/appserver/nac-page.html",
+]

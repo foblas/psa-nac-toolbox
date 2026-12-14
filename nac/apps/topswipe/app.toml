@@ -1,0 +1,8 @@
+name = "Swipe volume"
+order = 3
+files = [
+    "bin/nac-topswipe",
+    "start.d/70-topswipe.sh",
+    "etc/topswipe.conf",
+    "share/topswipe/settings",
+]

@@ -1,14 +1,12 @@
-# Files copied onto the NAC must keep LF line endings (sh and systemd
-# break on CRLF), whatever core.autocrlf says.
-nac-uart-manager/src/nac_manager/nac_files/** text eol=lf
-nac-uart-manager/src/nac_manager/*.sh text eol=lf
-nac-uart-manager/nac_src/** text eol=lf
-# built programs installed on the NAC (after the eol=lf rule above, which they must not get)
-nac-uart-manager/src/nac_manager/nac_files/Data/mnt-wt/custom/bin/** binary
-# the built NAC settings page: its bytes are its ID (nacpage.json), so never converted
-nac-uart-manager/webapp-nac/dist/** -text
-nac-uart-manager/src/nac_manager/nac_files/Data/mnt-wt/custom/share/appserver/nac-page.js -text
-# the bundled SSH server, a built program too
-nac-uart-manager/src/nac_manager/nac_files/tmp/ssh/dropbearmulti binary
-# runs on the NAC when SSH is set up by hand
+# Programs, boot scripts, configuration and build inputs must keep LF on Windows.
+nac/apps/** text eol=lf
+nac/common/** text eol=lf
+nac/tools/** text eol=lf
+nac/system/** text eol=lf
+nac/Makefile text eol=lf
+nac/manifest.json text eol=lf
+nac/prebuilt/** binary
+nac/system/ssh/tmp/ssh/dropbearmulti binary
+# The settings page ID depends on the exact bytes emitted by webpack.
+nac/webapp/dist/** -text
 docs/manual-ssh/start.sh text eol=lf

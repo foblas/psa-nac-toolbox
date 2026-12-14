@@ -13,7 +13,7 @@ Write-Host "  iptables -I INPUT 1 -p tcp --dport ${port} -j ACCEPT"
 Write-Host "  iptables -I OUTPUT 1 -p tcp --sport ${port} -j ACCEPT"
 
 
-$nacFiles = Join-Path $PSScriptRoot "..\..\nac-uart-manager\src\nac_manager\nac_files"
+$nacFiles = Join-Path $PSScriptRoot "..\..\nac\system\ssh"
 $files = @(
     (Join-Path $nacFiles "tmp\ssh\dropbearmulti"),
     (Join-Path $PSScriptRoot "start.sh")
