@@ -208,7 +208,7 @@ def test_api(port):
 
 
 def test_refusals(port):
-    for origin in ("http://example.com", "file:///x", "file", "null ", None):
+    for origin in ("http://example.com", "file:///x", "file", "nullx", None):
         ws = Ws(port, origin=origin)
         check(ws.status.split()[1] == "403", f"origin {origin}: {ws.status}")
     # a file: page on the NAC (share/appserver/nac-page.html) sends exactly "file://"
