@@ -37,6 +37,12 @@ It has two parts:
 The firmware column shows what each app was made for or tried on, on a bench NAC. On
 other versions, expect that something may not work.
 
+You can switch the apps on and change their settings on the car's screen, on the **NAC Toolbox**
+page. The App service provides it, and it opens from the bridge's web app.
+Although this requires you to replace the URL_PSA via telecoding in zone 0110 to: ```file:///Data/mnt-wt/custom/share/appserver/nac-page.html```
+
+![The NAC Toolbox page on the NAC's screen, with tiles for Android Auto, Navigation, Swipe volume, USB updates, Logs and App service](docs/images/nac-toolbox-settings.png)
+
 ## Tools on the PC
 
 ![The manager's Dashboard, connected to a NAC over SSH, with its firmware version and device details](docs/images/dashboard.png)
