@@ -1,4 +1,5 @@
 import {catalog, summary} from '../src/catalog.js';
+import {updateInfo, areaName, areaPresets, sensitivity} from '../src/toolboxModel.js';
 // Unit tests for the page's logic (src/model.js).
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -103,4 +104,33 @@ test('A posted palette must be five hex colours', () => {
     assert.equal(readPalette({fill: 'red', bright: '#ff0000', text: '#ffaaaa', dim: '#331111', chip: '#221111'}), null);
     assert.equal(readPalette({fill: '#aa0000'}), null);
     assert.equal(readPalette(null), null);
+});
+
+test('USB result is isolated from older and manager attempts, including rejected archives', () => {
+    const success = ['NAC USB update, 2026-12-08 23:08:11', 'NAC release 11', 'appserver: installed 11 (was 6)',
+        'usbupdate: installed 11 (was 6)', 'selftest: ok'];
+    const info = updateInfo(success.concat('NAC manager package update, 2026-12-12 16:54:37', 'NAC release 13'));
+    assert.equal(info.title, 'Update complete');
+    assert.equal(info.date, '8 Dec 2026');
+    assert.equal(info.release, '11');
+    assert.equal(info.installed, 2);
+    const failed = updateInfo(success.concat('NAC USB update, 2026-12-16 00:14:05',
+        'nac-release-14.tar.gz: invalid NAC release archive'));
+    assert.equal(failed.title, 'Invalid archive');
+    assert.equal(failed.attempted, true);
+    assert.equal(failed.release, '14');
+    assert.equal(failed.installed, 0);
+    assert.equal(failed.lines.length, 1);
+    assert.equal(updateInfo(['topswipe: installed 11']).title, 'No USB result');
+    assert.equal(updateInfo(success.concat('aafs: install.sh failed')).title, 'Check update log');
+});
+
+test('Custom swipe geometry and unlisted sensitivity values are kept exact', () => {
+    const settings = ['ZONE_X0', 'ZONE_X1', 'ZONE_Y0', 'ZONE_Y1'].map((key, i) =>
+        ({key, type: 'int', min: 0, max: i < 2 ? 1920 : 720, default: [0, 1700, 0, 85][i]}));
+    const presets = areaPresets(settings);
+    assert.deepEqual(presets.map(p => areaName(settings, p.values)), ['Top bar', 'Left edge', 'Right edge']);
+    assert.equal(areaName(settings, {...presets[0].values, ZONE_Y1: 200}), 'Custom top bar');
+    assert.deepEqual(areaPresets(settings.slice(1)), []);
+    assert.deepEqual(sensitivity({min: 5, max: 1000}, 81), {plus: 80, minus: 140, label: '81 px'});
 });

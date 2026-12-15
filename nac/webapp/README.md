@@ -40,6 +40,17 @@ browser canvas leaves the bottom 100 px clear for the factory controls.
 Tap the up/down arrows for long lists. The swipe area uses the native
 gesture service's coordinate system, independent of the browser viewport.
 
+Swipe area presets stage only the edges. Top bar uses the installed defaults,
+and each side strip occupies 7.5% of the width. Custom area edits the four
+coordinates. Sensitivity uses ten travel distances with 50% at 80 pixels
+per step. Advanced keeps the original numeric controls. Non-preset values
+stay unchanged unless edited.
+
+USB updates reads the mounted FAT drive list from `logs.json` and the most
+recent visible USB attempt from the tail of `update.log` in `settings.json`.
+The updater version and a release named by an attempted archive are distinct.
+Manager package updates are excluded from the USB summary.
+
 ## Build and test (on the PC)
 
 ```powershell

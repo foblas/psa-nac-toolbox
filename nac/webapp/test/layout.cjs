@@ -35,7 +35,8 @@ async function check(browser, width, height) {
     await page.setContent('<!DOCTYPE html><body></body>');
     await page.addScriptTag({content: 'window.fake = ' + fakeServer.toString()});
     await page.evaluate(apps => {
-        window.server = window.fake(window, {api: 1, apps, log: Array(50).fill('USB update log entry')});
+        window.server = window.fake(window, {api: 1, apps, log: Array(50).fill('USB update log entry').concat(
+            'NAC USB update, 2026-12-16 00:14:05', 'nac-release-14.tar.gz: invalid NAC release archive')});
         window.server.drives = Array.from({length: 8}, (_, i) => ({id: String(i), name: 'Drive ' + i}));
     }, apps);
     await page.addScriptTag({path: path.join(__dirname, '../dist/nac-page.js')});
@@ -92,13 +93,24 @@ async function check(browser, width, height) {
     await scan('home');
     assert.equal(await page.locator('.np-tile').count(), 6);
     for (const [main, ...sub] of [['#android', '#android-advanced'], ['aanav', '#guidance'],
-        ['topswipe', '#zone', '#gesture'], ['appserver'], ['usbupdate']]) {
+        ['topswipe', '#zone', '#gesture'], ['appserver'], ['usbupdate', '#result']]) {
         seen.clear();
         await go(main);
+        if (main === 'usbupdate') {
+            await page.getByText('8 detected').waitFor({timeout: 3000});
+            assert.equal(await page.locator('.np-caption').innerText(), 'Invalid archive');
+            assert.equal(await page.locator('.np-detail .st-ctl').last().innerText(), '14');
+        }
         await all(main);
         for (const child of sub) {
             await go(child);
             await all(child);
+            if (child === '#zone' || child === '#gesture') {
+                const nested = child === '#zone' ? '#bounds' : '#movement';
+                await go(nested);
+                await all(nested);
+                await back();
+            }
             await back();
         }
         const members = main === '#android' ? ['aawifi', 'aafs'] : [main];
@@ -119,14 +131,17 @@ async function check(browser, width, height) {
     assert.equal(await page.evaluate(() => server.data.apps[1].settings[0].value), true);
     await go('topswipe');
     await go('#zone');
+    await go('#bounds');
     await click('[data-path="ZONE_X0"] button:last-child');
+    await back();
     await back();
     await go('#gesture');
     await click('[data-path="AXIS"] button:last-child');
+    await click('[aria-label="Increase sensitivity"]');
     await click('.st-acts .st-primary');
     await page.waitForSelector('[data-path="AXIS"]', {timeout: 2000});
     assert.deepEqual(await page.evaluate(() => server.requests.filter(r => r.method === 'POST')
-        .map(r => [r.data.key, r.data.value])), [['FULLSCREEN', true], ['AXIS', 'y'], ['ZONE_X0', 10]]);
+        .map(r => [r.data.key, r.data.value])), [['FULLSCREEN', true], ['AXIS', 'y'], ['ZONE_X0', 10], ['STEP_PX', 48]]);
     await back();
     await back();
     await go('#log');

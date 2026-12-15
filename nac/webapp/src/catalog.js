@@ -1,3 +1,5 @@
+import {areaName, areaPresets} from './toolboxModel.js';
+
 // Presentation only. The server owns setting types, limits, labels and availability.
 // Each platform can supply one or both apps. Keep their original identities for POSTs.
 const platforms = [
@@ -38,13 +40,23 @@ export function catalog(apps) {
         const id = app.app;
         const item = page(id, app.title, id, [app], rowsOf([app]));
         if (id === 'usbupdate') {
-            item.links.push(page('#log', 'View update log', 'logs', [], []));
+            const result = page('#result', 'Update log', 'usbupdate', [app], []);
+            result.links.push(page('#log', 'All logs', 'logs', [], []));
+            item.links.push(result);
         } else if (id === 'aanav') {
             item.title = 'Navigation';
             split(item, '#guidance', 'Advanced', key => key !== 'ENABLED' && key !== 'CLUSTER');
         } else if (id === 'topswipe') {
             split(item, '#zone', 'Swipe area', key => key.indexOf('ZONE_') === 0);
             split(item, '#gesture', 'Gesture settings', key => key !== 'ENABLED');
+            item.links.forEach(child => {
+                if (child.key === '#zone' && areaPresets(app.settings).length) {
+                    split(child, '#bounds', 'Custom area', () => true);
+                }
+                if (child.key === '#gesture') {
+                    split(child, '#movement', 'Advanced', key => key !== 'AXIS' && key !== 'INVERT');
+                }
+            });
         }
         tiles.push(item);
     }
@@ -83,7 +95,7 @@ export function summary(item, values) {
     if (v && typeof v.ENABLED === 'boolean') {
         if (!v.ENABLED) { return 'Off'; }
         if (app.app === 'aanav') { return v.CLUSTER ? 'On the cluster' : 'Directions on'; }
-        if (app.app === 'topswipe') { return v.AXIS === 'y' ? 'Vertical swipe' : 'Horizontal swipe'; }
+        if (app.app === 'topswipe') { return areaName(app.settings, v); }
         return 'Enabled';
     }
     if (app.running !== null) { return app.running ? 'Running' : 'Not running'; }

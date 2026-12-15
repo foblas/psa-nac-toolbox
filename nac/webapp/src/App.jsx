@@ -1,10 +1,12 @@
 import {useEffect, useRef, useState} from 'react';
 import {Frame, Nav, Row, Switch, Choice, Options, Stepper, Button, RefreshButton} from './shared/ui';
-import {readSettings, appSummary, stepOf, limits, parseInt10, rangeText, appliedText, valuesOf,
+import {readSettings, appSummary, versionText, stepOf, limits, parseInt10, rangeText, appliedText, valuesOf,
     changes, put, putIn} from './model';
 import Logs from './Logs';
 import {catalog, summary} from './catalog';
 import {Settings, Home, Icon, Preview} from './Toolbox';
+import {SwipeDetails, UsbDetails} from './ToolboxDetails';
+import {updateInfo} from './toolboxModel';
 
 // One setting's control. Module-level, so the int input keeps its focus across renders.
 // onStep(direction) and onFlip() work from the latest value, not this render's (App).
@@ -119,7 +121,10 @@ export default function App({bridge, onClose}) {
         setMessage('');
         setPath(next);
     }
-    function enter(id) { navigate(valid.concat(id)); }
+    function enter(id) {
+        navigate(valid.concat(id));
+        if (id === 'usbupdate') { load(); }
+    }
     function installed(id) {
         const match = item => item.apps.some(app => app.app === id);
         const tile = tiles.filter(match)[0];
@@ -212,9 +217,11 @@ export default function App({bridge, onClose}) {
     }
 
     const title = leave ? 'Unsaved changes' : open ? open.setting.label : current ? current.title : 'NAC Toolbox';
+    const update = (key === 'usbupdate' || key === '#result') && updateInfo(loaded.log);
     const side = current && current.apps && current.apps.length && !leave && !open && !busy ?
-        <Preview item={current} values={values} /> : null;
-    const context = current && current.apps && current.apps.length ?
+        <Preview item={current} values={values} update={update} /> : null;
+    const context = update ? 'Updater ' + versionText(current.apps[0].version) :
+        current && current.apps && current.apps.length ?
         (current.platform ? summary(current, values) : current.title === current.apps[0].title ?
             appSummary(current.apps[0]) : current.apps[0].title) : plural(apps.length, 'app');
     const status = progress || (loading ? 'Reading the settings...' : error ||
@@ -239,12 +246,22 @@ export default function App({bridge, onClose}) {
         body = <Options choices={s.choices.map(c => ({value: c, label: c}))} value={values[open.app.app][s.key]}
             onPick={choice => { setPicker(null); edit(open, choice); }} />;
     } else if (!current) {
-        body = <Home items={tiles} values={values} showStatus={showStatus} open={enter} />;
+        body = <Home items={tiles} values={values} showStatus={showStatus} open={enter} log={loaded.log} />;
     } else if (key === '#settings') {
         body = <Settings apps={apps} showStatus={showStatus} toggle={() => setShowStatus(v => !v)} open={installed} />;
     } else if (key === '#log') {
         body = <Logs bridge={bridge} log={loaded.log} logging={(values.aanav || {}).LOG}
             choices={drives} setChoices={setDrives} />;
+    } else if (update) {
+        body = <div>
+            <UsbDetails bridge={bridge} item={current} update={update} enter={enter}/>
+            {current.apps[0].problem && <Notice title="USB updates">{current.apps[0].problem}</Notice>}
+            {rows.map(renderRow)}
+        </div>;
+    } else if (current.icon === 'topswipe' && current.apps[0].settings && current.apps[0].settings.length &&
+        !current.apps[0].problem && (key === 'topswipe' || key === '#zone' || key === '#gesture')) {
+        body = <SwipeDetails item={current} values={values.topswipe} saved={saved.topswipe} states={states}
+            edit={edit} latest={latest} enter={enter} back={back} renderRow={renderRow} />;
     } else {
         const items = links.map(item => ({
             key: item.key, title: item.title,
@@ -255,7 +272,7 @@ export default function App({bridge, onClose}) {
         body = <div className={primary ? 'np-primary' : ''}>
             {current.apps.map(app => app.problem ?
                 <Notice key={app.app} title="The settings description can't be read">{app.problem}</Notice> :
-                key !== 'usbupdate' && (!app.settings || !app.settings.length) ? <div key={app.app} className="np-empty">
+                !app.settings || !app.settings.length ? <div key={app.app} className="np-empty">
                     {app.title}: This app has no settings to change here.</div> : null)}
             {rows.map(renderRow)}
             {items.length ? <Nav items={items} label="More settings" onOpen={enter} /> : null}

@@ -1,6 +1,7 @@
 import {Nav, Row, Switch} from './shared/ui';
 import {appSummary, versionText, zoneOf} from './model';
 import {summary} from './catalog';
+import {areaName, updateInfo} from './toolboxModel';
 
 const paths = {
     phone: ['M25 12h26q6 0 6 6v60q0 6-6 6H25q-6 0-6-6V18q0-6 6-6Z', 'M33 20h10M34 76h8M45 31q19 0 29 15M45 43q12 0 18 10M45 55q5 0 8 5'],
@@ -22,13 +23,13 @@ export function Icon({name}) {
     </svg>;
 }
 
-export function Home({items, values, showStatus, open}) {
+export function Home({items, values, showStatus, open, log}) {
     return <nav className="np-tiles" aria-label="Apps">{items.map((item, i) =>
         <button type="button" className="np-tile" key={item.key} data-key={item.key} onClick={() => open(item.key)}
             style={{left: (i % 3) * 33.83 + '%', top: i < 3 ? '0%' : '52%'}}>
             <Icon name={item.icon} /><span className="st-ititle">{item.title}</span>
             {showStatus ? <span className={item.apps.some(app => app.running) ? 'st-isum np-running' : 'st-isum'}>
-                {summary(item, values)}</span> : null}
+                {item.key === 'usbupdate' ? updateInfo(log).title : summary(item, values)}</span> : null}
         </button>)}</nav>;
 }
 
@@ -43,14 +44,23 @@ export function Settings({apps, showStatus, toggle, open}) {
     </div>;
 }
 
-function ZoneDrawing({zone}) {
+function ZoneDrawing({zone, vertical, title, precise}) {
     const b = zone.box;
     return <div className="np-zone" data-testid="np-zone">
         <div className="np-screen" aria-hidden="true">
+            <svg viewBox="0 0 340 142" preserveAspectRatio="none" className="np-guides">
+                <path d="M58 6v128M282 6v128M6 38h328M6 104h328" stroke="#374751" stroke-width="2"/>
+            </svg>
             <div className={'np-area' + (zone.on ? '' : ' np-off')}
                 style={{left: b.left, top: b.top, width: b.width, height: b.height}} />
+            <svg viewBox="0 0 340 142" className="np-guides">
+                <path d="M121 71h98m-82-15-16 15 16 15m66-30 16 15-16 15" fill="none"
+                    stroke="#9fd0ff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"
+                    transform={vertical ? 'rotate(90 170 71)' : undefined}/>
+            </svg>
         </div>
-        <div className="np-zone-text">{zone.text}</div>
+        <div className="np-caption">{title}</div>
+        <div className="np-zone-text">{precise ? zone.text : vertical ? 'Vertical swipe' : 'Horizontal swipe'}</div>
     </div>;
 }
 
@@ -67,11 +77,24 @@ function Display({full}) {
     </svg>;
 }
 
-export function Preview({item, values}) {
-    const zone = zoneOf(item.key === '#zone' || item.key === '#gesture' ? 'topswipe' : item.key, values.topswipe || {});
+export function Preview({item, values, update}) {
+    const swipe = values.topswipe || {};
+    const zone = item.icon === 'topswipe' && zoneOf('topswipe', swipe);
     const display = item.platform && values[item.platform.display];
+    if (zone) {
+        return <div className="np-visual"><div>
+            <ZoneDrawing zone={zone} vertical={swipe.AXIS === 'y'} title={areaName(item.apps[0].settings, swipe)}
+                precise={item.key === '#bounds'} />
+        </div></div>;
+    }
+    if (update) {
+        return <div className="np-visual"><div><Icon name="usbupdate"/>
+            <div className="np-caption">{item.key === '#result' ? 'USB update log' : update.title}</div>
+            <div className="np-zone-text">{update.date}</div>
+        </div></div>;
+    }
     return <div className="np-visual"><div>
-        {zone ? <ZoneDrawing zone={zone} /> : display && typeof display.FULLSCREEN === 'boolean' ?
+        {display && typeof display.FULLSCREEN === 'boolean' ?
             <Display full={display.FULLSCREEN} /> : <Icon name={item.icon} />}
         {item.apps.map(app => <div key={app.app} className="np-info">
             <strong>{app.title}</strong>

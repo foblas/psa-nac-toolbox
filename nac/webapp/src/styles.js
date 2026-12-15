@@ -60,6 +60,21 @@ const toolbox = `
 .np .np-screen{position:relative;width:100%;height:0;padding-bottom:37.5%;box-sizing:border-box;
     background:#060b11;border:1px solid #8297a9;border-radius:5px;overflow:hidden;}
 .np .np-zone-text{font-size:14px;line-height:18px;color:#bfd0df;margin-top:8px;}
+.np .np-guides{position:absolute;left:0;top:0;width:100%;height:100%;}
+.np .np-caption{font-size:20px;margin-top:18px;font-weight:bold;}
+.np .np-zone{margin:0;}
+.np .np-detail .st-row,.np .np-detail .np-link,.np .np-preset{
+    height:92px;margin:0;border:0;border-bottom:1px solid #2e4356;border-radius:0;}
+.np .np-detail .np-link,.np .np-preset{width:100%;text-align:left;background:transparent;
+    font-weight:bold;padding:0 36px 0 6px;}
+.np .np-detail .st-lbl,.np .np-detail .st-ititle{font-weight:bold;font-size:17px;}
+.np .np-detail .st-isum{font-size:15px;margin-top:4px;}
+.np .np-detail .st-ctl{color:#9fd0ff;}
+.np .np-detail .np-link:active,.np .np-preset:active{background:#24435f;}
+.np .np-detail .np-preset span{float:right;color:#9fd0ff;font-size:20px;}
+.np .np-four .st-row,.np .np-four .np-link,.np .np-preset{height:69px;min-height:44px;}
+.np .np-amount{display:inline-block;width:88px;font-size:17px;text-align:center;vertical-align:middle;color:#eef3f7;}
+.np .np-detail .np-log{margin-top:16px;}
 @media screen and (min-width:900px){
   .nac-app .app-shell{max-height:604px;}
   .np .np-tile .np-icon{width:86px;height:86px;margin-bottom:10px;}
@@ -84,6 +99,12 @@ const toolbox = `
   .np .st-step button,.np .st-step input,.np .st-seg button{height:52px;font-size:20px;}
   .np .st-step button{width:56px;}
   .np .st-step input{width:94px;}
+  .np .np-caption{font-size:30px;margin-top:28px;}
+  .np .np-detail .st-row,.np .np-detail .np-link{height:160px;}
+  .np .np-four .st-row,.np .np-four .np-link,.np .np-preset{height:120px;}
+  .np .np-detail .st-lbl,.np .np-detail .st-ititle,.np .np-preset{font-size:24px;line-height:30px;}
+  .np .np-detail .st-isum{font-size:20px;line-height:26px;}
+  .np .np-amount{font-size:22px;width:112px;}
 }
 `;
 

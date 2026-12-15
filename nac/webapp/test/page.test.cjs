@@ -98,11 +98,11 @@ test('Home lists installed apps and logs, with separate in-app Back and Home act
         ['Swipe volume', 'USB updates', 'Logs', 'App service']);
     assert.match(t.$('[data-testid="np-status"]').textContent, /3 apps/);
     await go(t, 'topswipe');
-    assert.match(t.$('.np-head').textContent, /version 3 · running · changes are used at once/);
+    assert.match(t.$('.np-caption').textContent, /Custom area/);
     assert.match(t.$('[data-testid="np-status"]').textContent, /version 3/);
-    await go(t, '#zone');
+    await go(t, '#zone', '#bounds');
     assert.equal(t.row('ZONE_X0').querySelector('input').value, '1690');
-    await go(t, 'back', 'back');
+    await go(t, 'back', 'back', 'back');
     assert.deepEqual(t.closed, []);
     await go(t, '#log');
     await tick();
@@ -249,7 +249,8 @@ test('Switch, choice and rapid steps are staged across pages, then sent once eac
     await go(t, 'topswipe');
     t.row('ENABLED').querySelector('[role="switch"]').click();
     await go(t, '#gesture');
-    t.row('AXIS').querySelectorAll('button')[1].click();
+    t.row('AXIS').querySelector('button').click();
+    await go(t, '#movement');
     const plus = t.row('STEP_PX').querySelector('[aria-label^="Increase"]');
     plus.click(); plus.click(); plus.click();
     await tick(100);
@@ -267,7 +268,7 @@ test('Switch, choice and rapid steps are staged across pages, then sent once eac
 
 test('The swipe area edges cannot cross, and a typed number must fit', async () => {
     const t = open(DATA());
-    await go(t, 'topswipe', '#zone');
+    await go(t, 'topswipe', '#zone', '#bounds');
     const plus = t.row('ZONE_X0').querySelector('[aria-label^="Increase"]');
     assert.ok(!plus.disabled);
     plus.click();                                   // 1690 + 10 would reach 1700: stops at 1699
@@ -275,7 +276,7 @@ test('The swipe area edges cannot cross, and a typed number must fit', async () 
     assert.equal(t.row('ZONE_X0').querySelector('input').value, '1699');
     assert.ok(plus.disabled);
     assert.match(t.row('ZONE_X0').textContent, /0 to 1699 \(keeps the area from crossing\)/);
-    await go(t, 'back', '#gesture');
+    await go(t, 'back', 'back', '#gesture', '#movement');
     const input = t.row('STEP_PX').querySelector('input');
     input.value = '4';
     input.dispatchEvent(new t.w.Event('input', {bubbles: true}));
@@ -295,7 +296,7 @@ test('The swipe area edges cannot cross, and a typed number must fit', async () 
 
 test('Swipe volume shows its area on a drawing of the screen, following the edges as they change', async () => {
     const t = open(DATA());
-    await go(t, 'topswipe', '#zone');
+    await go(t, 'topswipe', '#zone', '#bounds');
     const zone = () => t.$('[data-testid="np-zone"]');
     const area = () => t.$('[data-testid="np-zone"] .np-area');
     assert.equal(area().style.left, '88.021%');     // 1690 of 1920
@@ -306,11 +307,11 @@ test('Swipe volume shows its area on a drawing of the screen, following the edge
     t.row('ZONE_X0').querySelector('[aria-label^="Decrease"]').click();
     await tick();
     assert.equal(area().style.width, '1.042%');     // 20 pixels, before the save
-    await go(t, 'back');
+    await go(t, 'back', 'back');
     t.row('ENABLED').querySelector('button').click();
     await tick();
     assert.match(area().className, /np-off/);
-    assert.match(zone().textContent, /^Off\. /);
+    assert.match(zone().textContent, /Horizontal swipe/);
     await go(t, 'back');
     t.$$('.np-btns button').filter(b => b.textContent === 'Discard')[0].click();
     await go(t, 'appserver');
@@ -328,6 +329,50 @@ test('A refused save is shown on its row', async () => {
     await until(() => t.row('ENABLED') && /Not saved: no space left/.test(t.row('ENABLED').textContent), 'the refusal');
     t.stop();
     t.w.close();
+});
+
+test('Area presets stage all four edges without changing direction or overwriting custom values on entry', async () => {
+    const t = open(DATA());
+    try {
+        await go(t, 'topswipe', '#zone');
+        assert.equal(t.$$('.np-preset').length, 3);
+        assert.equal(t.$('.np-preset[aria-pressed=true]'), null);
+        t.$$('.np-preset')[2].click();
+        await until(() => t.row('ENABLED'), 'return from preset');
+        assert.equal(t.$('.np-caption').textContent, 'Right edge');
+        assert.equal(t.server.requests.length, 1);
+        await go(t, '#gesture');
+        const more = t.$('[aria-label="Increase sensitivity"]');
+        more.click(); more.click();
+        await tick();
+        assert.equal(t.$('.np-amount').textContent, '70%');
+        await go(t, 'apply');
+        await until(() => t.$('.np-amount') && !t.$('.st-acts .st-primary'), 'applied');
+        const sent = t.server.requests.slice(1).map(r => [r.data.key, r.data.value]);
+        assert.deepEqual(sent, [['ZONE_X1', 1920], ['ZONE_Y1', 720], ['ZONE_X0', 1776], ['STEP_PX', 30]]);
+    } finally { t.stop(); t.w.close(); }
+});
+
+test('USB updates reads drive status, distinguishes the latest release from the updater and opens its log', async () => {
+    const data = DATA();
+    const t = open(data);
+    try {
+        t.server.drives = [KINGSTON];
+        data.log.splice(1, 0, 'NAC release 11');
+        await go(t, 'usbupdate');
+        await until(() => /Detected/.test(t.$('.st-main').textContent), 'USB drive');
+        assert.equal(t.$('.np-caption').textContent, 'Update complete');
+        assert.match(t.$('.st-main').textContent, /Release11/);
+        await go(t, '#result');
+        assert.match(t.$('.np-log').textContent, /topswipe: installed/);
+        await go(t, 'back');
+        t.server.drives = [];
+        data.log.length = 0;
+        t.$('.st-refresh').click();
+        await until(() => /None detected/.test(t.$('.st-main').textContent), 'drive removed');
+        assert.equal(t.$('.np-caption').textContent, 'No USB result');
+        assert.ok(t.server.requests.every(r => r.method === 'GET'));
+    } finally { t.stop(); t.w.close(); }
 });
 
 test('An older App service (no settings.json, or another API) gets the update notice', async () => {
