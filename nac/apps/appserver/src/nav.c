@@ -205,6 +205,9 @@ void nav_snapshot(struct nav_state *s, uint32_t now)
     pthread_mutex_lock(&lock);
     s->active = turn.set && now - turn.ms < NAV_STALE_MS &&
                 !(focus_set && focus_mode == 1 && (int32_t)(focus_ms - turn.ms) >= 0);
+    s->turn_age = turn.set ? now - turn.ms : 0;
+    s->distance_age = distance.set ? now - distance.ms : 0;
+    s->released = focus_set && focus_mode == 1 && (int32_t)(focus_ms - turn.ms) >= 0;
     s->event = turn.set ? json_int(turn.json, "event") : -1;
     s->side = turn.set ? json_int(turn.json, "side") : -1;
     s->number = turn.set ? json_int(turn.json, "number") : -1;

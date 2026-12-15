@@ -40,7 +40,8 @@ function swipe() {
 
 // A fake nac-appserver behind window.WebSocket: one request per socket, answered later.
 function fakeServer(w, data) {
-    const server = {data, requests: [], fail: null};
+    const server = {data, requests: [], fail: null, drives: [],
+        copy: {state: 'idle', drive: '', files: 0, bytes: 0, folder: '', error: ''}};
     function Socket(url) {
         this.url = url;
         this.readyState = 0;
@@ -67,6 +68,11 @@ function fakeServer(w, data) {
                 reply = {ok: true, data: {app: d.app, key: d.key, value: d.value,
                     applied: app.apply === 'restart' ? 'restarting' : 'reloaded'}};
             }
+        } else if (request.path === 'logs.json') {
+            if (request.method === 'POST') {
+                server.copy = {state: 'copying', drive: request.data.drive, files: 0, bytes: 0, folder: '', error: ''};
+            }
+            reply = {ok: true, data: {api: 1, drives: server.drives, copy: server.copy}};
         } else {
             reply = {ok: false, error: 'bridge-offline'};
         }
@@ -122,16 +128,101 @@ test('Lists the apps and opens the first with settings; the log has its own entr
     await until(() => t.row('ENABLED'), 'the settings');
     assert.deepEqual(t.server.requests, [{method: 'GET', path: 'settings.json', data: null}]);
     assert.deepEqual(t.$$('.st-ititle').map(e => e.textContent),
-        ['App service' + 'on', 'Swipe volume' + 'on', 'USB updates', 'USB update log']);   // "on": running
+        ['App service' + 'on', 'Swipe volume' + 'on', 'USB updates', 'Logs']);   // "on": running
     assert.match(t.$('.np-head').textContent, /version 3 · running · changes are used at once/);
     assert.match(t.$('[data-testid="np-status"]').textContent, /3 apps/);
     assert.equal(t.row('ZONE_X0').querySelector('input').value, '1690');
-    t.$$('.st-item').filter(e => /USB update log/.test(e.textContent))[0].click();
+    t.$$('.st-item').filter(e => /^Logs/.test(e.textContent))[0].click();
     await tick();
     assert.match(t.$('.np-log').textContent, /topswipe: installed 3 \(was 2\)/);
     t.$$('.st-item').filter(e => /App service/.test(e.textContent))[0].click();
     await tick();
     assert.match(t.$('.st-main').textContent, /no settings to change here/);
+    t.stop();
+    t.w.close();
+});
+
+const KINGSTON = {id: '1234-ABCD', name: 'Kingston DataTraveler', size: 15518924800, free: 14200000000};
+const SANDISK = {id: '5678-EF01', name: 'SanDisk Ultra', size: 31000000000, free: 900000};
+
+async function openLogs(drives) {
+    const t = open(DATA());
+    t.server.drives = drives;
+    await until(() => t.row('ENABLED'), 'the settings');
+    t.$$('.st-item').filter(e => /^Logs/.test(e.textContent))[0].click();
+    await until(() => t.$('.np-btns button'), 'the Logs view');
+    await tick(50);
+    t.button = () => t.$$('button').filter(e => e.textContent === 'Copy logs to USB')[0];
+    t.status = () => t.$('[data-testid="np-copy"]') ? t.$('[data-testid="np-copy"]').textContent : '';
+    t.posts = () => t.server.requests.filter(r => r.method === 'POST');
+    return t;
+}
+
+test('Copies the logs to the only drive at once, and shows how it goes', async () => {
+    const t = await openLogs([KINGSTON]);
+    t.button().click();
+    await until(() => /Copying/.test(t.status()), 'the copy');
+    assert.equal(t.$('.np-popup'), null);
+    assert.ok(t.button().disabled);
+    assert.deepEqual(t.posts(), [{method: 'POST', path: 'logs.json', data: {drive: '1234-ABCD'}}]);
+    t.server.copy = {state: 'done', drive: '1234-ABCD', files: 7, bytes: 1300000, folder: 'nac-logs/x', error: ''};
+    await until(() => /Copied/.test(t.status()), 'the end');
+    assert.equal(t.status(), 'Copied 7 files, 1.3 MB to nac-logs/x. You can remove the drive.');
+    assert.ok(!t.button().disabled);
+    t.stop();
+    t.w.close();
+});
+
+test('With several drives a popup asks which one; Cancel copies nothing', async () => {
+    const t = await openLogs([KINGSTON, SANDISK]);
+    t.button().click();
+    await until(() => t.$('.np-popup'), 'the popup');
+    assert.deepEqual(t.$$('.np-drive').map(e => e.textContent), [
+        'Kingston DataTraveler14.2 GB free of 15.5 GB \u00b7 1234-ABCD',
+        'SanDisk Ultra900 kB free of 31 GB \u00b7 5678-EF01']);
+    t.$$('.np-popup button').filter(e => e.textContent === 'Cancel')[0].click();
+    await tick();
+    assert.equal(t.$('.np-popup'), null);
+    assert.equal(t.posts().length, 0);
+    t.button().click();
+    await until(() => t.$('.np-popup'), 'the popup again');
+    t.$('[data-drive="5678-EF01"]').click();
+    await until(() => /Copying/.test(t.status()), 'the copy');
+    assert.equal(t.$('.np-popup'), null);
+    assert.deepEqual(t.posts().map(r => r.data), [{drive: '5678-EF01'}]);
+    t.server.copy = {state: 'failed', drive: '5678-EF01', files: 0, bytes: 0, folder: '', error: 'Not enough space'};
+    await until(() => /Not copied/.test(t.status()), 'the failure');
+    assert.equal(t.status(), 'Not copied: Not enough space');
+    t.stop();
+    t.w.close();
+});
+
+test('The Logs view says whether the directions are logged, following the switch', async () => {
+    const data = DATA();
+    data.apps.push({app: 'aanav', version: '7', running: null, apply: 'restart',
+        settings: [{key: 'LOG', type: 'bool', label: 'Log the directions', default: false, value: false}]});
+    const t = open(data);
+    const go = name => t.$$('.st-item').filter(e => e.textContent.indexOf(name) === 0)[0].click();
+    await until(() => t.row('ENABLED'), 'the settings');
+    go('Logs');
+    await until(() => t.$('[data-testid="np-logging"]'), 'the Logs view');
+    assert.match(t.$('[data-testid="np-logging"]').textContent, /aren't being logged/);
+    go('Android Auto turns');
+    await until(() => t.row('LOG'), 'the switch');
+    t.row('LOG').querySelector('[role="switch"]').click();
+    await until(() => /Saved/.test(t.row('LOG').textContent), 'LOG saved');
+    go('Logs');
+    await until(() => t.$('[data-testid="np-logging"]'), 'the Logs view again');
+    assert.match(t.$('[data-testid="np-logging"]').textContent, /are being logged, with the\s+streets/);
+    t.stop();
+    t.w.close();
+});
+
+test('Without a drive it says what to plug in', async () => {
+    const t = await openLogs([]);
+    t.button().click();
+    await until(() => /FAT32/.test(t.status()), 'the hint');
+    assert.equal(t.posts().length, 0);
     t.stop();
     t.w.close();
 });

@@ -226,7 +226,9 @@ only (a no-op in any other process, and when
    `ICinemoAndroidAutoNavigation::Start` from a thread of its own. **Not
    needed:** the phone sent turns without it.
 3. Each callback sends one JSON datagram to `/tmp/nac-aanav.sock` (dropped when
-   nothing is bound there) and appends it to `/tmp/nac-aanav.log` (up to 1 MB):
+   nothing is bound there) and appends it to `/tmp/nac-aanav.log` (at 512 KB
+   it becomes `.log.1`, replacing the older one, and a new one starts).
+   Turns and distances are logged only with `LOG=1` (below):
 
    ```
    {"t":3359122,"type":"status","msg":"SetCallbacks","filled":3,"start":0}
@@ -404,9 +406,10 @@ Maps may send no lanes even then.
 **Built: `LANES` in `etc/aanav.conf`** (off by default; on the NAC settings
 page as "Experiment: ask the phone for lane guidance", and in the manager's
 settings Task). With it on, `libnac-aanav.so` patches the version and wraps
-the dispatch as above (after checking the expected bytes), and writes every
+the dispatch as above (after checking the expected bytes), and with `LOG=1` writes every
 navigation message to `/tmp/nac-aanav-raw.log` as `{"t","msg","len","hex"}`
-(0x8004 without its hex, it carries the picture). It keeps 0x8006/0x8007 from
+(0x8004 without its hex, it carries the picture). At 2 MB the file becomes
+`.log.1` and a new one starts, so the newest messages are always kept. It keeps 0x8006/0x8007 from
 Cinemo and passes the rest on. Takes effect at the next phone connect (the
 start script restarts the Android Auto service when the switch changes).
 
@@ -1120,6 +1123,20 @@ turns use the fixed pictogram and roundabouts with an exit angle use
 segments. When dismissing a ZOOM, the sender sends `FIN_CONSIGNE=0`
 before resuming NOMRUE or showing the next maneuver. The basic `0x169`
 guidance continues between prompts.
+
+With `LOG=1`, nac-appserver logs each time the pop-up opens and closes, with the reason, in
+`/tmp/nac-custom/60-appserver.log`: the preview is over, the phone's step
+changed, no turn or no distance from the phone for 5 s, or the phone ended
+the guidance. `t` is the clock of the hook's logs, so the lines can be matched
+to the messages in `nac-aanav-raw.log`. **Logs > Copy logs to USB** on the NAC
+page brings both to a PC. Added to find out why a turn came and went several
+times in slow traffic, 350-200 m before it (seen in the car, December 2026).
+
+**`LOG` in `etc/aanav.conf`** (off by default, since the log has the route's
+streets in it): the hook logs turns, distances and the raw messages, and
+nac-appserver the pop-up's lines. Both read it from the file, the hook every
+3 s, so changing it restarts nothing. With it off, only the hook's status and
+focus notes are written.
 
 A side note from the tests: the peer address `getSockAddress` hands out
 sometimes refuses the next connection ("auth: REJECTED EXTERNAL ...") and the

@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from 'react';
 import {Frame, Nav, Dot, Row, Switch, Choice, Options, Stepper, Button, RefreshButton, useWide} from './shared/ui';
 import {readSettings, appSummary, versionText, stepOf, limits, parseInt10, rangeText, appliedText, valuesOf,
     createSaver, INT_DELAY, put, putIn, zoneOf} from './model';
+import Logs from './Logs';
 
 const LOG = '#log';
 
@@ -155,7 +156,7 @@ export default function App({bridge, onClose}) {
 
     const items = apps.map(app => ({key: app.app, title: app.title, summary: appSummary(app),
         badge: app.running ? <Dot>on</Dot> : null}));
-    if (loaded) { items.push({key: LOG, title: 'USB update log', summary: plural(loaded.log.length, 'line')}); }
+    if (loaded) { items.push({key: LOG, title: 'Logs', summary: 'Copy to USB, update log'}); }
     const nav = <Nav items={items} active={active} label="Apps" onOpen={key => { setPicker(null); setActive(key); }} />;
 
     let status = loading ? 'Reading the settings...' : error ? error : plural(apps.length, 'app');
@@ -169,15 +170,14 @@ export default function App({bridge, onClose}) {
     } else if (!wide && !active) {
         body = nav;
     } else if (active === LOG) {
-        body = loaded.log.length ? <pre className="np-log">{loaded.log.join('\n')}</pre> :
-            <div className="np-empty">No USB stick has been used yet.</div>;
+        body = <Logs bridge={bridge} log={loaded.log} logging={(values.aanav || {}).LOG} />;
     } else if (current) {
         body = <AppDetail app={current} values={values[current.app] || {}} texts={texts} states={states}
             picker={picker} onPick={setPicker} onSet={set} onStep={step} onFlip={flip} onTyped={typed} />;
     } else {
         body = <div className="np-empty">Choose an app.</div>;
     }
-    const title = !wide && active ? (active === LOG ? 'USB update log' : current ? current.title : 'NAC') : 'NAC apps';
+    const title = !wide && active ? (active === LOG ? 'Logs' : current ? current.title : 'NAC') : 'NAC apps';
     return <Frame root={root} wide={wide} mods="np" label="NAC apps and settings" title={title} status={status}
         kind={error ? 'error' : ''} statusId="np-status" onBack={back} nav={nav} resetKey={active + '|' + picker}
         actions={<RefreshButton disabled={loading} onClick={load} />}>{body}</Frame>;

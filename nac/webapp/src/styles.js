@@ -26,6 +26,13 @@ const page = '.np .st-side{bottom:110px;}' +
     '.np .np-btns .st-primary{background:#2f7fc4;border-color:#4aa3f0;}' +
     '.np .np-pick-title{font-size:18px;margin:0 0 10px;}' +
     '.np .np-log{font-size:15px;}' +
+    '.np .np-copy{margin-top:12px;}' +
+    // The drive popup covers the whole page, over the scroller and the sidebar
+    '.np .np-veil{position:fixed;top:0;right:0;bottom:0;left:0;z-index:10;background:rgba(8,13,18,.8);}' +
+    '.np .np-popup{width:560px;max-width:92%;max-height:92%;margin:40px auto 0;padding:18px 20px;overflow-y:auto;' +
+    'box-sizing:border-box;border:1px solid #4aa3f0;border-radius:10px;background:#1e2c39;}' +
+    '.np .np-drive{display:block;width:100%;height:auto;min-height:60px;margin:10px 0 0;padding:8px 14px;' +
+    'text-align:left;background:#24435f;}' +
     // Swipe volume's area on a drawing of the screen: 1920 x 720 at an eighth
     '.np .np-zone{position:relative;min-height:92px;margin:0 0 12px;}' +
     '.np .np-screen{position:absolute;left:0;top:0;width:242px;height:92px;border:1px solid #3b5368;' +

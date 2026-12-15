@@ -50,7 +50,8 @@ def load_settings_values(runner: Any) -> tuple[dict[str, Any] | None, str]:
         return None, f"{an.CONF} isn't on the NAC (turn-by-turn not installed?): showing the defaults"
     return ({"enabled": bool(s.ENABLED), "start": bool(s.START), "turn_image": bool(s.TURN_IMAGE),
              "cluster": bool(s.CLUSTER), "cluster_offset": s.CLUSTER_OFFSET,
-             "street_map": bool(s.STREET_MAP), "lanes": bool(s.LANES), "map": an.map_to_text(s.MAP)},
+             "street_map": bool(s.STREET_MAP), "lanes": bool(s.LANES), "log": bool(s.LOG),
+             "map": an.map_to_text(s.MAP)},
             f"loaded from the NAC ({an.CONF})")
 
 
@@ -176,6 +177,7 @@ SETTING_PARAMS = [
                 type="int", required=False, default=0),
     ActionParam("street_map", f"STREET_MAP: {an.HELP['STREET_MAP']}", type="bool", required=False, default=True),
     ActionParam("lanes", f"LANES: {an.HELP['LANES']}", type="bool", required=False, default=False),
+    ActionParam("log", f"LOG: {an.HELP['LOG']}", type="bool", required=False, default=False),
     ActionParam("map", "MAP: the replacements, from>to separated by spaces (UTF-8; empty = none)",
                 type="str", required=False, default=an.map_to_text(an.DEFAULT_MAP)),
 ]
@@ -237,8 +239,9 @@ class AanavSettingsAction(Action):
             "signal ID offset": f"+{settings.CLUSTER_OFFSET} (nac-appserver uses it at once)",
             "street names": (f"replaced: {an.map_to_text(settings.MAP) or '(no replacements)'}"
                              if settings.STREET_MAP else "sent as they are"),
-            "lane experiment": ("on: the NAC reports Android Auto 1.6 from the phone's next connect; "
-                                "navigation messages in /tmp/nac-aanav-raw.log") if settings.LANES else "off",
+            "lane experiment": ("on: the NAC reports Android Auto 1.6 from the phone's next connect")
+                               if settings.LANES else "off",
+            "logging": "on: /tmp/nac-aanav*.log, with the streets of the route" if settings.LOG else "off",
         }
         if res.backup:
             journal.after_state["previous settings kept as"] = res.backup

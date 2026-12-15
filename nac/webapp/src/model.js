@@ -213,6 +213,37 @@ export function createSaver(request, done, timers) {
     };
 }
 
+// The logs.json data: {drives, copy}, or null when it isn't this service's reply.
+export function readLogs(data) {
+    if (!data || typeof data !== 'object' || !Array.isArray(data.drives) || !data.copy ||
+        typeof data.copy.state !== 'string') { return null; }
+    const size = n => typeof n === 'number' && n >= 0 ? n : 0;
+    const text = s => typeof s === 'string' ? s : '';
+    return {
+        drives: data.drives.filter(d => d && typeof d.id === 'string').map(d => ({id: d.id,
+            name: text(d.name) || 'USB drive', size: size(d.size), free: size(d.free)})),
+        copy: {state: data.copy.state, files: size(data.copy.files), bytes: size(data.copy.bytes),
+            folder: text(data.copy.folder), error: text(data.copy.error)}
+    };
+}
+
+export function bytesText(n) {
+    const units = [[1e9, 'GB'], [1e6, 'MB'], [1e3, 'kB']].filter(unit => n >= unit[0])[0];
+    return units ? (Math.round(n / units[0] * 10) / 10) + ' ' + units[1] : n + ' bytes';
+}
+
+// The ID is on it too: two drives of one kind have the same name.
+export function driveText(drive) {
+    return bytesText(drive.free) + ' free of ' + bytesText(drive.size) + ' · ' + drive.id;
+}
+
+export function copyText(copy) {
+    const files = copy.files + (copy.files === 1 ? ' file' : ' files') + ', ' + bytesText(copy.bytes);
+    if (copy.state === 'copying') { return 'Copying... ' + (copy.files ? files : '') + ' Leave the drive plugged in.'; }
+    if (copy.state === 'failed') { return 'Not copied: ' + copy.error; }
+    return 'Copied ' + files + ' to ' + copy.folder + '. You can remove the drive.';
+}
+
 // A theme palette posted by the bridge app ({fill, bright, text, dim, chip}, as its theme.js
 // derives them), or null when it isn't one.
 export function readPalette(palette) {

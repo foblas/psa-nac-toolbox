@@ -37,13 +37,14 @@ HELP = {
     "ENABLED": "1 = load the hook, so the phone sends its turns (nac-appserver: navigation.json)",
     "START": "1 = also ask the phone to start the feed (not needed with the phones tried)",
     "TURN_IMAGE": "1 = also get the phone's own turn pictures (nac-appserver: navturn.json; next phone connect)",
-    "LANES": "experiment: 1 = report Android Auto 1.6 so the phone may send lane guidance; every navigation "
-             "message is logged to /tmp/nac-aanav-raw.log (next phone connect)",
+    "LANES": "experiment: 1 = report Android Auto 1.6 so the phone may send lane guidance (next phone connect)",
+    "LOG": "1 = log the directions, with the streets of the route, to /tmp/nac-aanav*.log and why the turn "
+           "pop-up opened and closed (at once, nothing restarts)",
     "CLUSTER": "1 = also show the turns on the car's displays (CAN 0x169, street name; nac-appserver)",
     "STREET_MAP": "1 = in street names for the displays, replace letters as the MAP lines say",
     "CLUSTER_OFFSET": "added to the displays' signal IDs from 900 up, per firmware: 0 for 42.x, 15 for 44.07",
 }
-SWITCHES = ("ENABLED", "START", "TURN_IMAGE", "CLUSTER", "STREET_MAP", "LANES")
+SWITCHES = ("ENABLED", "START", "TURN_IMAGE", "CLUSTER", "STREET_MAP", "LANES", "LOG")
 # CLUSTER_OFFSET's range: cluster.h's CLUSTER_OFFSET_MAX (docs/research/SENSOR_INJECT_44.md)
 OFFSET_MAX = 200
 
@@ -62,6 +63,7 @@ class AanavSettings:
     CLUSTER: int = 0
     STREET_MAP: int = 1
     LANES: int = 0     # experiment, off by default
+    LOG: int = 0       # the directions have the route in them: only when asked for
     CLUSTER_OFFSET: int = 0
     MAP: tuple[tuple[str, str], ...] = DEFAULT_MAP
 

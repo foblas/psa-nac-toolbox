@@ -77,8 +77,63 @@ static unsigned popup_at(struct cluster_popup *popup, struct nav_state *nav, int
     return state.zoom;
 }
 
+static const char *reason_after(struct cluster_popup *popup, struct nav_state *nav, int meters, uint32_t now,
+                                unsigned before)
+{
+    struct cluster_state state;
+    nav->meters = meters;
+    cluster_state_from(nav, &state);
+    cluster_popup_update(popup, nav, now, &state);
+    return state.zoom == before ? "still open" : cluster_popup_reason(popup, nav, &state, before);
+}
+
+static void logging_tests(void)
+{
+    static const struct { const char *text; int on; } cases[] = {
+        {"ENABLED=1\n", 0}, {"LOG=1\n", 1}, {" LOG = 1   # on\n", 1}, {"LOG=1\nLOG=0\n", 0}, {"# LOG=1\n", 0},
+        {"LOGS=1\n", 0}, {"LOG=x\n", 0},
+    };
+    const char *path = "/tmp/nac-test-cluster-log.conf";
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        FILE *f = fopen(path, "w");
+        if (!f)
+            break;
+        fputs(cases[i].text, f);
+        fclose(f);
+        CHECK(cluster_logging(path) == cases[i].on, "LOG in %s", cases[i].text);
+    }
+    remove(path);
+    CHECK(!cluster_logging(path) && !cluster_logging(""), "no settings file: no logging");
+}
+
+static void popup_reason_tests(void)
+{
+    logging_tests();
+    struct cluster_popup popup = {0};
+    struct nav_state nav = {.active = 1, .event = 4, .side = 2, .distance_for_turn = 1, .road = "Green Lane"};
+    unsigned open = popup_at(&popup, &nav, 900, 0);
+    CHECK(open && !strcmp(reason_after(&popup, &nav, 800, 4000, open), "the preview is over"), "preview");
+    open = popup_at(&popup, &nav, 300, 5000);
+    CHECK(!strcmp(reason_after(&popup, &nav, 290, 5500, open), "still open"), "no reason while open");
+    nav.distance_for_turn = 0;
+    CHECK(!strcmp(reason_after(&popup, &nav, -1, 11000, open), "no distance from the phone for 5 s"), "distance");
+    nav.distance_for_turn = 1;
+    open = popup_at(&popup, &nav, 280, 12000);
+    strcpy(nav.road, "Other Street");
+    CHECK(open && !strcmp(reason_after(&popup, &nav, 270, 12500, open), "the phone's step changed"), "step");
+    open = popup_at(&popup, &nav, 260, 13000);
+    nav.active = 0;
+    CHECK(!strcmp(reason_after(&popup, &nav, 260, 19000, open), "no turn from the phone for 5 s"), "turn");
+    nav.active = 1;
+    open = popup_at(&popup, &nav, 250, 20000);
+    nav.active = 0;
+    nav.released = 1;
+    CHECK(!strcmp(reason_after(&popup, &nav, 250, 21000, open), "the phone ended the guidance"), "released");
+}
+
 static void popup_tests(void)
 {
+    popup_reason_tests();
     struct cluster_popup popup = {0};
     struct nav_state nav = {.active = 1, .event = 4, .side = 2, .distance_for_turn = 1, .road = "Green Lane"};
     CHECK(!popup_at(&popup, &nav, 1001, 0), "the rounded CAN distance does not start the preview early");

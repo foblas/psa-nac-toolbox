@@ -51,6 +51,8 @@
 #ifndef APPSERVER_SETTINGS_H
 #define APPSERVER_SETTINGS_H
 
+#include <stddef.h>
+
 #define SETTINGS_CUSTOM "/Data/mnt-wt/custom"
 #define SETTINGS_API 1
 
@@ -65,5 +67,12 @@ const char *settings_dir(void);
 /* 1 when the api=1 request is for settings.json, with its reply in *reply
  * (malloc'd; NULL: no memory); 0 when it is for another path. */
 int settings_api(const char *request, char **reply);
+
+/* For the service's other requests with data of one text member, read as
+ * strictly as settings.json's: 1 when the request is for path, with its method
+ * and data's member key ("" when there is none or it isn't text); 0 when it is
+ * for another path; -1 when it names path but can't be read. */
+int settings_request(const char *request, const char *path, const char *key, char *method, size_t method_size,
+                     char *value, size_t value_size);
 
 #endif

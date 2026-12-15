@@ -442,6 +442,20 @@ def test_program_installed_without_a_record_is_replaced(r: Result) -> None:
     assert r.file("custom/bin/sleep.old") == "<big>"
 
 
+# --- the drive lock shared with nac-appserver's log copy ---------------------------------
+
+# A stand-in for nac-appserver: a running program with that name in its command line
+@case("mkpkg a1; plug nac-update-a1.tar.gz; sh -c 'sleep 30; :' nac-appserver & H=$!; "
+      "ln -s pid-$H $STATE/nac-usbdrive.lock; run_once; ls $CUSTOM/apps > $C/during.txt 2>&1; "
+      "kill $H; wait $H 2>/dev/null; run_once; "
+      "[ -L $STATE/nac-usbdrive.lock ] && echo STILL-LOCKED >> $C/out.txt; cat $C/during.txt >> $C/out.txt")
+def test_waits_while_the_logs_are_copied(r: Result) -> None:
+    has(r.out, "a drive is in use, waiting")
+    has(r.stick_result(), "alpha: installed 1")
+    assert r.out.count("NAC USB update") == 1, "handled once, after the copy"
+    assert "STILL-LOCKED" not in r.out
+
+
 # --- the updater itself ---------------------------------------------------------------
 
 @case("mkpkg a1; mkpkg upd2; plug nac-update-upd2.tar.gz nac-update-a1.tar.gz; run_once")

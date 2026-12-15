@@ -13,7 +13,8 @@
  *     passing the table on (Cinemo keeps a pointer to it, and checks it at
  *     every link start);
  *  3. sends each turn and distance as one JSON datagram to /tmp/nac-aanav.sock
- *     (dropped when nobody listens) and appends it to /tmp/nac-aanav.log;
+ *     (dropped when nobody listens) and, with LOG=1 in CONF_PATH, appends it
+ *     to /tmp/nac-aanav.log (its own status notes always go there);
  *  4. with NAC_AANAV_START=1 in its environment, asks the phone to start the
  *     feed (ICinemoAndroidAutoNavigation::Start) after each navigation focus
  *     request, from a thread of its own, since the service never does;
@@ -27,7 +28,7 @@
  *     1.6 instead of 1.5, so the phone sends lane guidance; it then sends its
  *     turns as 0x8006/0x8007 only, which this library decodes (navpb.c) into
  *     the same turn and distance objects, with the lanes added (see "lanes"
- *     below). Every navigation message is also logged raw. At 1.6 the phone
+ *     below). With LOG=1 every navigation message is also logged raw. At 1.6 the phone
  *     also waits 2 minutes for the car before its Bluetooth pairing step, so
  *     the hook hands the service the pairing request itself, with the phone
  *     remembered from the last real one ("Bluetooth at 1.6" below).
@@ -61,7 +62,9 @@
 
 #define SOCK_PATH "/tmp/nac-aanav.sock"
 #define LOG_PATH "/tmp/nac-aanav.log"
-#define LOG_MAX (1024 * 1024)
+#define LOG_MAX (512 * 1024)   /* then it becomes LOG_PATH.1 and a new one starts */
+#define CONF_PATH "/Data/mnt-wt/custom/etc/aanav.conf"
+#define CONF_CHECK_MS 3000     /* how often LOG is read again */
 #define DISABLED_PATH "/Data/mnt-wt/custom/aanav.disabled"
 #define SERVICE_COMM "conn_AndroidAut" /* /proc/self/comm is cut at 15 */
 
@@ -96,12 +99,71 @@ static int g_image_enabled;
 static int g_lanes_enabled;
 static void lanes_patch(void);
 static int g_sock = -1;
-static long g_logged;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* ---- output ------------------------------------------------------------ */
 
-static void out_raw(const char *line, int n)
+static long now_ms(void);
+
+/* LOG=1 in the settings file: log the directions, which have the streets of the
+ * route in them. Off by default. Read here and not passed in the environment, so
+ * switching it doesn't restart the service under a connected phone. The last
+ * line counts, as everywhere in the file. Called with g_lock held. */
+static int logging(void)
+{
+    static int on;
+    static long checked;
+    static char buf[8192];
+    long now = now_ms();
+
+    if (checked && now - checked < CONF_CHECK_MS)
+        return on;
+    checked = now;
+    on = 0;
+    int fd = open(CONF_PATH, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return on;
+    int n = (int)read(fd, buf, sizeof buf - 1);
+    close(fd);
+    buf[n > 0 ? n : 0] = 0;
+    for (const char *p = buf; *p;) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (!strncmp(p, "LOG", 3)) {
+            p += 3;
+            while (*p == ' ' || *p == '\t')
+                p++;
+            if (*p == '=') {
+                p++;
+                while (*p == ' ' || *p == '\t')
+                    p++;
+                if (*p == '0' || *p == '1')
+                    on = *p == '1';
+            }
+        }
+        while (*p && *p != '\n')
+            p++;
+        if (*p)
+            p++;
+    }
+    return on;
+}
+
+/* Opens a log for appending. One that has reached max bytes is renamed to old
+ * first (in place of the previous one), so the newest entries are always there
+ * and the two take at most twice max of the NAC's memory. */
+static int open_log(const char *path, const char *old, long max)
+{
+    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    if (fd >= 0 && lseek(fd, 0, SEEK_END) >= max && rename(path, old) == 0) {
+        close(fd);
+        fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    }
+    return fd;
+}
+
+/* keep: also log it with LOG off */
+static void out_raw(const char *line, int n, int keep)
 {
     struct sockaddr_un a;
     int fd;
@@ -114,15 +176,13 @@ static void out_raw(const char *line, int n)
         strcpy(a.sun_path, SOCK_PATH);
         sendto(g_sock, line, n, MSG_DONTWAIT, (struct sockaddr *)&a, sizeof a);
     }
-    if (g_logged < LOG_MAX) {
-        fd = open(LOG_PATH, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
-        if (fd >= 0) {
-            if (write(fd, line, n) == n)
-                g_logged += n;
-            if (write(fd, "\n", 1) == 1)
-                g_logged++;
-            close(fd);
-        }
+    if (!keep && !logging())
+        return;
+    fd = open_log(LOG_PATH, LOG_PATH ".1", LOG_MAX);
+    if (fd >= 0) {
+        if (write(fd, line, n) == n && write(fd, "\n", 1) != 1)
+            n = 0;  /* a full /tmp: nothing to be done here */
+        close(fd);
     }
 }
 
@@ -152,7 +212,7 @@ static void emit(const char *type, const char *fmt, ...)
     line[n++] = '}';
     line[n] = 0;
     pthread_mutex_lock(&g_lock);
-    out_raw(line, n);
+    out_raw(line, n, strcmp(type, "turn") && strcmp(type, "distance"));
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -548,7 +608,7 @@ static int my_setcallbacks(void *self, void *a1, void *table, void *c)
  *  - the version request's minor (the "mov r2, #5" in its two builders) is
  *    patched to LANES_MINOR;
  *  - the endpoint's dispatch (a vtable slot) goes through ours, which logs
- *    every navigation message to RAW_LOG_PATH, decodes 0x8006/0x8007 itself
+ *    every navigation message to RAW_LOG_PATH (with LOG=1), decodes 0x8006/0x8007 itself
  *    (Cinemo would drop them) and passes everything else on.
  * Every address is checked against the expected bytes first: with any other
  * build of the library nothing is patched. */
@@ -560,12 +620,11 @@ static int my_setcallbacks(void *self, void *a1, void *table, void *c)
 #define NAV_DISPATCH 0x6c48cUL        /* starts with ldr r3, [r3, #4]; movw r1, #0x8004 */
 #define NAV_DISPATCH_SLOT 0x17919cUL  /* in .data.rel.ro (file offset 0x17119c) */
 #define RAW_LOG_PATH "/tmp/nac-aanav-raw.log"
-#define RAW_LOG_MAX (4 * 1024 * 1024)
+#define RAW_LOG_MAX (2 * 1024 * 1024)  /* then RAW_LOG_PATH.1, as LOG_MAX */
 #define RAW_HEX_MAX 1500              /* bytes of a payload logged as hex */
 
 typedef int (*dispatch_fn)(void *self, void *a1, unsigned type, void *msg);
 static dispatch_fn g_real_dispatch;
-static long g_raw_logged;
 
 struct find_lib { unsigned long base; };
 static int find_lib_cb(struct dl_phdr_info *info, size_t size, void *data)
@@ -593,8 +652,6 @@ static void raw_log(unsigned type, const unsigned char *p, int len)
     char line[128 + 2 * RAW_HEX_MAX];
     int n, shown = len < 0 ? 0 : len;
 
-    if (g_raw_logged >= RAW_LOG_MAX)
-        return;
     if (type == 0x8004 || shown > RAW_HEX_MAX)  /* 0x8004 carries the turn picture */
         shown = type == 0x8004 ? 0 : RAW_HEX_MAX;
     n = snprintf(line, sizeof line, "{\"t\":%ld,\"msg\":%u,\"len\":%d,\"hex\":\"", now_ms(), type, len);
@@ -604,10 +661,10 @@ static void raw_log(unsigned type, const unsigned char *p, int len)
     }
     n += snprintf(line + n, sizeof line - n, "\"}\n");
     pthread_mutex_lock(&g_lock);
-    int fd = open(RAW_LOG_PATH, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    int fd = logging() ? open_log(RAW_LOG_PATH, RAW_LOG_PATH ".1", RAW_LOG_MAX) : -1;
     if (fd >= 0) {
-        if (write(fd, line, n) == n)
-            g_raw_logged += n;
+        if (write(fd, line, n) != n)
+            n = 0;  /* a full /tmp: nothing to be done here */
         close(fd);
     }
     pthread_mutex_unlock(&g_lock);
@@ -706,7 +763,7 @@ static void lanes_patch(void)
     *mov2 = (VERSION_MOV_INSN & ~0xffU) | LANES_MINOR;
     __builtin___clear_cache((char *)mov1, (char *)(mov1 + 1));
     __builtin___clear_cache((char *)mov2, (char *)(mov2 + 1));
-    emit("status", "\"msg\":\"lanes: version 1.%d, navigation messages to %s\"", LANES_MINOR, RAW_LOG_PATH);
+    emit("status", "\"msg\":\"lanes: version 1.%d\"", LANES_MINOR);
 }
 
 static int active(void)

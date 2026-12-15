@@ -149,6 +149,15 @@ int cluster_meters_now(const struct cluster_popup *popup, int meters, uint32_t m
 void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *nav,
                           uint32_t now, struct cluster_state *state);
 
+/* LOG=1 in the settings file (the last one wins; missing: 0): log each time the
+ * pop-up opens and closes, with the street */
+int cluster_logging(const char *conf_path);
+
+/* Why the pop-up that was open for maneuver before is gone in state (or gave
+ * way to another one's), for the log */
+const char *cluster_popup_reason(const struct cluster_popup *popup, const struct nav_state *nav,
+                                 const struct cluster_state *state, unsigned before);
+
 /* The setSignals body, a(iiay), with the parts asked for: the 0x169 signals,
  * the street name (NOMRUE), the detailed instruction (ZOOM), or its end, the
  * lanes (LANE, with the pop-up's distance and bar), or their end (no lanes,

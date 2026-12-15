@@ -1215,3 +1215,30 @@ int settings_api(const char *request, char **reply)
     }
     return 1;
 }
+
+int settings_request(const char *request, const char *path, const char *key, char *method, size_t method_size,
+                     char *value, size_t value_size)
+{
+    struct request r;
+    char quoted[64];
+    method[0] = value[0] = '\0';
+    if (read_request(request, &r) != 0) {
+        snprintf(quoted, sizeof quoted, "\"%s\"", path);
+        return strstr(request, quoted) ? -1 : 0;
+    }
+    if (r.path.t != J_STR || strcmp(r.path.s, path))
+        return 0;
+    if (r.method.t == J_STR)
+        snprintf(method, method_size, "%s", r.method.s);
+    if (r.data.t == J_OBJ) {
+        struct jv member;
+        memset(&member, 0, sizeof member);
+        struct jv *fields[] = { &member };
+        const char *const names[] = { key };
+        if (!j_object(r.data.at, 0, fields, names, 1))
+            return -1;
+        if (member.t == J_STR)
+            snprintf(value, value_size, "%s", member.s);
+    }
+    return 1;
+}

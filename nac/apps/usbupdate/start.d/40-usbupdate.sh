@@ -41,6 +41,9 @@ MANAGER_PIDFILE=$STATE/nac-usbupdate-manager.pid
 # (the -release.pid) only knew a fixed list, so the manager sets it up first.
 RELEASE_PIDFILE=$STATE/nac-usbupdate-release2.pid
 INBOX=$CUSTOM/.update-inbox
+# Held while a drive is written to; nac-appserver takes it too, to copy the logs
+# to a drive (nac/apps/appserver/src/logcopy.h). A link to "pid-<pid>".
+DRIVE_LOCK=$STATE/nac-usbdrive.lock
 RESULT_NAME=nac-update-result.txt
 ME=usbupdate
 
@@ -85,6 +88,24 @@ stick_id() {
         echo "$id $(cat "$p/devnum" 2>/dev/null)"
         return 0
     done < "$MOUNTINFO"
+}
+
+drive_lock() {               # take DRIVE_LOCK; fails while another program has it
+    local pid
+    ln -s "pid-$$" "$DRIVE_LOCK" 2>/dev/null && return 0
+    pid=$(readlink "$DRIVE_LOCK" 2>/dev/null)
+    pid=${pid#pid-}
+    # left by a program that was stopped, or from before this one was restarted
+    if [ -n "$pid" ] && [ "$pid" != $$ ] &&
+        grep -q -e usbupdate -e appserver "/proc/$pid/cmdline" 2>/dev/null; then
+        return 1
+    fi
+    rm -f "$DRIVE_LOCK"
+    ln -s "pid-$$" "$DRIVE_LOCK" 2>/dev/null
+}
+
+drive_unlock() {
+    [ "$(readlink "$DRIVE_LOCK" 2>/dev/null)" = "pid-$$" ] && rm -f "$DRIVE_LOCK"
 }
 
 has_line() {                 # has_line LINE FILE
@@ -579,6 +600,7 @@ handle_source() {            # handle_source DIR [manager]
     rm -f "$RES"
     if [ -n "$newself" ]; then
         echo "running the new updater"
+        drive_unlock
         rm -f "$MANAGER_PIDFILE" "$RELEASE_PIDFILE"
         exec sh "$SELF" $MODE
     fi
@@ -612,17 +634,25 @@ round() {
         [ -n "$found" ] || continue
         echo "stick $d"
         sleep "$SETTLE"
+        # the logs are being copied to a drive: next round
+        if ! drive_lock; then
+            echo "a drive is in use, waiting"
+            continue
+        fi
         [ -d "$d" ] && handle_source "$d"
+        drive_unlock
     done
     for d in "$INBOX"/job-*; do
         [ -d "$d" ] && [ ! -f "$d/.started" ] || continue
-        : > "$d/.started" || continue
+        drive_lock || continue   # it may restart nac-appserver, which is copying
+        : > "$d/.started" || { drive_unlock; continue; }
         handle_source "$d" manager
+        drive_unlock
     done
 }
 
 selftest() {
-    for t in sh tar gzip readlink find sort head tr mv cp rm mkdir chmod kill sleep mount sync date; do
+    for t in sh tar gzip readlink ln find sort head tr mv cp rm mkdir chmod kill sleep mount sync date; do
         if ! which "$t" > /dev/null 2>&1; then
             echo "selftest: $t missing"
             return 1

@@ -328,6 +328,33 @@ void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *n
     }
 }
 
+const char *cluster_popup_reason(const struct cluster_popup *popup, const struct nav_state *nav,
+                                 const struct cluster_state *state, unsigned before)
+{
+    if (!nav->active)
+        return nav->released ? "the phone ended the guidance" : "no turn from the phone for 5 s";
+    if (nav->meters < 0)
+        return "no distance from the phone for 5 s";
+    if (popup->maneuver != before)
+        return "the phone's step changed";
+    if (!state->picto || (state->picto == 5 && !state->segment))
+        return "the step has no pop-up";
+    return "the preview is over";
+}
+
+/* One line each time the pop-up opens, closes or changes to another maneuver,
+ * with the clock of the hook's own logs ("t"), to find out why it came and went */
+static void log_popup(const struct cluster_popup *popup, const struct nav_state *nav,
+                      const struct cluster_state *state, unsigned before, uint32_t now)
+{
+    if (before)
+        fprintf(stderr, "cluster: t=%u pop-up closed: %s (turn %u ms old, distance %u ms old)\n", (unsigned)now,
+                cluster_popup_reason(popup, nav, state, before), (unsigned)nav->turn_age, (unsigned)nav->distance_age);
+    if (state->zoom)
+        fprintf(stderr, "cluster: t=%u pop-up open at %d m: event %d side %d \"%s\" lanes \"%s\"\n", (unsigned)now,
+                nav->meters, nav->event, nav->side, nav->road, nav->lanes);
+}
+
 static void put_signal(struct dbus_buffer *b, int id, const unsigned char *value, size_t count)
 {
     if (id >= CLUSTER_SIG_SHIFT_MIN)  /* street/zoom/media move with the catalogue */
@@ -557,6 +584,19 @@ static const char *setting_value(const char *line, const char *key, char *value,
     memcpy(value, p, n);
     value[n] = 0;
     return value;
+}
+
+int cluster_logging(const char *conf_path)
+{
+    FILE *f = conf_path && *conf_path ? fopen(conf_path, "r") : NULL;
+    char line[256], value[32];
+    int on = 0;
+    while (f && fgets(line, sizeof line, f))
+        if (setting_value(line, "LOG", value, sizeof value) && (value[0] == '0' || value[0] == '1'))
+            on = value[0] == '1';
+    if (f)
+        fclose(f);
+    return on;
 }
 
 int cluster_offset(const char *conf_path)
@@ -927,6 +967,8 @@ static void *sender_thread(void *arg)
     (void)arg;
     struct cluster_state last_info = {0}, last_detail = {0}, last_lane = {0}, want;
     struct cluster_popup popup = {0};
+    unsigned logged_zoom = 0;
+    int logging = 0;
     int info_valid = 0, detail_valid = 0, lane_shown = 0, enabled = -1, failing = 0;
     uint32_t retry_at = 0;
     struct stat seen = {0};
@@ -954,6 +996,7 @@ static void *sender_thread(void *arg)
             }
             enabled = on;
             cluster_read_map(conf_file, &map);
+            logging = cluster_logging(conf_file);
             seen = st;
         }
         media_step(enabled, resend, now);
@@ -965,6 +1008,11 @@ static void *sender_thread(void *arg)
             nav.active = 0;
         cluster_state_from(&nav, &want);
         cluster_popup_update(&popup, &nav, now, &want);
+        if (want.zoom != logged_zoom) {
+            if (logging)
+                log_popup(&popup, &nav, &want, logged_zoom, now);
+            logged_zoom = want.zoom;
+        }
         if (want.active) {
             cluster_apply_map(&map, nav.road, road, sizeof road);
             want.street_len = cluster_street(road, want.street);
@@ -1028,7 +1076,7 @@ static void *sender_thread(void *arg)
                 ok = 0;
             } else {
                 if (want_lane != lane_shown)
-                    fprintf(stderr, "cluster: lanes %s\n", want_lane ? "shown" : "ended");
+                    fprintf(stderr, "cluster: t=%u lanes %s\n", (unsigned)now, want_lane ? "shown" : "ended");
                 last_lane = want;
                 lane_shown = want_lane;
             }

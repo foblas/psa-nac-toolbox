@@ -10,7 +10,8 @@ bridge's web app. The plan, and the contract with the bridge app, are in
   its ID (as `nacpage.json` gives it) and a hash of its sources.
 - **Requests:** only to nac-appserver, `ws://127.0.0.1:18300/?api=1`:
   `GET settings.json` and `POST settings.json` (the format is in
-  `nac/apps/appserver/src/settings.h`).
+  `nac/apps/appserver/src/settings.h`), and `GET logs.json` and `POST logs.json`
+  for copying the logs to a USB drive (`nac/apps/appserver/src/logcopy.h`).
 - **Opening and closing:** the script starts by itself where it is written into
   a page. The bridge app posts `{type: 'nac-open', theme}` and
   `{type: 'nac-theme', theme}` (`theme`: `{fill, bright, text, dim, chip}`).

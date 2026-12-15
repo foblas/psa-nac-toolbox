@@ -282,6 +282,11 @@ On the existing `?api=1` socket, like `media.json`, as `{method, path, data}`:
     the other lines (append the key if it's missing), written to a
     temporary file and renamed, as the updater and the manager do;
   - apply it (`apply=`), then answer with the value now in the file.
+- **`GET logs.json`, `POST logs.json`, `data: {"drive": ...}`** (2026-12-15):
+  the USB drives, and copying the apps' logs to one of them in the background.
+  The formats, what is copied and the lock shared with the USB updater are in
+  `nac/apps/appserver/src/logcopy.h`. The page sends only a drive's ID from the
+  list, never a path. Not tried on a NAC yet.
 - The request needs a small strict JSON reader for these three strings. The
   existing handlers only look for substrings (`strstr`), which is enough for
   a GET, not for values that get written.
@@ -447,7 +452,8 @@ On the existing `?api=1` socket, like `media.json`, as `{method, path, data}`:
      reports them all the same.
    - **The page (`src/App.jsx`, logic in `src/model.js`):**
      - the apps on the left, with their version and an "on" badge when
-       running, plus a "USB update log" entry;
+       running, plus a "Logs" entry (copy the logs to USB, and the updater's
+       log; first "USB update log");
      - the chosen app's settings on the right: bool as a switch, enum as
        segments (or the full-view picker for long lists), int as a stepper
        whose step is about a hundredth of its range;

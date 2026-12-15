@@ -145,6 +145,28 @@ first.
 - **The USB updater isn't installed on the NAC.** Ask whoever set up your
   NAC.
 
+## Copying the logs to a USB drive
+
+When something doesn't work, the NAC apps' logs help to find out why. You can
+copy them in the car, without a computer:
+
+1. Plug a FAT32 drive into the car and wait a few seconds.
+2. Open **Connected Apps**, tap **NAC**, then **Logs**.
+3. Tap **Copy logs to USB**. With more than one drive plugged in, choose one.
+4. Wait for "You can remove the drive".
+
+The logs are in a new folder under `nac-logs` on the drive. Copy them before
+you switch the car off: most of them are lost when the NAC restarts.
+
+Android Auto's directions are only logged when you ask for it. To find a
+problem with the turns, switch on **Log the directions** under **Android Auto
+turns** on the same page, drive, then copy the logs. That log contains the
+streets of your routes, so think about that before you share it, and switch it
+off again afterwards. It works at once; Android Auto isn't interrupted. PINs, keys and passwords in the settings are left
+out.
+
+This needs an App service that has the **Logs** page.
+
 ## For whoever makes the files
 
 Build the combined release with `python tools/make_usb_update.py --release 5`.

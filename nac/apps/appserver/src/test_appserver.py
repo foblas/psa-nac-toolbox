@@ -1137,6 +1137,124 @@ echo "{name}-end" >> {ran}
 """
 
 
+def test_logcopy():
+    """logs.json: the USB drives, and copying the logs to one, in a stand-in for the NAC's /"""
+    with tempfile.TemporaryDirectory() as www:
+        root, custom = os.path.join(www, "root"), os.path.join(www, "custom")
+        media = os.path.join(root, "media")
+        lock = os.path.join(root, "tmp", "nac-usbdrive.lock")
+
+        def put(base, rel, text, mode=0o644):
+            path = os.path.join(base, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+            os.chmod(path, mode)
+
+        def read(*rel):
+            with open(os.path.join(*rel)) as f:
+                return f.read()
+
+        def mounts(*drives):
+            text = "/dev/root / ext4 rw 0 0\n/dev/mmcblk1p4 " + media + "/nav ext4 ro 0 0\n"
+            for dev, name, kind in drives:
+                os.makedirs(os.path.join(media, name), exist_ok=True)
+                text += f"/dev/{dev} {media}/{name} {kind} ro,nosuid,nodev,noexec 0 0\n"
+            put(root, "proc/mounts", text)
+
+        put(root, "bin/mount", f"#!/bin/sh\necho \"$*\" >> {root}/mount.log\nsleep 0.3\n[ ! -e {root}/refuse ]\n", 0o755)
+        put(root, "sys/block/sda/device/vendor", "Kingston\n")
+        put(root, "sys/block/sda/device/model", 'Data "T"   100 \n')
+        put(root, "tmp/nac-aanav-raw.log", "raw\n" * 20000)
+        put(root, "tmp/nac-aanav-raw.log.1", "older\n")
+        put(root, "tmp/nac-aawifi.state", "not a log")
+        put(root, "tmp/other.log", "not ours")
+        put(root, "secret", "secret")
+        os.symlink(os.path.join(root, "secret"), os.path.join(root, "tmp", "nac-link.log"))
+        put(root, "tmp/nac-custom/60-appserver.log", "started\n")
+        put(custom, "update.log", "installed\n")
+        put(custom, "var/aawifi-events.log", "event\n")
+        put(custom, "var/aanav-phones", "AA:BB phone\n")
+        put(custom, "apps/aanav/VERSION", "7\n")
+        put(custom, "etc/aanav.conf", "# comment\nLANES=1\n")
+        put(custom, "etc/elm327.conf", "pin=4321\nwebsocket=8765\n")
+        put(custom, "etc/aawifi.key", "hotspotkey\n")
+
+        p, port = start(www, "-s", "", "-A", "", "-M", "-C", custom, "-L", root)
+        try:
+            def get():
+                return api(port, "logs.json")["data"]
+
+            def copy(drive):
+                return api(port, "logs.json", {"drive": drive}, "POST")
+
+            def finished():
+                return wait_for(lambda: get()["copy"]["state"] != "copying", 10)
+
+            mounts()
+            got = get()
+            check(got["api"] == 1 and got["drives"] == [] and got["copy"]["state"] == "idle", f"no drives: {got}")
+            mounts(("sda1", "1234-ABCD", "vfat"), ("sdb1", "5678-EF01", "vfat"), ("sdc1", "ext", "ext4"))
+            drives = get()["drives"]
+            check([d["id"] for d in drives] == ["1234-ABCD", "5678-EF01"], f"only the FAT USB drives: {drives}")
+            check(drives[0]["name"] == "Kingston Data T 100" and drives[1]["name"] == "USB drive" and
+                  drives[0]["size"] >= drives[0]["free"] > 0, f"their names and sizes: {drives}")
+
+            for bad in ("nope", "../root", "", None, 5):
+                got = copy(bad)
+                check(got["ok"] is False and "plugged in" in got["error"], f"drive {bad!r} refused: {got}")
+            got = api(port, "logs.json", raw=b'{"method":"POST","path":"logs.json","data":{"drive":"1234-ABCD"}')
+            check(got == {"ok": False, "error": "bad request"}, f"bad JSON: {got}")
+
+            got = copy("1234-ABCD")
+            check(got["ok"] is True and got["data"]["copy"]["state"] == "copying", f"started: {got}")
+            got = copy("5678-EF01")
+            check(got["ok"] is False and "already running" in got["error"], f"one at a time: {got}")
+            finished()
+            result = get()["copy"]
+            check(result["state"] == "done" and result["error"] == "" and result["drive"] == "1234-ABCD" and
+                  result["files"] == 6, f"copied: {result}")
+            folder = os.path.join(media, "1234-ABCD", result["folder"])
+            found = sorted(os.path.relpath(os.path.join(d, n), folder) for d, _, ns in os.walk(folder) for n in ns)
+            check(found == ["aawifi-events.log", "info.txt", "nac-aanav-raw.log", "nac-aanav-raw.log.1",
+                            "startup/60-appserver.log", "update.log"], f"the files: {found}")
+            check(read(folder, "nac-aanav-raw.log") == "raw\n" * 20000, "the log is whole")
+            check(result["bytes"] == sum(os.path.getsize(os.path.join(folder, n)) for n in found), f"bytes: {result}")
+            info = read(folder, "info.txt")
+            check("aanav: 7" in info and "LANES=1" in info and "websocket=8765" in info, f"info.txt: {info}")
+            check("4321" not in info and "hotspotkey" not in info and "pin=<left out>" in info, f"no secrets: {info}")
+            check(read(root, "mount.log") == f"-o remount,rw {media}/1234-ABCD\n-o remount,ro {media}/1234-ABCD\n",
+                  "writable only for the copy")
+            check(not os.path.lexists(lock), "the lock is gone")
+
+            copy("1234-ABCD")
+            finished()
+            again = get()["copy"]
+            check(again["state"] == "done" and again["folder"] != result["folder"], f"its own folder each time: {again}")
+
+            # the updater has the drive: wait for it; a lock nobody holds is taken over
+            holder = subprocess.Popen(["sh", "-c", "sleep 30; :", "40-usbupdate.sh"])
+            os.symlink(f"pid-{holder.pid}", lock)
+            copy("5678-EF01")
+            time.sleep(1)
+            check(get()["copy"]["state"] == "copying" and not os.listdir(os.path.join(media, "5678-EF01")),
+                  "waits for the updater")
+            holder.kill()
+            holder.wait()
+            finished()
+            check(get()["copy"]["state"] == "done", f"copied after it: {get()['copy']}")
+
+            put(root, "refuse", "")
+            copy("5678-EF01")
+            finished()
+            got = get()["copy"]
+            check(got["state"] == "failed" and "can't be written" in got["error"], f"no remount: {got}")
+            check(not os.path.lexists(lock), "the lock is gone after a failure")
+        finally:
+            p.terminate()
+            p.wait(5)
+
+
 def test_appservice_settings():
     with tempfile.TemporaryDirectory() as www:
         custom = os.path.join(www, "custom")
@@ -1509,6 +1627,7 @@ test_navigation()
 test_navturn()
 test_media()
 test_settings()
+test_logcopy()
 test_appservice_settings()
 test_settings_restart()
 test_nac_page()
