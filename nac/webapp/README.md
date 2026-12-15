@@ -15,7 +15,30 @@ bridge's web app. The plan, and the contract with the bridge app, are in
 - **Opening and closing:** the script starts by itself where it is written into
   a page. The bridge app posts `{type: 'nac-open', theme}` and
   `{type: 'nac-theme', theme}` (`theme`: `{fill, bright, text, dim, chip}`).
-  Back posts `'nac-close'` to the parent, or reloads when there is none.
+  The top-left Back button steps out of pickers, subpages and app views.
+  At home it posts `nac-close` to the parent, or reloads when there is none.
+  The factory Exit button is outside the page and can close it without warning.
+
+## Toolbox navigation
+
+`src/catalog.js` groups installed apps for display. Add a platform entry for
+a wireless and display app with the same setting keys as Android Auto.
+Either component may be absent. Preserve the app and key on every row,
+including any additional options in Advanced. Other installed apps get
+their own tile. With more than six entries the sixth tile opens More.
+Settings lists the original app records and can hide the tile summaries
+for this session. The NAC browser does not provide usable local storage.
+
+Edits stay in the current group until Apply. Back asks before leaving a
+group with edits. API 1 accepts one setting per request, so Apply sends
+them sequentially and stops on a failure. A retry skips acknowledged keys.
+Discard restores the last acknowledged values. A batch can trigger several
+app restarts. Apply before using the factory Exit button.
+
+The usable areas are 800 × 363, 1280 × 582 and 1280 × 620. A 1280 × 720
+browser canvas leaves the bottom 100 px clear for the factory controls.
+Tap the up/down arrows for long lists. The swipe area uses the native
+gesture service's coordinate system, independent of the browser viewport.
 
 ## Build and test (on the PC)
 
@@ -35,6 +58,12 @@ npm.cmd test
   `test/page.test.cjs` (the built page in jsdom, against a fake
   nac-appserver).
 - The tool versions are pinned to the bridge app's lock file.
+
+For the optional layout test, make Playwright available to Node and install
+Chrome, then run `node test/layout.cjs` after building. It uses the shipped
+settings descriptions with a fake WebSocket service. Set `NAC_SHOTS` to an
+existing directory to collect screenshots. This exercises all three app
+sizes and the 720 px canvas. Check on a real QtWebKit unit before release.
 
 ## The shared kit
 

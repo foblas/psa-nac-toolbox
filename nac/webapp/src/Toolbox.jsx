@@ -1,0 +1,87 @@
+import {Nav, Row, Switch} from './shared/ui';
+import {appSummary, versionText, zoneOf} from './model';
+import {summary} from './catalog';
+
+const paths = {
+    phone: ['M25 12h26q6 0 6 6v60q0 6-6 6H25q-6 0-6-6V18q0-6 6-6Z', 'M33 20h10M34 76h8M45 31q19 0 29 15M45 43q12 0 18 10M45 55q5 0 8 5'],
+    aanav: ['M40 81V66m0-14v-5M53 80q2-9 10-13l18-9', 'M22 80V52q0-20 20-20h35M61 15l17 17-17 17'],
+    topswipe: ['M12 38h14l20-16v47L26 53H12Z', 'M57 33a18 18 0 010 24M67 22a32 32 0 010 46M16 79h63m-56-7-7 7 7 7m49-14 7 7-7 7'],
+    usbupdate: ['M19 54v15q0 8 8 8h42q8 0 8-8V54', 'M48 13v46M31 43l17 17 17-17M63 66h4'],
+    appserver: ['M12 15h72v27H12ZM12 54h72v27H12Z', 'M24 28h3m12 0h9M24 67h3m12 0h9'],
+    logs: ['M20 10h40l16 16v60H20ZM59 12v16h16', 'M34 40h27M34 54h27M34 68h16'],
+    more: ['M15 15h26v26H15ZM15 55h26v26H15ZM55 15h26v26H55Z', 'M68 55v26m-13-13h26'],
+    settings: ['M10 24h18m16 0h42M10 48h43m16 0h17M10 72h14m16 0h46', 'M28 17h16v14H28ZM53 41h16v14H53ZM24 65h16v14H24Z'],
+    home: ['M14 14h26v26H14ZM14 56h26v26H14Z', 'M56 14h26v26H56ZM56 56h26v26H56Z']
+};
+
+export function Icon({name}) {
+    const path = paths[name] || paths.home;
+    return <svg viewBox="0 0 96 96" aria-hidden="true" fill="none" stroke-width="4"
+        stroke-linecap="round" stroke-linejoin="round" className="np-icon">
+        <path stroke="#eef3f7" d={path[0]} /><path className="np-accent" d={path[1]} />
+    </svg>;
+}
+
+export function Home({items, values, showStatus, open}) {
+    return <nav className="np-tiles" aria-label="Apps">{items.map((item, i) =>
+        <button type="button" className="np-tile" key={item.key} data-key={item.key} onClick={() => open(item.key)}
+            style={{left: (i % 3) * 33.83 + '%', top: i < 3 ? '0%' : '52%'}}>
+            <Icon name={item.icon} /><span className="st-ititle">{item.title}</span>
+            {showStatus ? <span className={item.apps.some(app => app.running) ? 'st-isum np-running' : 'st-isum'}>
+                {summary(item, values)}</span> : null}
+        </button>)}</nav>;
+}
+
+export function Settings({apps, showStatus, toggle, open}) {
+    return <div>
+        <Row label="Home screen status" tip="Show details below tiles until you close the toolbox." onTap={toggle}>
+            <Switch label="Home screen status" on={showStatus} onToggle={toggle} />
+        </Row>
+        <h2 className="np-pick-title">Installed apps</h2>
+        <Nav label="Installed apps" items={apps.map(app => ({key: app.app, title: app.title, summary: appSummary(app)}))}
+            onOpen={open} />
+    </div>;
+}
+
+function ZoneDrawing({zone}) {
+    const b = zone.box;
+    return <div className="np-zone" data-testid="np-zone">
+        <div className="np-screen" aria-hidden="true">
+            <div className={'np-area' + (zone.on ? '' : ' np-off')}
+                style={{left: b.left, top: b.top, width: b.width, height: b.height}} />
+        </div>
+        <div className="np-zone-text">{zone.text}</div>
+    </div>;
+}
+
+function Display({full}) {
+    return <svg viewBox="0 0 340 142" className="np-map" aria-hidden="true">
+        <rect x="1" y="1" width="338" height="140" rx="8" fill="#060b11" stroke="#8297a9" stroke-width="2"/>
+        <rect x="7" y="7" width="326" height="128" fill="#20354a"/>
+        <path d="M7 49L90 7H7M199 135L294 7H333V135" fill="#204340"/>
+        <path d="M10 123L99 9M9 60L331 90M51 133L176 9M249 133L306 9M90 133L213 9M9 10L230 122M180 11L326 59"
+            stroke="#506170" stroke-width="5" fill="none"/>
+        <path d="M40 132L115 65L213 65L270 10" fill="none" className="np-accent" stroke-width="9"/>
+        <path d="M171 50l24 15-24 15 5-15Z" fill="#fff" stroke="#0d2236" stroke-width="2"/>
+        {!full && <path fill="#09121c" d="M7 7h54v128H7ZM279 7h54v128h-54Z"/>}
+    </svg>;
+}
+
+export function Preview({item, values}) {
+    const zone = zoneOf(item.key === '#zone' || item.key === '#gesture' ? 'topswipe' : item.key, values.topswipe || {});
+    const display = item.platform && values[item.platform.display];
+    return <div className="np-visual"><div>
+        {zone ? <ZoneDrawing zone={zone} /> : display && typeof display.FULLSCREEN === 'boolean' ?
+            <Display full={display.FULLSCREEN} /> : <Icon name={item.icon} />}
+        {item.apps.map(app => <div key={app.app} className="np-info">
+            <strong>{app.title}</strong>
+            <div className="np-head">{versionText(app.version)}
+                {app.running === true ? ' · running' : app.running === false ? ' · not running' : ''}
+                {app.settings && app.settings.length ? (app.settings.some(s => s.type !== 'status') ?
+                    (app.apply === 'reload' ? ' · changes are used at once' :
+                        app.apply === 'restart' ? ' · changes may restart the app' : ' · changes are used from the next start') :
+                    ' · read-only') : ''}
+            </div>
+        </div>)}
+    </div></div>;
+}

@@ -4,17 +4,90 @@
 import setup from './shared/styles';
 
 const base = '.nac-app{position:absolute;top:0;right:0;bottom:0;left:0;' +
-    'background:#17212b;color:white;font:18px sans-serif;padding:8px;box-sizing:border-box;' +
+    'background:#0b141e;color:white;font:18px sans-serif;padding:8px 20px;box-sizing:border-box;' +
     'word-wrap:break-word;}' +
-    '.nac-app .app-shell{position:relative;width:100%;height:100%;max-width:1200px;margin:0 auto;}' +
+    '.nac-app .app-shell{position:relative;width:100%;height:100%;max-width:1200px;max-height:347px;margin:0 auto;}' +
     '.nac-app button{display:inline-block;vertical-align:middle;font:18px sans-serif;color:white;max-width:100%;' +
     'box-sizing:border-box;}' +
     '.nac-app pre{white-space:pre-wrap;word-wrap:break-word;font:13px monospace;line-height:1.35;color:#cfe0ee;' +
     'background:#1e2c39;border:1px solid #2c3e4f;border-radius:8px;padding:8px 12px;margin:0 0 10px;}';
 
-// The NAC browser's back arrow and menu sit over the bottom-left corner of the page (about
-// x 15-160, y 620-700 of 1280 x 720; docs/research/NAC_BROWSER.md): the sidebar stops above it.
-const page = '.np .st-side{bottom:110px;}' +
+// Use the documented content height even if the browser reports a full 720px
+// canvas. The factory Exit and menu below the app are outside this layout.
+const toolbox = `
+.np .st-back{width:84px;padding-left:22px;}
+.np .st-back:before{content:"Back";font-weight:bold;}
+.np .st-back:after{left:15px;}
+.np .st-acts button{font-weight:bold;}
+.np .st-acts .np-icon{width:24px;height:24px;margin-right:8px;vertical-align:middle;}
+.np .np-accent{stroke:#4aa3f0;}
+.np .np-tiles{position:absolute;top:2px;bottom:6px;left:0;right:0;}
+.np .np-tile,.np .np-visual{background:#132231;background-image:linear-gradient(125deg,#192c3d,#101c28);
+    border:1px solid #304658;border-radius:10px;}
+.np .np-tile{position:absolute;width:32.34%;height:48%;padding:4px 8px;}
+.np .np-tile:active,.np .st-item:active,.np .st-tap:active{background:#24435f;border-color:#4aa3f0;}
+.np .np-tile .np-icon{width:54px;height:54px;margin-bottom:4px;}
+.np .np-tile .st-ititle{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.np .np-tile .st-isum{font-size:15px;line-height:20px;margin-top:4px;color:#bfd0df;}
+.np .np-running:before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;
+    background:#60e4bc;border-radius:4px;vertical-align:2px;}
+.np .np-toggle{display:inline-block;color:#9fd0ff;margin-right:10px;vertical-align:middle;}
+.np .st-side{width:35%;bottom:4px;}
+.np.st-wide .st-main{left:37%;}
+.np .np-visual{display:table;width:100%;height:100%;table-layout:fixed;box-sizing:border-box;text-align:center;}
+.np .np-visual>div{display:table-cell;vertical-align:middle;padding:10px;}
+.np .np-visual .np-icon{width:68px;height:68px;}
+.np .np-map{width:90%;height:92px;}
+.np .np-info{margin-top:8px;font-size:17px;}
+.np .np-info .np-head{margin-bottom:0;font-size:14px;line-height:18px;}
+.np .st-txt{padding:9px 10px 9px 6px;}
+.np .np-primary .st-lbl{font-weight:bold;}
+.np .np-primary .st-row{height:88px;}
+.np .np-primary .st-item{min-height:76px;}
+.np .st-tip,.np .st-sub,.np .st-isum{color:#b3c5d6;}
+.np .st-nav{margin-top:6px;}
+.np .st-sw{height:44px;width:72px;border-radius:22px;}
+.np .st-sw:after{width:34px;height:34px;top:5px;left:5px;border-radius:17px;}
+.np .st-sw.on:after{left:33px;}
+.np .st-seg button{height:44px;}
+.np .st-pick{max-width:215px;white-space:normal;height:auto;min-height:44px;word-break:break-all;}
+.np .st-opt{height:auto;min-height:52px;padding:8px;vertical-align:top;word-break:break-all;}
+.np .np-status-row{table-layout:fixed;}
+.np .np-status-row .st-ctl{width:46%;white-space:normal;word-break:break-all;color:#9fd0ff;}
+.np .np-btns button{margin:0 10px 6px 0;}
+.np .np-pick-title{margin:12px 0;}
+.np .np-zone{margin-bottom:10px;}
+.np .np-screen{position:relative;width:100%;height:0;padding-bottom:37.5%;box-sizing:border-box;
+    background:#060b11;border:1px solid #8297a9;border-radius:5px;overflow:hidden;}
+.np .np-zone-text{font-size:14px;line-height:18px;color:#bfd0df;margin-top:8px;}
+@media screen and (min-width:900px){
+  .nac-app .app-shell{max-height:604px;}
+  .np .np-tile .np-icon{width:86px;height:86px;margin-bottom:10px;}
+  .np .np-tile .st-ititle{font-size:26px;line-height:32px;}
+  .np .np-tile .st-isum{font-size:21px;line-height:26px;margin-top:8px;}
+  .np .st-acts button,.np .st-back{height:52px;font-size:20px;}
+  .np .st-acts .st-refresh{width:56px;}
+  .np .st-back{width:112px;height:56px;}
+  .np .st-back:after{left:20px;}
+  .np .np-visual>div{padding:20px;}
+  .np .np-visual .np-icon{width:112px;height:112px;}
+  .np .np-map{height:155px;}
+  .np .np-info{margin-top:16px;font-size:22px;}
+  .np .np-info .np-head,.np .np-zone-text{font-size:18px;line-height:24px;}
+  .np .st-row{height:86px;font-size:20px;}
+  .np .np-primary .st-row{height:148px;}
+  .np .np-primary .st-item{min-height:122px;}
+  .np .np-primary .st-lbl{font-size:22px;}
+  .np .st-lbl{line-height:25px;}
+  .np .st-tip{font-size:16px;line-height:21px;}
+  .np .st-item{min-height:80px;margin-bottom:10px;}
+  .np .st-step button,.np .st-step input,.np .st-seg button{height:52px;font-size:20px;}
+  .np .st-step button{width:56px;}
+  .np .st-step input{width:94px;}
+}
+`;
+
+const page =
     '.np .np-head{font-size:15px;line-height:20px;color:#9fb2c3;margin:2px 0 10px;}' +
     '.np .np-empty{font-size:17px;color:#9fb2c3;padding:16px 4px;}' +
     '.np .np-note{border:1px solid #4aa3f0;border-radius:10px;background:#1e2c39;padding:14px 16px;margin:4px 0 12px;' +
@@ -27,19 +100,10 @@ const page = '.np .st-side{bottom:110px;}' +
     '.np .np-pick-title{font-size:18px;margin:0 0 10px;}' +
     '.np .np-log{font-size:15px;}' +
     '.np .np-copy{margin-top:12px;}' +
-    // The drive popup covers the whole page, over the scroller and the sidebar
-    '.np .np-veil{position:fixed;top:0;right:0;bottom:0;left:0;z-index:10;background:rgba(8,13,18,.8);}' +
-    '.np .np-popup{width:560px;max-width:92%;max-height:92%;margin:40px auto 0;padding:18px 20px;overflow-y:auto;' +
-    'box-sizing:border-box;border:1px solid #4aa3f0;border-radius:10px;background:#1e2c39;}' +
     '.np .np-drive{display:block;width:100%;height:auto;min-height:60px;margin:10px 0 0;padding:8px 14px;' +
     'text-align:left;background:#24435f;}' +
-    // Swipe volume's area on a drawing of the screen: 1920 x 720 at an eighth
-    '.np .np-zone{position:relative;min-height:92px;margin:0 0 12px;}' +
-    '.np .np-screen{position:absolute;left:0;top:0;width:242px;height:92px;border:1px solid #3b5368;' +
-    'border-radius:4px;background:#0f171f;box-sizing:border-box;overflow:hidden;}' +
     '.np .np-area{position:absolute;min-width:2px;min-height:2px;background:#2f7fc4;border:1px solid #4aa3f0;' +
     'box-sizing:border-box;}' +
-    '.np .np-area.np-off{background:#3b5368;border-color:#9fb2c3;}' +
-    '.np .np-zone-text{margin-left:256px;font-size:15px;line-height:20px;color:#9fb2c3;}';
+    '.np .np-area.np-off{background:#3b5368;border-color:#9fb2c3;}';
 
-export default base + setup + page;
+export default base + setup + page + toolbox;

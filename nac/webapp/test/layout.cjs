@@ -1,0 +1,166 @@
+'use strict';
+
+// Optional real layout check (jsdom has no layout engine). Uses the production
+// bundle and the labels/ranges from the four shipped settings descriptions.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {chromium} = require('playwright');
+const fakeServer = require('./fake-server.cjs');
+
+function description(app) {
+    const file = path.join(__dirname, '../../apps', app, 'share', app, 'settings');
+    const text = fs.readFileSync(file, 'utf8');
+    const settings = [];
+    for (const line of text.split(/\r?\n/)) {
+        if (!line || /^[#a-z]/.test(line)) { continue; }
+        const [, key, type, range, raw, label] = line.match(/^(\w+)\s+(\w+)\s+(\S+)\s+(\S+)\s+"(.+)"$/);
+        const value = type === 'bool' ? raw === '1' : type === 'int' ? Number(raw) : raw;
+        const s = {key, type, value, default: value, label};
+        if (type === 'int') { [s.min, s.max] = range.split('..').map(Number); }
+        if (type === 'enum') { s.choices = range.split('|'); }
+        settings.push(s);
+    }
+    return {app, title: text.match(/^title=(.+)$/m)[1], settings, version: 'manager', apply: 'restart'};
+}
+
+async function check(browser, width, height) {
+    const page = await browser.newPage({viewport: {width, height}});
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    const apps = ['aawifi', 'aafs', 'aanav', 'topswipe'].map(description);
+    apps.push({app: 'usbupdate'}, {app: 'appserver', settings: [
+        {key: 'PIN', type: 'status', value: 'Custom PIN', label: 'ELM327 Bluetooth PIN'}
+    ]});
+    await page.setContent('<!DOCTYPE html><body></body>');
+    await page.addScriptTag({content: 'window.fake = ' + fakeServer.toString()});
+    await page.evaluate(apps => {
+        window.server = window.fake(window, {api: 1, apps, log: Array(50).fill('USB update log entry')});
+        window.server.drives = Array.from({length: 8}, (_, i) => ({id: String(i), name: 'Drive ' + i}));
+    }, apps);
+    await page.addScriptTag({path: path.join(__dirname, '../dist/nac-page.js')});
+    await page.waitForSelector('.np-tiles', {timeout: 3000});
+    const seen = new Set();
+    async function scan(name) {
+        if (process.env.NAC_SHOTS) {
+            await page.screenshot({path: path.join(process.env.NAC_SHOTS, height + '-' + name + '.png')});
+        }
+        const result = await page.evaluate(() => {
+            const issues = [], found = [], limit = Math.min(innerHeight, innerWidth === 800 ? 363 : 620);
+            const app = document.querySelector('.nac-app').getBoundingClientRect();
+            if (app.bottom !== innerHeight) { issues.push('Uncovered area under the browser controls'); }
+            for (const el of document.querySelectorAll('.sc-body,.st-bar,.np-tile,.st-row,.st-ititle,.st-isum')) {
+                if (el.scrollWidth > el.clientWidth + 2) { issues.push('Overflow ' + el.className + ' ' + el.textContent); }
+            }
+            for (const el of document.querySelectorAll('button,input')) {
+                const b = el.getBoundingClientRect();
+                const clip = el.closest('.sc-body');
+                if (b.height < 44 || b.width < 44) { issues.push('Small target ' + el.outerHTML.slice(0, 100)); }
+                if (b.left < -1 || b.right > innerWidth + 1 || (!clip && (b.top < 0 || b.bottom > limit + 1))) {
+                    issues.push('Outside ' + el.className);
+                }
+                if (clip && clip.getBoundingClientRect().bottom > limit + 1) { issues.push('Below safe area'); }
+                if (clip && (b.top < clip.getBoundingClientRect().top || b.bottom > clip.getBoundingClientRect().bottom + 1)) {
+                    continue;
+                }
+                if (!el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2))) {
+                    issues.push('Obscured ' + el.className);
+                }
+                const row = el.closest('[data-path]');
+                if (row) { found.push(row.dataset.path); }
+                if (el.dataset.drive) { found.push('drive' + el.dataset.drive); }
+            }
+            return {issues, found};
+        });
+        assert.deepEqual(result.issues, [], height + ' ' + name + ': ' + result.issues.join(', '));
+        result.found.forEach(k => seen.add(k));
+    }
+    const click = async selector => {
+        await page.locator(selector).first().click({timeout: 2000});
+    };
+    const go = key => click('[data-key="' + key + '"]');
+    const back = () => click('.st-back');
+    async function all(name) {
+        await scan(name);
+        let i = 0;
+        while (await page.locator('.st-main .sc-down:enabled').count()) {
+            assert.ok(++i < 25, 'tap rail stuck');
+            await click('.st-main .sc-down');
+            await scan(name + '-' + i);
+        }
+    }
+    await scan('home');
+    assert.equal(await page.locator('.np-tile').count(), 6);
+    for (const [main, ...sub] of [['#android', '#android-advanced'], ['aanav', '#guidance'],
+        ['topswipe', '#zone', '#gesture'], ['appserver'], ['usbupdate']]) {
+        seen.clear();
+        await go(main);
+        await all(main);
+        for (const child of sub) {
+            await go(child);
+            await all(child);
+            await back();
+        }
+        const members = main === '#android' ? ['aawifi', 'aafs'] : [main];
+        for (const app of apps.filter(a => members.includes(a.app))) {
+            for (const s of app.settings || []) {
+                if (s.type !== 'status') { assert.ok(seen.has(s.key), height + ' unreachable ' + s.key); }
+            }
+        }
+        await back();
+    }
+    await go('#android');
+    await click('#np-aafs-FULLSCREEN');
+    await scan('draft');
+    await back();
+    await scan('leave');
+    await click('.np-btns .st-primary');
+    await page.waitForSelector('.np-tiles', {timeout: 2000});
+    assert.equal(await page.evaluate(() => server.data.apps[1].settings[0].value), true);
+    await go('topswipe');
+    await go('#zone');
+    await click('[data-path="ZONE_X0"] button:last-child');
+    await back();
+    await go('#gesture');
+    await click('[data-path="AXIS"] button:last-child');
+    await click('.st-acts .st-primary');
+    await page.waitForSelector('[data-path="AXIS"]', {timeout: 2000});
+    assert.deepEqual(await page.evaluate(() => server.requests.filter(r => r.method === 'POST')
+        .map(r => [r.data.key, r.data.value])), [['FULLSCREEN', true], ['AXIS', 'y'], ['ZONE_X0', 10]]);
+    await back();
+    await back();
+    await go('#log');
+    await click('.np-btns button');
+    await page.waitForSelector('.np-popup', {timeout: 2000});
+    await all('drives');
+    assert.ok(seen.has('drive7'));
+    await back();
+    await all('logs');
+    await back();
+    await click('.st-acts button:last-child');
+    await all('settings');
+    await back();
+    await page.evaluate(() => {
+        server.data.apps.push({app: 'extra', settings: [{key: 'ITEM', type: 'enum', label: 'Option',
+            choices: Array.from({length: 40}, (_, i) => 'Choice ' + i), value: 'Choice 0', default: 'Choice 0'}]});
+    });
+    await click('.st-refresh');
+    await go('#more');
+    await go('extra');
+    await click('.st-pick');
+    await all('picker');
+    await click('.st-opt:last-child');
+    await click('.st-acts .st-primary');
+    await page.waitForSelector('.st-pick', {timeout: 2000});
+    assert.equal(await page.locator('.st-pick').innerText(), 'Choice 39');
+    assert.deepEqual(errors, []);
+    console.log(width + ' x ' + height + ' passed');
+    await page.close();
+}
+
+(async () => {
+    const browser = await chromium.launch({channel: 'chrome', headless: true, args: ['--disable-gpu']});
+    try {
+        for (const [w, h] of [[800, 363], [1280, 582], [1280, 620], [1280, 720]]) { await check(browser, w, h); }
+    } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,80 +1,99 @@
 import {useEffect, useRef, useState} from 'react';
-import {Frame, Nav, Dot, Row, Switch, Choice, Options, Stepper, Button, RefreshButton, useWide} from './shared/ui';
-import {readSettings, appSummary, versionText, stepOf, limits, parseInt10, rangeText, appliedText, valuesOf,
-    createSaver, INT_DELAY, put, putIn, zoneOf} from './model';
+import {Frame, Nav, Row, Switch, Choice, Options, Stepper, Button, RefreshButton} from './shared/ui';
+import {readSettings, appSummary, stepOf, limits, parseInt10, rangeText, appliedText, valuesOf,
+    changes, put, putIn} from './model';
 import Logs from './Logs';
-
-const LOG = '#log';
+import {catalog, summary} from './catalog';
+import {Settings, Home, Icon, Preview} from './Toolbox';
 
 // One setting's control. Module-level, so the int input keeps its focus across renders.
 // onStep(direction) and onFlip() work from the latest value, not this render's (App).
-function SettingRow({app, setting, value, text, lo, hi, state, onSet, onStep, onFlip, onText, onPick}) {
+function SettingRow({app, setting, value, text, lo, hi, state, changed, onSet, onStep, onFlip, onText, onPick}) {
     const id = 'np-' + app + '-' + setting.key;
     // The save's outcome, then the range (an error alone, so it stands out)
     const range = rangeText(setting, lo, hi);
+    const bluetooth = (app === 'aawifi' && setting.key === 'WIRELESS') ||
+        (app === 'aafs' && setting.key === 'FULLSCREEN');
+    const label = bluetooth ? (app === 'aawifi' ? 'Wireless Android Auto' : 'Full screen') :
+        setting.key === 'ENABLED' && app === 'topswipe' ? 'Swipe to change volume' :
+        setting.key === 'ENABLED' && app === 'aanav' ? 'Android Auto turns' : setting.label;
     const tip = !state || !state.text ? range : state.bad ? state.text : state.text + ' · ' + range;
     let control;
     if (setting.type === 'bool') {
-        control = <Switch on={value} label={setting.label} id={id} onToggle={onFlip} />;
+        control = <span><span className="np-toggle">{value ? 'On' : 'Off'}</span>
+            <Switch on={value} label={setting.label} id={id} onToggle={onFlip} /></span>;
     } else if (setting.type === 'enum') {
-        control = <Choice label={setting.label} value={value} onPick={choice => onSet(choice, 0)}
-            onOpen={() => onPick(setting.key)} choices={setting.choices.map(c => ({value: c, label: c}))} />;
+        control = <Choice label={setting.label} value={value} onPick={onSet}
+            onOpen={onPick} choices={setting.choices.map(c => ({value: c, label: c}))} />;
     } else {
         control = <Stepper id={id} label={setting.label} text={text} numeric
             down={typeof value === 'number' && value > lo} up={typeof value === 'number' && value < hi}
             onStep={onStep} onInput={onText} />;
     }
-    return <Row path={setting.key} label={setting.label} tip={tip} bad={!!(state && state.bad)}
-        changed={!!(state && state.saving)}>{control}</Row>;
-}
-
-// Swipe volume's area drawn on the screen (1920 x 720, an eighth of the size), following the
-// values as they are set.
-function ZoneDrawing({zone}) {
-    const b = zone.box;
-    return <div className="np-zone" data-testid="np-zone">
-        <div className="np-screen" aria-hidden="true">
-            <div className={'np-area' + (zone.on ? '' : ' np-off')}
-                style={{left: b.left, top: b.top, width: b.width, height: b.height}} />
-        </div>
-        <div className="np-zone-text">{zone.text}</div>
-    </div>;
+    return <Row path={setting.key} label={label} tip={bluetooth ? 'Restarts Bluetooth · ' + tip : tip} bad={!!(state && state.bad)}
+        changed={changed} onTap={setting.type === 'bool' ? onFlip : null}>{control}</Row>;
 }
 
 function Notice({title, children}) {
     return <div className="np-note"><div className="np-note-title">{title}</div><div>{children}</div></div>;
 }
 
-// The NAC page: the custom apps on the left, the chosen one's settings on the right (list,
-// then detail, on narrow screens). `bridge` is the socket bridge to nac-appserver; `onClose`
-// goes back to the web app.
+// View keys are local to the toolbox. Only Back at its root closes the bridge page.
 export default function App({bridge, onClose}) {
-    const [wide, root] = useWide();
-    const [loaded, setLoaded] = useState(null);        // readSettings() of the last GET
+    const [loaded, setLoaded] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
-    const [active, setActive] = useState(null);         // app name or LOG; null: the list (narrow)
-    const [values, setValues] = useState({});           // app -> key -> value shown
-    const [texts, setTexts] = useState({});             // app/key -> int text being typed
-    const [states, setStates] = useState({});           // app/key -> {saving, bad, text}
-    const [picker, setPicker] = useState(null);         // enum key with its full-view picker open
-    const saver = useRef(null);
-    const cancelLoad = useRef(null);
-    // The values as last set, ahead of the render: a second tap on + before the page has
-    // re-rendered steps on from the first one's value (seen on the NAC).
+    const [path, setPath] = useState([]);
+    const [picker, setPicker] = useState(null);
+    const [drives, setDrives] = useState(null);
+    const [showStatus, setShowStatus] = useState(true);
+    const [saved, setSaved] = useState({});
+    const [values, setValues] = useState({});
+    const [texts, setTexts] = useState({});
+    const [states, setStates] = useState({});
+    const [leave, setLeave] = useState(null);
+    const [progress, setProgress] = useState('');
+    const [message, setMessage] = useState('');
+    const request = useRef(null);
+    // Keep rapid taps ahead of the next render on the NAC.
     const latest = useRef({});
 
-    function setState(id, state) { setStates(all => put(all, id, state)); }
-    function show(app, key, value) {
-        latest.current = putIn(latest.current, app, key, value);
-        setValues(latest.current);
+    const apps = loaded ? loaded.apps : [];
+    const tiles = catalog(apps);
+    const settings = {key: '#settings', title: 'Settings', links: tiles};
+    let current = null;
+    let links = tiles.concat(settings);
+    const valid = [];
+    for (let i = 0; i < path.length; i++) {
+        const key = path[i];
+        const match = links.filter(item => item.key === key)[0];
+        if (!match) { break; }
+        current = match;
+        valid.push(key);
+        links = match.links;
+    }
+    const key = current && current.key;
+    const rows = current && current.rows || [];
+    const open = picker && rows.filter(row => idOf(row) === picker)[0];
+    const pending = changes(apps, saved, values);
+    const invalid = Object.keys(states).filter(id => states[id] && states[id].invalid);
+    const dirty = pending.length || invalid.length;
+    const busy = loading || !!progress;
+
+    function reset(next) {
+        latest.current = next;
+        setValues(next);
+        setTexts({});
+        setStates({});
+        setMessage('');
     }
 
     function load() {
-        if (cancelLoad.current) { cancelLoad.current(); }
+        if (request.current || dirty) { return; }
         setLoading(true);
-        cancelLoad.current = bridge.request('GET', 'settings.json', null, (problem, data) => {
-            cancelLoad.current = null;
+        setError('');
+        request.current = bridge.request('GET', 'settings.json', null, (problem, data) => {
+            request.current = null;
             setLoading(false);
             if (problem) { setError(problem.message); return; }
             const read = readSettings(data);
@@ -83,145 +102,173 @@ export default function App({bridge, onClose}) {
             setLoaded(read);
             const shown = {};
             read.apps.forEach(app => { shown[app.app] = valuesOf(app); });
-            latest.current = shown;
-            setValues(shown);
-            setTexts({});
-            setStates({});
-            setActive(current => current || (wide && read.apps.length ? firstApp(read.apps) : current));
+            setSaved(shown);
+            reset(shown);
+            setPicker(null);
         });
     }
 
     useEffect(() => {
-        saver.current = createSaver(bridge.request, (id, problem, reply) => {
-            const pending = saver.current.pending(id);
-            if (problem) {
-                setState(id, {bad: true, text: 'Not saved: ' + problem.message});
-            } else if (!pending) {
-                const app = id.split('/')[0];
-                const key = id.slice(app.length + 1);
-                if (reply && reply.value !== undefined) { show(app, key, reply.value); }
-                setState(id, {text: appliedText(reply && reply.applied)});
-            }
-        });
         load();
-        return () => {
-            saver.current.dispose();
-            if (cancelLoad.current) { cancelLoad.current(); }
-        };
+        return () => { if (request.current) { request.current(); } };
     }, []);
 
-    // On a wide screen an app is always open.
-    useEffect(() => {
-        if (wide && !active && loaded && loaded.apps.length) { setActive(firstApp(loaded.apps)); }
-    }, [wide, loaded]);
-
-    const apps = loaded ? loaded.apps : [];
-    const current = apps.filter(app => app.app === active)[0];
-
-    function set(app, setting, value, delay) {
-        const id = app + '/' + setting.key;
-        show(app, setting.key, value);
-        setTexts(all => put(all, id, undefined));
-        setState(id, {saving: true, text: 'Saving...'});
-        saver.current.save(app, setting.key, value, delay);
+    function navigate(next) {
+        setPicker(null);
+        setLeave(null);
+        setMessage('');
+        setPath(next);
     }
-
-    // + or - on an int: from the latest value, within lo..hi
-    function step(app, setting, direction, lo, hi) {
-        const now = (latest.current[app] || {})[setting.key];
-        if (typeof now !== 'number') { return; }
-        const next = Math.max(lo, Math.min(hi, now + direction * stepOf(setting)));
-        if (next !== now) { set(app, setting, next, INT_DELAY); }
+    function enter(id) { navigate(valid.concat(id)); }
+    function installed(id) {
+        const match = item => item.apps.some(app => app.app === id);
+        const tile = tiles.filter(match)[0];
+        navigate(valid.concat(tile ? [tile.key] : ['#more', id]));
     }
-    function flip(app, setting) {
-        const now = (latest.current[app] || {})[setting.key];
-        if (typeof now === 'boolean') { set(app, setting, !now, 0); }
+    function go(next) {
+        if (progress) { return; }
+        const parent = next[next.length - 1];
+        if (dirty && (!parent || parent === '#settings' || parent === '#more')) {
+            setLeave(next);
+        } else { navigate(next); }
     }
-
-    function typed(app, setting, text, lo, hi) {
-        const id = app + '/' + setting.key;
-        setTexts(all => put(all, id, text));
-        const parsed = parseInt10(text, lo, hi);
-        if (parsed.error) { setState(id, {bad: true, text: parsed.error}); return; }
-        show(app, setting.key, parsed.value);
-        setState(id, {saving: true, text: 'Saving...'});
-        saver.current.save(app, setting.key, parsed.value, INT_DELAY);
-    }
-
     function back() {
-        if (picker) { setPicker(null); return; }
-        if (!wide && active) { setActive(null); return; }
+        if (drives) { setDrives(null); return; }
+        if (leave) { setLeave(null); return; }
+        if (open) { setPicker(null); return; }
+        if (valid.length) { go(valid.slice(0, -1)); return; }
         onClose();
     }
 
-    const items = apps.map(app => ({key: app.app, title: app.title, summary: appSummary(app),
-        badge: app.running ? <Dot>on</Dot> : null}));
-    if (loaded) { items.push({key: LOG, title: 'Logs', summary: 'Copy to USB, update log'}); }
-    const nav = <Nav items={items} active={active} label="Apps" onOpen={key => { setPicker(null); setActive(key); }} />;
+    function edit(row, value, text, problem) {
+        if (request.current) { return; }
+        const id = idOf(row);
+        if (!problem) {
+            latest.current = putIn(latest.current, row.app.app, row.setting.key, value);
+            setValues(latest.current);
+        }
+        setTexts(all => put(all, id, text));
+        setStates(all => put(all, id, problem ? {invalid: true, bad: true, text: problem} : null));
+        setMessage('');
+    }
+    function renderRow(row) {
+        const name = row.app.app;
+        const s = row.setting;
+        const id = idOf(row);
+        if (s.type === 'status') {
+            return <Row key={id} path={s.key} label={s.label} mods="np-status-row">{s.value}</Row>;
+        }
+        const value = values[name][s.key];
+        const range = s.type === 'int' ? limits(name, s, values[name]) : {lo: 0, hi: 0};
+        const changed = value !== saved[name][s.key];
+        function step(direction) {
+            const now = latest.current[name];
+            const bounds = limits(name, s, now);
+            edit(row, Math.max(bounds.lo, Math.min(bounds.hi, now[s.key] + direction * stepOf(s))));
+        }
+        function typed(text) {
+            const bounds = limits(name, s, latest.current[name]);
+            const parsed = parseInt10(text, bounds.lo, bounds.hi);
+            edit(row, parsed.value, text, parsed.error);
+        }
+        return <SettingRow key={id} app={name} setting={s} value={value}
+            text={texts[id] !== undefined ? texts[id] : String(value)} lo={range.lo} hi={range.hi}
+            state={states[id]} changed={changed} onPick={() => setPicker(id)}
+            onSet={choice => edit(row, choice)} onStep={step}
+            onFlip={() => edit(row, !latest.current[name][s.key])} onText={typed} />;
+    }
 
-    let status = loading ? 'Reading the settings...' : error ? error : plural(apps.length, 'app');
+    // One POST per changed key. Checkpoint each acknowledgement, so a failed
+    // batch can be retried without replaying successful writes or restarts.
+    function apply() {
+        if (request.current || invalid.length || !pending.length) { return; }
+        setLeave(null);
+        setError('');
+        setMessage('');
+        const next = leave;
+        function send(i) {
+            const change = pending[i];
+            const id = change.app + '/' + change.key;
+            setProgress('Saving ' + (i + 1) + ' of ' + pending.length + '...');
+            request.current = bridge.request('POST', 'settings.json', change, (problem, reply) => {
+                request.current = null;
+                if (problem || !reply || reply.value !== change.value) {
+                    const text = 'Not saved: ' + (problem ? problem.message : 'Unexpected response');
+                    setStates(all => put(all, id, {bad: true, text}));
+                    setError(id + ' · ' + text);
+                    setProgress('');
+                    return;
+                }
+                setSaved(all => putIn(all, change.app, change.key, change.value));
+                setStates(all => put(all, id, {text: appliedText(reply.applied)}));
+                if (i + 1 < pending.length) { send(i + 1); return; }
+                setProgress('');
+                setTexts({});
+                if (next) { navigate(next); }
+                setMessage('Changes saved');
+            });
+        }
+        send(0);
+    }
+
+    const title = leave ? 'Unsaved changes' : open ? open.setting.label : current ? current.title : 'NAC Toolbox';
+    const side = current && current.apps && current.apps.length && !leave && !open && !busy ?
+        <Preview item={current} values={values} /> : null;
+    const context = current && current.apps && current.apps.length ?
+        (current.platform ? summary(current, values) : current.title === current.apps[0].title ?
+            appSummary(current.apps[0]) : current.apps[0].title) : plural(apps.length, 'app');
+    const status = progress || (loading ? 'Reading the settings...' : error ||
+        (invalid.length ? 'Check the highlighted value before applying' : pending.length ?
+            plural(pending.length, 'unsaved change') : message || context));
     let body;
-    if (error && !loaded) {
+    if (busy) {
+        body = <div className="np-empty">{status}</div>;
+    } else if (!loaded) {
         body = <Notice title="The settings can't be read">
             {error}. If the App service on the NAC is older than this page, update it (USB stick or the manager).
             <div className="np-btns"><Button primary onClick={load}>Try again</Button></div></Notice>;
-    } else if (!loaded) {
-        body = <div className="np-empty">Reading the settings...</div>;
-    } else if (!wide && !active) {
-        body = nav;
-    } else if (active === LOG) {
-        body = <Logs bridge={bridge} log={loaded.log} logging={(values.aanav || {}).LOG} />;
-    } else if (current) {
-        body = <AppDetail app={current} values={values[current.app] || {}} texts={texts} states={states}
-            picker={picker} onPick={setPicker} onSet={set} onStep={step} onFlip={flip} onTyped={typed} />;
+    } else if (leave) {
+        body = <Notice title={invalid.length ? 'Fix the invalid value or discard your edits.' : 'Apply changes before leaving?'}>
+            <div className="np-btns">
+                <Button onClick={() => setLeave(null)}>Stay</Button>
+                <Button onClick={() => { reset(saved); setError(''); navigate(leave); }}>Discard</Button>
+                <Button primary disabled={!!invalid.length} onClick={apply}>Apply</Button>
+            </div></Notice>;
+    } else if (open) {
+        const s = open.setting;
+        body = <Options choices={s.choices.map(c => ({value: c, label: c}))} value={values[open.app.app][s.key]}
+            onPick={choice => { setPicker(null); edit(open, choice); }} />;
+    } else if (!current) {
+        body = <Home items={tiles} values={values} showStatus={showStatus} open={enter} />;
+    } else if (key === '#settings') {
+        body = <Settings apps={apps} showStatus={showStatus} toggle={() => setShowStatus(v => !v)} open={installed} />;
+    } else if (key === '#log') {
+        body = <Logs bridge={bridge} log={loaded.log} logging={(values.aanav || {}).LOG}
+            choices={drives} setChoices={setDrives} />;
     } else {
-        body = <div className="np-empty">Choose an app.</div>;
+        const items = links.map(item => ({
+            key: item.key, title: item.title,
+            summary: key === '#more' || item.key === '#log' ? summary(item, values) : item.rows.some(row => invalid.indexOf(idOf(row)) >= 0) ?
+                'Check the highlighted value' : plural(item.rows.length, 'setting')
+        }));
+        const primary = current.platform || key === 'aanav' || key === 'topswipe';
+        body = <div className={primary ? 'np-primary' : ''}>
+            {current.apps.map(app => app.problem ?
+                <Notice key={app.app} title="The settings description can't be read">{app.problem}</Notice> :
+                key !== 'usbupdate' && (!app.settings || !app.settings.length) ? <div key={app.app} className="np-empty">
+                    {app.title}: This app has no settings to change here.</div> : null)}
+            {rows.map(renderRow)}
+            {items.length ? <Nav items={items} label="More settings" onOpen={enter} /> : null}
+        </div>;
     }
-    const title = !wide && active ? (active === LOG ? 'Logs' : current ? current.title : 'NAC') : 'NAC apps';
-    return <Frame root={root} wide={wide} mods="np" label="NAC apps and settings" title={title} status={status}
-        kind={error ? 'error' : ''} statusId="np-status" onBack={back} nav={nav} resetKey={active + '|' + picker}
-        actions={<RefreshButton disabled={loading} onClick={load} />}>{body}</Frame>;
+    const actions = leave || busy || open || drives ? null : dirty ?
+        <Button primary disabled={!!invalid.length} onClick={apply}>Apply</Button> :
+        <span><RefreshButton onClick={load} /><Button onClick={() => current ? go([]) : enter('#settings')}>
+            <Icon name={current ? 'home' : 'settings'} />{current ? 'Home' : 'Settings'}</Button></span>;
+    return <Frame wide={!!side} mods="np" label="NAC apps and settings" title={title} status={status}
+        kind={error || invalid.length ? 'error' : ''} statusId="np-status" onBack={back} backDisabled={!!progress}
+        nav={side} resetKey={key + '|' + picker + '|' + !!leave + '|' + !!drives} actions={actions}>{body}</Frame>;
 }
 
-function AppDetail({app, values, texts, states, picker, onPick, onSet, onStep, onFlip, onTyped}) {
-    const editable = app.settings && app.settings.some(setting => setting.type !== 'status');
-    const head = <div className="np-head">{versionText(app.version)}
-        {app.running === true ? ' · running' : app.running === false ? ' · not running' : ''}
-        {editable ? (app.apply === 'reload' ? ' · changes are used at once' :
-            app.apply === 'restart' ? ' · changes may restart the app' : ' · changes are used from the next start') : ''}
-        {!editable && app.settings && app.settings.length ? ' · read-only' : ''}</div>;
-    if (app.problem) {
-        return <div>{head}<Notice title="The settings description can't be read">{app.problem}</Notice></div>;
-    }
-    if (!app.settings) { return <div>{head}<div className="np-empty">This app has no settings to change here.</div></div>; }
-    const open = picker && app.settings.filter(s => s.key === picker && s.type === 'enum')[0];
-    if (open) {
-        return <div>{head}<div className="np-pick-title">{open.label}</div>
-            <Options choices={open.choices.map(c => ({value: c, label: c}))} value={values[open.key]}
-                onPick={choice => { onPick(null); onSet(app.app, open, choice, 0); }} /></div>;
-    }
-    const zone = zoneOf(app.app, values);
-    return <div>{head}{zone ? <ZoneDrawing zone={zone} /> : null}{app.settings.map(setting => {
-        if (setting.type === 'status') {
-            return <Row key={setting.key} path={setting.key} label={setting.label}>{setting.value}</Row>;
-        }
-        const id = app.app + '/' + setting.key;
-        const value = values[setting.key];
-        const range = setting.type === 'int' ? limits(app.app, setting, values) : {lo: 0, hi: 0};
-        const text = texts[id] !== undefined ? texts[id] : String(value);
-        return <SettingRow key={setting.key} app={app.app} setting={setting} value={value} text={text}
-            lo={range.lo} hi={range.hi} state={states[id]} onPick={onPick}
-            onSet={(v, delay) => onSet(app.app, setting, v, delay)}
-            onStep={direction => onStep(app.app, setting, direction, range.lo, range.hi)}
-            onFlip={() => onFlip(app.app, setting)}
-            onText={t => onTyped(app.app, setting, t, range.lo, range.hi)} />;
-    })}</div>;
-}
-
-// Prefer an app with editable settings.
-function firstApp(apps) {
-    const withSettings = apps.filter(app => app.settings && app.settings.some(setting => setting.type !== 'status'))[0];
-    return (withSettings || apps[0]).app;
-}
-
+function idOf(row) { return row.app.app + '/' + row.setting.key; }
 function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }

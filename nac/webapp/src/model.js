@@ -1,12 +1,8 @@
 // The NAC page's logic, without components: reading nac-appserver's settings.json reply,
-// the controls' limits and texts, and saving changes (POST settings.json) one at a time
-// per setting. The reply format is in nac/apps/appserver/src/settings.h.
+// the controls' limits and texts, and the order of writes to settings.json.
 
 // The settings.json API this page was written for (nacpage.json and settings.json "api").
 export const API = 1;
-// How long an int waits after the last step before it is saved, so a run of taps on
-// + or - reloads the app once rather than once per tap.
-export const INT_DELAY = 800;
 
 const isInt = value => typeof value === 'number' && value % 1 === 0;
 
@@ -165,52 +161,25 @@ export function valuesOf(app) {
     return out;
 }
 
-// Saves changes with POST settings.json, at most one request per setting at a time: a newer
-// value waits for the one being sent, and only the newest is sent after it. `request` is the
-// socket bridge's (method, path, data, done) => cancel. done(id, error, reply) reports each
-// answered request; `timers` defaults to the window's.
-export function createSaver(request, done, timers) {
-    const clock = timers || {set: (f, ms) => setTimeout(f, ms), clear: id => clearTimeout(id)};
-    const jobs = {};
-    let disposed = false;
-    function send(id) {
-        const job = jobs[id];
-        if (disposed || !job || job.cancel || job.wanted === undefined) { return; }
-        const value = job.wanted;
-        job.wanted = undefined;
-        job.cancel = request('POST', 'settings.json', {app: job.app, key: job.key, value}, (error, reply) => {
-            job.cancel = null;
-            if (disposed) { return; }
-            done(id, error, reply);
-            if (job.wanted !== undefined && !job.timer) { send(id); }
-        });
-    }
-    return {
-        save(app, key, value, delay) {
-            const id = app + '/' + key;
-            const job = jobs[id] || (jobs[id] = {app, key, cancel: null, timer: null});
-            job.wanted = value;
-            if (job.timer) { clock.clear(job.timer); job.timer = null; }
-            if (delay) {
-                job.timer = clock.set(() => { job.timer = null; send(id); }, delay);
-            } else {
-                send(id);
-            }
-            return id;
-        },
-        pending(id) {
-            const job = jobs[id];
-            return !!job && (!!job.cancel || !!job.timer || job.wanted !== undefined);
-        },
-        dispose() {
-            disposed = true;
-            Object.keys(jobs).forEach(id => {
-                const job = jobs[id];
-                if (job.timer) { clock.clear(job.timer); }
-                if (job.cancel) { job.cancel(); }
-            });
+// API 1 writes one key at a time. Expand a swipe range before shrinking it, so
+// even moving the entire area past its previous edge never sends a crossed pair.
+export function changes(apps, saved, draft) {
+    const list = [];
+    apps.forEach(app => {
+        const name = app.app;
+        const before = saved[name];
+        const after = draft[name];
+        const pairs = PAIRS[name] || [];
+        const changed = (app.settings || []).filter(s => s.type !== 'status' && before[s.key] !== after[s.key]);
+        function expands(s) {
+            return pairs.some(pair => (s.key === pair[0] && after[s.key] < before[s.key]) ||
+                (s.key === pair[1] && after[s.key] > before[s.key]));
         }
-    };
+        changed.filter(expands).concat(changed.filter(s => !expands(s))).forEach(s => {
+            list.push({app: name, key: s.key, value: after[s.key]});
+        });
+    });
+    return list;
 }
 
 // The logs.json data: {drives, copy}, or null when it isn't this service's reply.

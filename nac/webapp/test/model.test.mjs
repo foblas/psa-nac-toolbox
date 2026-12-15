@@ -1,7 +1,8 @@
+import {catalog, summary} from '../src/catalog.js';
 // Unit tests for the page's logic (src/model.js).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {readSettings, limits, parseInt10, stepOf, rangeText, appSummary, appliedText, createSaver, readPalette, API,
+import {readSettings, limits, parseInt10, stepOf, rangeText, appSummary, appliedText, changes, readPalette, API,
     zoneOf} from '../src/model.js';
 
 const SWIPE = {app: 'topswipe', version: '3', running: true, title: 'Swipe volume', file: 'etc/topswipe.conf',
@@ -71,41 +72,29 @@ test('Typed numbers and steps', () => {
     assert.deepEqual(restart.apps.map(a => a.apply), ['restart', 'next start']);
 });
 
-function fakeTimers() {
-    let next = 1;
-    const due = {};
-    return {
-        set(f, ms) { due[next] = f; return next++; },
-        clear(id) { delete due[id]; },
-        run() { Object.keys(due).forEach(id => { const f = due[id]; delete due[id]; f(); }); }
-    };
-}
+test('Apply expands the swipe area first in either direction and skips status and unchanged keys', () => {
+    const app = {app: 'topswipe', settings: ['ZONE_X0', 'ZONE_X1', 'ZONE_Y0', 'ZONE_Y1', 'STEP_PX']
+        .map(key => ({key, type: 'int'})).concat({key: 'MODE', type: 'status'})};
+    const a = {topswipe: {ZONE_X0: 0, ZONE_X1: 20, ZONE_Y0: 0, ZONE_Y1: 20, STEP_PX: 5, MODE: 'a'}};
+    const b = {topswipe: {ZONE_X0: 40, ZONE_X1: 60, ZONE_Y0: 40, ZONE_Y1: 60, STEP_PX: 5, MODE: 'b'}};
+    assert.deepEqual(changes([app], a, b).map(d => d.key), ['ZONE_X1', 'ZONE_Y1', 'ZONE_X0', 'ZONE_Y0']);
+    assert.deepEqual(changes([app], b, a).map(d => d.key), ['ZONE_X0', 'ZONE_Y0', 'ZONE_X1', 'ZONE_Y1']);
+});
 
-test('The saver sends one request per setting at a time, and only the newest value after it', () => {
-    const sent = [];
-    const answered = [];
-    const request = (method, path, data, done) => { sent.push({method, path, data, done}); return () => sent.push('cancel'); };
-    const timers = fakeTimers();
-    const saver = createSaver(request, (id, error, reply) => answered.push([id, error, reply]), timers);
-    saver.save('topswipe', 'STEP_PX', 85, 800);
-    saver.save('topswipe', 'STEP_PX', 90, 800);
-    assert.equal(sent.length, 0);
-    timers.run();
-    assert.deepEqual(sent.map(r => r.data), [{app: 'topswipe', key: 'STEP_PX', value: 90}]);
-    assert.equal(sent[0].method, 'POST');
-    assert.equal(sent[0].path, 'settings.json');
-    saver.save('topswipe', 'STEP_PX', 95, 0);       // while 90 is being sent
-    saver.save('topswipe', 'STEP_PX', 100, 0);
-    saver.save('topswipe', 'ENABLED', false, 0);   // another setting goes at once
-    assert.equal(sent.length, 2);
-    assert.ok(saver.pending('topswipe/STEP_PX'));
-    sent[0].done(null, {value: 90, applied: 'reloaded'});
-    assert.deepEqual(sent.map(r => r.data.value), [90, false, 100]);
-    sent[2].done(null, {value: 100, applied: 'reloaded'});
-    assert.ok(!saver.pending('topswipe/STEP_PX'));
-    assert.deepEqual(answered.map(a => a[0]), ['topswipe/STEP_PX', 'topswipe/STEP_PX']);
-    saver.dispose();                               // ENABLED still open: cancelled
-    assert.equal(sent[sent.length - 1], 'cancel');
+test('Home groups installed platform apps, preserves unknown settings and overflows after six tiles', () => {
+    const app = (app, ...keys) => ({app, title: app, settings: keys.map(key => ({key}))});
+    const wifi = app('aawifi', 'WIRELESS', 'RESCUE');
+    const display = app('aafs', 'FULLSCREEN', 'NEW_OPTION');
+    const apps = [display, app('future'), app('usbupdate'), app('aanav'), app('appserver'), wifi, app('topswipe')];
+    const tiles = catalog(apps);
+    assert.deepEqual(tiles.map(t => t.key), ['#android', 'aanav', 'topswipe', 'usbupdate', '#log', '#more']);
+    assert.deepEqual(tiles[5].links.map(t => t.key), ['appserver', 'future']);
+    assert.deepEqual(tiles[0].rows.map(r => r.app), [wifi, display]);
+    assert.deepEqual(tiles[0].links[0].rows.map(r => r.setting.key), ['RESCUE', 'NEW_OPTION']);
+    assert.equal(summary(tiles[0], {aawifi: {WIRELESS: true}, aafs: {FULLSCREEN: false}}), 'Wireless on · Standard');
+    assert.equal(catalog([display])[0].rows[0].app, display);
+    assert.equal(catalog([wifi])[0].rows[0].app, wifi);
+    assert.deepEqual(catalog([]).map(t => t.key), ['#log']);
 });
 
 test('A posted palette must be five hex colours', () => {
