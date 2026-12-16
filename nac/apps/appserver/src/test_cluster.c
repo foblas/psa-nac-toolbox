@@ -350,7 +350,27 @@ int main(void)
     strcpy(ln_nav.lanes, "4*,1");
     cluster_state_from(&ln_nav, &st);
     CHECK(st.lane_count == 2 && st.lanes[3] == 7, "the state carries the lanes");
-    CHECK(st.lane_crossroad == 2 && st.lane_picto == 0, "lanes: TomTom's CARREFOUR 2, a turn no fork picture");
+    CHECK(st.lane_crossroad == 5 && st.lane_picto == 0, "lanes: left of two ways is CARREFOUR 5, a turn no fork picture");
+    static const struct { const char *lanes; int event, side, crossroad; } pictures[] = {
+        {"4,4*,5", 4, 1, 5}, {"1,1,5*", 4, 2, 3}, {"4*+1,1", 4, 1, 5},  /* the car's log, 2026-12-16 */
+        {"1*,5", 14, 3, 4}, {"4,1*", 14, 3, 6}, {"4,1*,5", 14, 3, 7}, {"4,1,5*", 4, 2, 8}, {"4*,1,5", 4, 1, 9},
+        {"3*,1", 3, 2, 3}, {"8*,1", 6, 1, 5},
+        {"1,1,5*", 8, 2, 2}, {"4*,1", 8, 1, 1}, {"5,5*", 4, 2, 0}, {"4,1,5", 4, 2, 0}, {"", 4, 2, 0},
+    };
+    for (size_t i = 0; i < sizeof pictures / sizeof *pictures; i++) {
+        cluster_lanes(pictures[i].lanes, ln);
+        int got_picture = cluster_lane_crossroad(ln, pictures[i].event, pictures[i].side);
+        CHECK(got_picture == pictures[i].crossroad, "lanes %s, event %d: picture %d, not %d", pictures[i].lanes,
+              pictures[i].event, pictures[i].crossroad, got_picture);
+    }
+    {
+        struct nav_state same = ln_nav;
+        struct cluster_state s;
+        strcpy(same.lanes, "5,5*");
+        cluster_state_from(&same, &s);
+        CHECK(s.lane_count == 0 && s.lane_crossroad == 0 && s.lanes[3] == CLUSTER_LANE_NONE,
+              "lanes without a picture aren't shown: the pop-up keeps its arrow");
+    }
     CHECK(cluster_lane_picto(8, 2) == 1 && cluster_lane_picto(8, 1) == 2 && cluster_lane_picto(9, 2) == 3 &&
               cluster_lane_picto(4, 2) == 0 && cluster_lane_picto(8, 0) == 0,
           "PICTO_BIFURCATION: off-ramp right 1, left 2, fork 3, else 0");
@@ -372,8 +392,8 @@ int main(void)
     cluster_body(&st, CLUSTER_LANE, &body);
     hex(&body, got);
     {
-        /* 919 type 3, 920-927 lanes, 928 CARREFOUR 2, 929 0, 930-937 bar, 938 distance, 939 0, 940 FIN_CONSIGNE 1 */
-        unsigned char want_lane[22] = {3, 1, 1, 1, 7, 11, 1, 1, 1, 2, 0, 0, 0, 1, 1, 1, 1, 1, 1, 10, 0, 1};
+        /* 919 type 3, 920-927 lanes, 928 CARREFOUR 5, 929 0, 930-937 bar, 938 distance, 939 0, 940 FIN_CONSIGNE 1 */
+        unsigned char want_lane[22] = {3, 1, 1, 1, 7, 11, 1, 1, 1, 5, 0, 0, 0, 1, 1, 1, 1, 1, 1, 10, 0, 1};
         for (int i = 0; i < 22; i++) {
             char sig[40];
             sprintf(sig, "%02x%02x00000000000001000000%02x", (919 + i) & 0xff, (919 + i) >> 8, want_lane[i]);

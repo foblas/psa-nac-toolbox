@@ -39,7 +39,7 @@ HELP = {
     "TURN_IMAGE": "1 = also get the phone's own turn pictures (nac-appserver: navturn.json; next phone connect)",
     "LANES": "experiment: 1 = report Android Auto 1.6 so the phone may send lane guidance (next phone connect)",
     "LOG": "1 = log the directions, with the streets of the route, to /tmp/nac-aanav*.log and why the turn "
-           "pop-up opened and closed (at once, nothing restarts)",
+           "pop-up opened and closed, and the NAC's system log to /tmp/nac-syslog (at once, nothing restarts)",
     "CLUSTER": "1 = also show the turns on the car's displays (CAN 0x169, street name; nac-appserver)",
     "STREET_MAP": "1 = in street names for the displays, replace letters as the MAP lines say",
     "CLUSTER_OFFSET": "added to the displays' signal IDs from 900 up, per firmware: 0 for 42.x, 15 for 44.07",

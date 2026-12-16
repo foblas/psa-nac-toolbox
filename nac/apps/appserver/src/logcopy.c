@@ -5,7 +5,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,17 +14,20 @@
 #include <sys/statvfs.h>
 #include <sys/types.h>
 #include <sys/utsname.h>
-#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "child.h"
+#include "dltlog.h"
 #include "logcopy.h"
 #include "settings.h"
 
 #define LOGS_API 1
 #define MAX_DRIVES 8
-#define MAX_LOGS 128
-#define MARGIN (1024 * 1024)    /* bytes left free on the drive */
+#define MAX_LOGS 256
+#define MARGIN (8 * 1024 * 1024)    /* bytes left free on the drive, and for info.txt and system/ */
+#define CRASH_MAX (64LL * 1024 * 1024)   /* a larger crash file is left out */
+#define PROGRAM_S 30            /* for one program of system/ */
 #define LOCK_WAIT_S 20          /* for the USB updater to finish with a drive */
 #define FOLDER "nac-logs"
 
@@ -244,30 +246,16 @@ static int remount(const char *mount, const char *mode)
     char program[320], options[32];
     snprintf(program, sizeof program, "%s/bin/mount", fs_root);
     snprintf(options, sizeof options, "remount,%s", mode);
-    pid_t pid = fork();
-    if (pid == 0) {
-        int null = open("/dev/null", O_RDWR);
-        if (null >= 0) {
-            dup2(null, 0);
-            dup2(null, 1);
-            dup2(null, 2);
-        }
-        for (int fd = 3; fd < 1024; fd++)
-            close(fd);
-        execl(program, "mount", "-o", options, mount, (char *)NULL);
-        _exit(127);
-    }
-    int status = -1;
-    if (pid < 0)
-        return -1;
-    while (waitpid(pid, &status, 0) < 0)
-        if (errno != EINTR)
-            return -1;
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+    char *const argv[] = { "mount", "-o", options, (char *)mount, NULL };
+    /* read-only writes out what is left first, which can take long */
+    return child_run(program, argv, -1, 0, 300) == 0 ? 0 : -1;
 }
 
 static void add_log(struct logfile *logs, int *count, const char *from, const char *to)
 {
+    for (int i = 0; i < *count; i++)
+        if (!strcasecmp(logs[i].to, to))    /* FAT: the same file */
+            return;
     if (*count < MAX_LOGS && strlen(from) < sizeof logs->from && strlen(to) < sizeof logs->to) {
         strcpy(logs[*count].from, from);
         strcpy(logs[*count].to, to);
@@ -281,8 +269,10 @@ static int ends_with(const char *s, const char *end)
     return n >= k && !strcmp(s + n - k, end);
 }
 
-/* The logs in dir whose names start with prefix, as <folder><name> */
-static void add_folder(struct logfile *logs, int *count, const char *dir, const char *prefix, const char *folder)
+/* The files in dir whose names start with prefix and end with one of the two
+ * endings, as <folder><name> */
+static void add_files(struct logfile *logs, int *count, const char *dir, const char *prefix, const char *end,
+                      const char *end2, const char *folder)
 {
     DIR *d = opendir(dir);
     if (!d)
@@ -290,11 +280,42 @@ static void add_folder(struct logfile *logs, int *count, const char *dir, const 
     for (struct dirent *e; (e = readdir(d));) {
         char from[640], to[320];
         if (strncmp(e->d_name, prefix, strlen(prefix)) || !id_ok(e->d_name) ||
-            (!ends_with(e->d_name, ".log") && !ends_with(e->d_name, ".log.1")))
+            (!ends_with(e->d_name, end) && !ends_with(e->d_name, end2)))
             continue;
         snprintf(from, sizeof from, "%s/%s", dir, e->d_name);
         snprintf(to, sizeof to, "%s%s", folder, e->d_name);
         add_log(logs, count, from, to);
+    }
+    closedir(d);
+}
+
+static void add_folder(struct logfile *logs, int *count, const char *dir, const char *prefix, const char *folder)
+{
+    add_files(logs, count, dir, prefix, ".log", ".log.1", folder);
+}
+
+/* What the NAC keeps of crashed programs, all in one folder: a file in a
+ * folder of its own gets that folder's name in front */
+static void add_crashes(struct logfile *logs, int *count, const char *dir, const char *to, int depth)
+{
+    DIR *d = opendir(dir);
+    if (!d)
+        return;
+    for (struct dirent *e; (e = readdir(d));) {
+        char from[640], name[384];
+        struct stat st;
+        if (!id_ok(e->d_name))
+            continue;
+        snprintf(from, sizeof from, "%s/%s", dir, e->d_name);
+        snprintf(name, sizeof name, "%s%s", to, e->d_name);
+        if (lstat(from, &st) != 0)
+            continue;
+        if (S_ISREG(st.st_mode) && st.st_size <= CRASH_MAX) {
+            add_log(logs, count, from, name);
+        } else if (S_ISDIR(st.st_mode) && depth > 0 && strlen(name) < 100) {
+            strcat(name, "_");
+            add_crashes(logs, count, from, name, depth - 1);
+        }
     }
     closedir(d);
 }
@@ -311,6 +332,10 @@ static int find_logs(struct logfile *logs)
     add_log(logs, &count, path, "update.log");
     snprintf(path, sizeof path, "%s/var", settings_dir());
     add_folder(logs, &count, path, "", "");
+    snprintf(path, sizeof path, "%s" DLTLOG_DIR, fs_root);
+    add_files(logs, &count, path, "syslog-", ".dlt", ".dlt.gz", "syslog/");
+    snprintf(path, sizeof path, "%s/tmp/crash_reports", fs_root);
+    add_crashes(logs, &count, path, "crash/", 3);
     return count;
 }
 
@@ -447,6 +472,8 @@ static void put_info(FILE *out, const char *when)
     fprintf(out, "\"t\" in the Android Auto logs is in milliseconds; it was %lld when this was written.\n",
             (long long)mono.tv_sec * 1000 + mono.tv_nsec / 1000000);
 
+    fprintf(out, "The timestamps in syslog/ (DLT) and system/dmesg.txt are the same clock in seconds.\n");
+
     fprintf(out, "\nApps:\n");
     snprintf(path, sizeof path, "%s/apps", settings_dir());
     int n = scandir(path, &names, NULL, by_name);
@@ -514,6 +541,43 @@ static int write_info(const char *folder, const char *when)
     return result;
 }
 
+/* The NAC's state now: what its programs print, as system/<name>.txt. One that
+ * is missing or fails is left out. */
+static int write_system(const char *folder)
+{
+    static const struct { const char *program, *name; char *const argv[7]; } list[] = {
+        { "/bin/dmesg", "dmesg", { "dmesg", NULL } },
+        { "/usr/bin/journalctl", "journal", { "journalctl", "-b", "--no-pager", NULL } },
+        { "/usr/bin/systemctl", "units", { "systemctl", "--no-pager", "--full", "--all", "list-units", NULL } },
+        { "/bin/ps", "ps", { "ps", "w", NULL } },
+        { "/usr/bin/top", "top", { "top", "-b", "-n", "1", NULL } },
+        { "/usr/bin/lsusb", "lsusb", { "lsusb", NULL } },
+        { "/bin/netstat", "netstat", { "netstat", "-tunp", NULL } },
+        { "/bin/df", "df", { "df", NULL } },
+    };
+    for (size_t i = 0; i < sizeof list / sizeof *list; i++) {
+        char program[320], name[64], path[640];
+        struct stat st;
+        snprintf(program, sizeof program, "%s%s", fs_root, list[i].program);
+        if (access(program, X_OK) != 0)
+            continue;
+        snprintf(name, sizeof name, "system/%s.txt", list[i].name);
+        snprintf(path, sizeof path, "%s/%s", folder, name);
+        int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+        if (fd < 0)
+            return fail("Can't write %s: %s", name, strerror(errno));
+        child_run(program, list[i].argv, fd, 0, PROGRAM_S);
+        unsigned long long size = fstat(fd, &st) == 0 ? (unsigned long long)st.st_size : 0;
+        if (close_written(fd, name) < 0)
+            return -1;
+        if (size)
+            count_file(size);
+        else
+            unlink(path);
+    }
+    return 0;
+}
+
 /* Makes nac-logs/<date>_<time> on the drive; its full path in folder */
 static int make_folder(const struct drive *d, const char *stamp, char *folder, size_t size)
 {
@@ -525,10 +589,13 @@ static int make_folder(const struct drive *d, const char *stamp, char *folder, s
         snprintf(name, sizeof name, i > 1 ? FOLDER "/%s-%d" : FOLDER "/%s", stamp, i);
         snprintf(folder, size, "%s/%s", d->mount, name);
         if (mkdir(folder, 0755) == 0) {
-            char startup[640];
-            snprintf(startup, sizeof startup, "%s/startup", folder);
-            if (mkdir(startup, 0755) != 0)
-                break;
+            static const char *const subs[] = { "startup", "syslog", "system", "crash" };
+            for (size_t k = 0; k < sizeof subs / sizeof *subs; k++) {
+                char sub[640];
+                snprintf(sub, sizeof sub, "%s/%s", folder, subs[k]);
+                if (mkdir(sub, 0755) != 0)
+                    return fail("Can't make a folder on the drive: %s", strerror(errno));
+            }
             pthread_mutex_lock(&lock);
             strcpy(copy.folder, name);
             pthread_mutex_unlock(&lock);
@@ -557,7 +624,7 @@ static int copy_to(const struct drive *d, const struct logfile *logs, int count)
     localtime_r(&now, &tm);
     strftime(stamp, sizeof stamp, "%Y-%m-%d_%H-%M-%S", &tm);
     strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &tm);
-    if (make_folder(d, stamp, folder, sizeof folder) < 0 || write_info(folder, when) < 0)
+    if (make_folder(d, stamp, folder, sizeof folder) < 0 || write_info(folder, when) < 0 || write_system(folder) < 0)
         return -1;
     for (int i = 0; i < count; i++)
         if (copy_log(&logs[i], folder) < 0)
@@ -598,7 +665,9 @@ static void run_copy(const char *id)
     } else if (d.read_only && remount(d.mount, "rw") < 0) {
         fail("The drive can't be written to");
     } else {
+        dltlog_hold();
         copy_to(&d, logs, find_logs(logs));
+        dltlog_release();
         sync();
         /* read-only again: only then is it safe to pull it out */
         if (d.read_only && remount(d.mount, "ro") < 0)

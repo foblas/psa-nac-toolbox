@@ -113,6 +113,7 @@
 #include "nav.h"
 #include "media.h"
 #include "settings.h"
+#include "dltlog.h"
 #include "logcopy.h"
 #include "cluster.h"
 #include "elm327_api.h"
@@ -1492,7 +1493,7 @@ static void on_refresh(int sig) { (void)sig; refresh_requested = 1; }
 
 int main(int argc, char **argv)
 {
-    const char *address = DEFAULT_ADDRESS, *pidfile = DEFAULT_PIDFILE;
+    const char *address = DEFAULT_ADDRESS, *pidfile = DEFAULT_PIDFILE, *root = "";
     int port = DEFAULT_PORT, opt, once = 0;
     while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:A:T:K:y:E:D:C:L:MncovV")) != -1) {
         switch (opt) {
@@ -1518,7 +1519,7 @@ int main(int argc, char **argv)
             break;
         case 'D': psa_port = atoi(optarg); break;
         case 'C': settings_root(optarg); break;
-        case 'L': logcopy_root(optarg); break;
+        case 'L': root = optarg; logcopy_root(optarg); break;
         case 'c': once = 1; break;
         case 'o': any_origin = 1; break;
         case 'v': verbose = 1; break;
@@ -1592,6 +1593,7 @@ int main(int argc, char **argv)
         media_start();
     if (nav_socket && *nav_socket)
         cluster_start(cluster_conf, cluster_sink);
+    dltlog_start(cluster_conf, root);
     say("nac-appserver %s on %s:%d, www %s", VERSION, address, port, www);
     if (psa_port) {
         say("ELM327 for PC tools on ws://<NAC>:%d/ws", psa_port);
@@ -1652,6 +1654,7 @@ int main(int argc, char **argv)
     /* Let a started bench write finish its restoration when the SSH launcher exits. */
     pthread_mutex_lock(&elm327_write_lock);
     pthread_mutex_unlock(&elm327_write_lock);
+    dltlog_stop();
     unlink(pidfile);
     return 0;
 }

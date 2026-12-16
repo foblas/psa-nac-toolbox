@@ -86,11 +86,12 @@ export default function Logs({bridge, log, logging, choices, setChoices}) {
     return <div>
         <div className="np-note"><div className="np-note-title">Copy the logs to a USB drive</div>
             <div>Most logs are lost when the NAC restarts, so copy them before that.</div>
-            {logging === true ? <div data-testid="np-logging">Android Auto's directions are being logged, with the
-                streets of your routes. Keep that in mind before you share the files.</div> : null}
-            {logging === false ? <div data-testid="np-logging">Android Auto's directions aren't being logged. To
-                record them, switch on logging in Navigation under Advanced before you drive. Directions logged earlier
-                are kept until the NAC restarts.</div> : null}
+            {logging === true ? <div data-testid="np-logging">Android Auto's directions and the NAC's system log are being
+                recorded, with the streets of your routes and names of phones and networks. Keep that in mind
+                before you share the files.</div> : null}
+            {logging === false ? <div data-testid="np-logging">Android Auto's directions and the NAC's system log
+                aren't being recorded. To record them, switch on logging in Navigation under Advanced before you
+                drive. What was recorded earlier is kept until the NAC restarts.</div> : null}
             <div className="np-btns"><Button primary disabled={busy || copying} onClick={tap}>Copy logs to USB</Button></div>
             {shown ? <div className={'np-copy' + (shown.bad ? ' st-bad' : '')} role="status"
                 data-testid="np-copy">{shown.text}</div> : null}

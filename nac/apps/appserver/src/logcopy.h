@@ -17,6 +17,9 @@
  *                    settings (the values of PINs, keys and passwords left out)
  *   nac-*.log        from /tmp, the older half of a rotated one as *.log.1
  *   startup/         the logs in /tmp/nac-custom, the start.d scripts' output
+ *   syslog/          the NAC's system log, if logging was on (dltlog.h)
+ *   system/          what dmesg, journalctl, ps, ... print now
+ *   crash/           the NAC's own crash reports
  *   update.log, aawifi-events.log   from the custom folder
  *
  * The NAC mounts drives read-only: the copy remounts the drive read-write and

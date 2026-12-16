@@ -55,6 +55,11 @@ static int g_sig_offset = 0;
 #define PREVIEW_METERS 1000
 #define APPROACH_METERS 400
 #define PREVIEW_MS 4000u
+/* The open pop-up is sent again after this long without a change. Nothing else
+ * repeats 0x229, and above 100 m the distance codes are 50 m apart: in the car,
+ * in slow traffic, the pop-up came and went (ANDROID_AUTO.md, "The pop-up needs
+ * repeating") */
+#define POPUP_REPEAT_MS 1000u
 
 /* Android Auto's turn events (NavigationNextTurnEvent) and sides */
 enum { AA_LEFT = 1, AA_RIGHT = 2 };
@@ -196,6 +201,28 @@ int cluster_lanes(const char *lanes, unsigned char out[CLUSTER_LANES])
     return shown;
 }
 
+int cluster_lane_crossroad(const unsigned char lanes[CLUSTER_LANES], int event, int side)
+{
+    enum { LEFT = 1, RIGHT = 2, STRAIGHT = 4 };
+    /* LANE_GUID 6-15 (lane_code()) -> direction; 6-10 are lanes to take */
+    static const unsigned char way[16] = {[6] = STRAIGHT, [7] = LEFT, [8] = RIGHT, [9] = RIGHT, [10] = LEFT,
+                                          [11] = STRAIGHT, [12] = LEFT, [13] = RIGHT, [14] = LEFT, [15] = RIGHT};
+    int ways = 0, follow = 0;
+    for (int i = 0; i < CLUSTER_LANES; i++) {
+        int w = way[lanes[i] & 15];
+        ways |= w;
+        if (w && lanes[i] <= 10)
+            follow = w;
+    }
+    if (event == 8 && (side == AA_LEFT || side == AA_RIGHT))  /* off-ramp */
+        return side == AA_LEFT ? 1 : 2;
+    if (!follow || ways == follow)
+        return 0;
+    if (ways == (LEFT | RIGHT | STRAIGHT))
+        return follow == LEFT ? 9 : follow == RIGHT ? 8 : 7;
+    return follow == LEFT ? 5 : follow == RIGHT ? 3 : ways & LEFT ? 6 : 4;
+}
+
 int cluster_lane_picto(int event, int side)
 {
     switch (event) {
@@ -215,9 +242,13 @@ void cluster_state_from(const struct nav_state *nav, struct cluster_state *out)
     memset(out->lanes, CLUSTER_LANE_NONE, sizeof out->lanes);
     if (nav->active) {
         out->lane_count = cluster_lanes(nav->lanes, out->lanes);
-        if (out->lane_count) {  /* as TomTom's junction view (car capture 2026-12-11) */
-            out->lane_crossroad = CLUSTER_LANE_CROSSROAD;
+        if (out->lane_count)
+            out->lane_crossroad = (unsigned char)cluster_lane_crossroad(out->lanes, nav->event, nav->side);
+        if (out->lane_crossroad) {
             out->lane_picto = (unsigned char)cluster_lane_picto(nav->event, nav->side);
+        } else {  /* no picture: the lanes would only take the pop-up's arrow away */
+            out->lane_count = 0;
+            memset(out->lanes, CLUSTER_LANE_NONE, sizeof out->lanes);
         }
         out->picto = cluster_picto(nav->event, nav->side);
         out->distance = cluster_distance_code(nav->meters);
@@ -970,7 +1001,7 @@ static void *sender_thread(void *arg)
     unsigned logged_zoom = 0;
     int logging = 0;
     int info_valid = 0, detail_valid = 0, lane_shown = 0, enabled = -1, failing = 0;
-    uint32_t retry_at = 0;
+    uint32_t retry_at = 0, popup_at = 0;
     struct stat seen = {0};
     for (;;) {
         /* faster while the bar counts down: at 50 km/h a segment is 0.45 s */
@@ -1026,7 +1057,9 @@ static void *sender_thread(void *arg)
         int want_lane = CLUSTER_SEND_LANES && want.zoom && want.lane_count > 0;
         want.lane_takeover = (unsigned char)want_lane;
         int lane = want_lane ? !lane_shown || memcmp(want.lanes, last_lane.lanes, sizeof want.lanes) ||
-                                   want.distance != last_lane.distance || want.bar != last_lane.bar
+                                   want.distance != last_lane.distance || want.bar != last_lane.bar ||
+                                   want.zoom != last_lane.zoom || want.lane_crossroad != last_lane.lane_crossroad ||
+                                   want.lane_picto != last_lane.lane_picto
                              : lane_shown;
 
         int info = !info_valid || want.active != last_info.active || want.picto != last_info.picto ||
@@ -1037,6 +1070,10 @@ static void *sender_thread(void *arg)
                                     want.picto != last_detail.picto || want.segment != last_detail.segment ||
                                     want.bar != last_detail.bar ||
                                     want.lane_takeover != last_detail.lane_takeover));
+        /* With lanes only their frame: it is the one that shows, and the zoom
+         * before it could take their place for a moment */
+        if (want.zoom && !detail && !lane && now - popup_at >= POPUP_REPEAT_MS)
+            *(want_lane ? &lane : &detail) = 1;
         if ((!info && !detail && !lane) || (failing && (int32_t)(now - retry_at) < 0))
             continue;
 
@@ -1069,6 +1106,7 @@ static void *sender_thread(void *arg)
             } else {
                 last_detail = want;
                 detail_valid = 1;
+                popup_at = now;
             }
         }
         if (lane && ok) {
@@ -1079,6 +1117,7 @@ static void *sender_thread(void *arg)
                     fprintf(stderr, "cluster: t=%u lanes %s\n", (unsigned)now, want_lane ? "shown" : "ended");
                 last_lane = want;
                 lane_shown = want_lane;
+                popup_at = now;
             }
         }
         if (!ok) {

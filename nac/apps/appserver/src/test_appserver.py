@@ -919,12 +919,23 @@ def test_navigation():
 
 # --- the turns on the car's displays (cluster.c), through the -y sink ------------
 
-def sink_calls(path):
+def sink_calls(path, repeats=False):
+    """The sender's calls; the open pop-up's repeats (the same frame again) only when asked for"""
     try:
         with open(path) as f:
-            return [dict(item.split(":", 1) for item in line.split()[1:]) for line in f if line.startswith("setSignals")]
+            calls = [dict(item.split(":", 1) for item in line.split()[1:]) for line in f if line.startswith("setSignals")]
     except FileNotFoundError:
         return []
+    if repeats:
+        return calls
+    out, popup = [], None
+    for call in calls:
+        if "946" in call or "919" in call:
+            if call == popup:
+                continue
+            popup = call
+        out.append(call)
+    return out
 
 
 def test_navturn():
@@ -1179,6 +1190,14 @@ def test_logcopy():
         put(custom, "etc/aanav.conf", "# comment\nLANES=1\n")
         put(custom, "etc/elm327.conf", "pin=4321\nwebsocket=8765\n")
         put(custom, "etc/aawifi.key", "hotspotkey\n")
+        put(root, "tmp/nac-syslog/syslog-0001.dlt.gz", "packed")
+        put(root, "tmp/nac-syslog/syslog-0002.dlt", "plain")
+        put(root, "tmp/nac-syslog/syslog-0001.dlt.gz.new", "unfinished")
+        put(root, "tmp/crash_reports/report.txt", "crashed\n")
+        put(root, "tmp/crash_reports/dlt-transfer/full/report.txt", "crashed too\n")
+        put(root, "bin/dmesg", "#!/bin/sh\necho usb 3-1: USB disconnect\n", 0o755)
+        put(root, "usr/bin/journalctl", "#!/bin/sh\necho \"journal $*\"\n", 0o755)
+        put(root, "bin/ps", "#!/bin/sh\nexit 1\n", 0o755)
 
         p, port = start(www, "-s", "", "-A", "", "-M", "-C", custom, "-L", root)
         try:
@@ -1213,11 +1232,15 @@ def test_logcopy():
             finished()
             result = get()["copy"]
             check(result["state"] == "done" and result["error"] == "" and result["drive"] == "1234-ABCD" and
-                  result["files"] == 6, f"copied: {result}")
+                  result["files"] == 12, f"copied: {result}")
             folder = os.path.join(media, "1234-ABCD", result["folder"])
             found = sorted(os.path.relpath(os.path.join(d, n), folder) for d, _, ns in os.walk(folder) for n in ns)
-            check(found == ["aawifi-events.log", "info.txt", "nac-aanav-raw.log", "nac-aanav-raw.log.1",
-                            "startup/60-appserver.log", "update.log"], f"the files: {found}")
+            check(found == ["aawifi-events.log", "crash/dlt-transfer_full_report.txt", "crash/report.txt", "info.txt",
+                            "nac-aanav-raw.log", "nac-aanav-raw.log.1", "startup/60-appserver.log",
+                            "syslog/syslog-0001.dlt.gz", "syslog/syslog-0002.dlt", "system/dmesg.txt",
+                            "system/journal.txt", "update.log"], f"the files: {found}")
+            check("USB disconnect" in read(folder, "system", "dmesg.txt") and
+                  read(folder, "system", "journal.txt") == "journal -b --no-pager\n", "what the programs print")
             check(read(folder, "nac-aanav-raw.log") == "raw\n" * 20000, "the log is whole")
             check(result["bytes"] == sum(os.path.getsize(os.path.join(folder, n)) for n in found), f"bytes: {result}")
             info = read(folder, "info.txt")
@@ -1253,6 +1276,91 @@ def test_logcopy():
         finally:
             p.terminate()
             p.wait(5)
+
+
+def test_dltlog():
+    """The system log is recorded while LOG=1, in files of a limited size, with the port open only then"""
+    with tempfile.TemporaryDirectory() as www:
+        root, conf = os.path.join(www, "root"), os.path.join(www, "aanav.conf")
+        logs = os.path.join(root, "tmp", "nac-syslog")
+        rules = os.path.join(root, "rules")
+        os.makedirs(os.path.join(root, "tmp"))
+
+        def program(rel, text):
+            path = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write("#!/bin/sh\n" + text)
+            os.chmod(path, 0o755)
+
+        def setting(text):
+            with open(conf, "w") as f:
+                f.write(text)
+
+        def listed():
+            return sorted(os.listdir(logs)) if os.path.isdir(logs) else []
+
+        def open_rules():
+            with open(rules) as f:
+                return sorted(f.read().splitlines())
+
+        # -w, then -C, -I or -D, then the rule; one rule a line
+        program("usr/sbin/iptables", f"""shift; what=$1; shift; rule="$*"; touch {rules}
+case $what in
+-C) grep -qxF -- "$rule" {rules} ;;
+-I) echo "$rule" >> {rules} ;;
+-D) grep -qxF -- "$rule" {rules} || exit 1
+    grep -vxF -- "$rule" {rules} > {rules}.new; mv {rules}.new {rules} ;;
+esac
+""")
+        program("usr/bin/dlt-receive", f"""[ "$1" = -o ] && [ "$3" = 127.0.0.1 ] || exit 1
+echo $$ >> {root}/pids
+while :; do head -c 5000 /dev/urandom >> "$2"; sleep 0.1; done
+""")
+        program("bin/gzip", 'exec gzip "$@"\n')
+        ports = ["INPUT -i lo -p tcp --dport 3490 -j ACCEPT", "OUTPUT -o lo -p tcp --sport 3490 -j ACCEPT"]
+        with open(rules, "w") as f:
+            f.write(ports[0] + "\n")  # left by a service that was killed
+        setting("LOG=0\n")
+        os.environ.update(NAC_DLT_SEGMENT="60000", NAC_DLT_TOTAL="600000")
+        p, port = start(www, "-s", "", "-A", "", "-M", "-L", root, "-K", conf)
+        try:
+            check(wait_for(lambda: open_rules() == []), "a port left open is closed")
+            time.sleep(2)
+            check(listed() == [], f"nothing recorded with LOG=0: {listed()}")
+
+            setting("LOG=1\n")
+            check(wait_for(lambda: len([n for n in listed() if n.endswith(".gz")]) >= 2, 30),
+                  f"full files are compressed: {listed()}")
+            check(open_rules() == ports, f"the port is open on lo only: {open_rules()}")
+            check(os.stat(logs).st_mode & 0o777 == 0o700, "only root can read the folder")
+            packed = os.path.join(logs, [n for n in listed() if n.endswith(".gz")][0])
+            check(subprocess.run(["gzip", "-t", packed]).returncode == 0, "a whole gzip file")
+            check(wait_for(lambda: listed() and not listed()[0].startswith("syslog-0001"), 40),
+                  f"the oldest goes: {listed()}")
+
+            with open(os.path.join(root, "pids")) as f:
+                last = int(f.read().split()[-1])
+            before = listed()[-1]
+            os.kill(last, 9)
+            check(wait_for(lambda: listed()[-1][:11] > before[:11], 25), "the receiver is started again")
+
+            setting("LOG=0\n")
+            check(wait_for(lambda: open_rules() == [], 10), "the port is closed with LOG=0")
+            check(wait_for(lambda: listed() and all(n.endswith(".gz") for n in listed()), 10),
+                  f"what was recorded stays: {listed()}")
+            kept = listed()
+            setting("LOG=1\n")
+            check(wait_for(lambda: open_rules() == ports and listed()[-1] > kept[-1], 10), "on again: goes on")
+        finally:
+            p.terminate()
+            p.wait(30)
+            for name in ("NAC_DLT_SEGMENT", "NAC_DLT_TOTAL"):
+                del os.environ[name]
+        check(open_rules() == [], f"the port is closed when the service ends: {open_rules()}")
+        with open(os.path.join(root, "pids")) as f:
+            pids = [int(v) for v in f.read().split()]
+        check(wait_for(lambda: not any(os.path.exists(f"/proc/{pid}") for pid in pids)), "no receiver is left")
 
 
 def test_appservice_settings():
@@ -1567,6 +1675,16 @@ def test_cluster_popup_sender():
             approach = (zooms() + [{}] * 3)[2]
             check(approach.get("947") == "01" and approach.get("948") == "10", f"approach zoom: {approach}")
 
+            # standing still: the phone's values stay the same, the pop-up is sent again every second
+            # (the car's MATT dropped it in slow traffic, 2026-12-16), and nothing else is
+            before, start_at = len(sink_calls(sink, repeats=True)), time.time()
+            while time.time() - start_at < 6.5:
+                guidance(400)
+                time.sleep(0.5)
+            again = sink_calls(sink, repeats=True)[before:]
+            check(4 <= len(again) <= 7 and all(call == approach for call in again),
+                  f"standing still: the same pop-up about once a second: {len(again)}")
+
             guidance(20)
             check(wait_for(lambda: len(zooms()) == 4), "approach distance updated")
             bar = (zooms() + [{}] * 4)[3]
@@ -1575,6 +1693,9 @@ def test_cluster_popup_sender():
             guidance(1500)
             check(wait_for(lambda: len(zooms()) == 5), "same-looking turn with a distance jump dismisses the zoom")
             check((zooms() + [{}] * 5)[4].get("947") == "00", "approach dismissal sent")
+            before = len(sink_calls(sink, repeats=True))
+            time.sleep(2.5)
+            check(not [c for c in sink_calls(sink, repeats=True)[before:] if "946" in c], "closed: not repeated")
         finally:
             p.terminate()
             p.wait(5)
@@ -1607,9 +1728,14 @@ def test_cluster_lane_sender():
             check([lane.get(str(920 + i)) for i in range(8)] == ["01", "01", "0b", "0b", "08", "0d", "01", "01"],
                   f"TomTom's four lanes: {lane}")
             check(lane.get("928") == "02" and lane.get("929") == "00" and lane.get("939") == "01" and
-                  lane.get("940") == "01", f"CARREFOUR 2, no junction view type, exit by right, ongoing: {lane}")
+                  lane.get("940") == "01", f"CARREFOUR 2 (exit right), no junction view type, exit by right, ongoing: {lane}")
             check(wait_for(lambda: any(call.get("92") == "3f" for call in sink_calls(sink))),
                   "0x169 without its arrow while the lanes show")
+            before = len(sink_calls(sink, repeats=True))
+            time.sleep(3.2)
+            again = sink_calls(sink, repeats=True)[before:]
+            check(len(again) >= 2 and all(call == lane for call in again),
+                  f"lanes: their frame alone is repeated: {again}")
         finally:
             p.terminate()
             p.wait(5)
@@ -1628,6 +1754,7 @@ test_navturn()
 test_media()
 test_settings()
 test_logcopy()
+test_dltlog()
 test_appservice_settings()
 test_settings_restart()
 test_nac_page()

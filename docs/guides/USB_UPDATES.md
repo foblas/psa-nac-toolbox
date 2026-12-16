@@ -158,12 +158,18 @@ copy them in the car, without a computer:
 The logs are in a new folder under `nac-logs` on the drive. Copy them before
 you switch the car off: most of them are lost when the NAC restarts.
 
-Android Auto's directions are only logged when you ask for it. To find a
-problem with the turns, switch on **Log the directions** under **Android Auto
-turns** on the same page, drive, then copy the logs. That log contains the
-streets of your routes, so think about that before you share it, and switch it
-off again afterwards. It works at once; Android Auto isn't interrupted. PINs, keys and passwords in the settings are left
-out.
+Android Auto's directions and the NAC's own system log are only recorded when
+you ask for it. To find a problem with the turns, or with Android Auto
+disconnecting, switch on logging in **Navigation** under **Advanced** on the
+same page, drive, then copy the logs. It works at once; Android Auto isn't
+interrupted. About the last two and a half hours are kept.
+
+Think before you share these files, and switch logging off again afterwards.
+They contain the streets of your routes, and the system log can contain much
+more, such as the names and addresses of phones and Wi-Fi networks. Each copy
+also has the NAC's kernel and service messages and its crash reports, even with
+logging off. In `info.txt`, PINs, keys and passwords in the apps' settings are
+left out; the other files are copied as they are.
 
 This needs an App service that has the **Logs** page.
 

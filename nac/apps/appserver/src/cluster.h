@@ -78,9 +78,17 @@ size_t cluster_street(const char *road, unsigned char *out);
 #ifndef CLUSTER_SEND_LANES
 #define CLUSTER_SEND_LANES 1
 #endif
-/* The lane message's CARREFOUR as TomTom sent it at a motorway exit (2; 3
- * earlier on the same route). Only a picture number, PSA's table gives none. */
-#define CLUSTER_LANE_CROSSROAD 2
+/* The lane message's CARREFOUR: the junction's picture, with the way to take.
+ * As NavigationApp picks it (CLaneGuidanceInfoEncoder::encode, 42.01), from
+ * the directions its lanes have and the one to follow; lanes: cluster_lanes()'s
+ * codes. An exit has its own picture whatever the lanes say. TomTom sent 3 and
+ * then 2 before a motorway exit on the right (car capture, 2026-12-11).
+ *   1 exit left, 2 exit right
+ *   two directions:   3 right, 4 straight on (or right), 5 left,
+ *                     6 straight on (or left)
+ *   three directions: 7 straight on, 8 right, 9 left
+ *   0 none: all lanes go the same way, or none is marked to take */
+int cluster_lane_crossroad(const unsigned char lanes[CLUSTER_LANES], int event, int side);
 
 /* PICTO_BIFURCATION (PSA: 1 exit by right, 2 exit by left, 3 junction) for
  * Android Auto's turn: off-ramp by its side, fork 3, else 0 (none). TomTom
@@ -108,7 +116,9 @@ struct cluster_state {
                      * segment 8 (straight on) plain, as TomTom draws a turn */
     int lane_count; /* the turn's lanes (Android Auto 1.6), 0 for none; sent as
                      * ID_EXPORT_NAV_LANE while the pop-up is open, with
-                     * CLUSTER_LANE_CROSSROAD, cluster_lane_picto() and the takeover */
+                     * cluster_lane_crossroad(), cluster_lane_picto() and the
+                     * takeover. 0 also when the lanes have no junction picture:
+                     * the pop-up then keeps its arrow */
     unsigned char lanes[CLUSTER_LANES];
     /* the lane message's CARREFOUR, JUNCTION_VIEW (NavigationApp's junction
      * type 0-9, its picture) and PICTO_BIFURCATION; 0 = none */

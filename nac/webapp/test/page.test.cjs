@@ -175,7 +175,7 @@ test('The Logs view says whether the directions are logged, following the switch
     const t = open(data);
     await go(t, '#log');
     await until(() => t.$('[data-testid="np-logging"]'), 'the Logs view');
-    assert.match(t.$('[data-testid="np-logging"]').textContent, /aren't being logged/);
+    assert.match(t.$('[data-testid="np-logging"]').textContent, /aren't being recorded/);
     await go(t, 'action', 'aanav', '#guidance');
     await until(() => t.row('LOG'), 'the switch');
     t.row('LOG').querySelector('[role="switch"]').click();
@@ -183,7 +183,7 @@ test('The Logs view says whether the directions are logged, following the switch
     await until(() => t.row('LOG') && /Saved/.test(t.row('LOG').textContent), 'LOG saved');
     await go(t, 'action', '#log');
     await until(() => t.$('[data-testid="np-logging"]'), 'the Logs view again');
-    assert.match(t.$('[data-testid="np-logging"]').textContent, /are being logged, with the\s+streets/);
+    assert.match(t.$('[data-testid="np-logging"]').textContent, /are being recorded, with the\s+streets/);
     t.stop();
     t.w.close();
 });

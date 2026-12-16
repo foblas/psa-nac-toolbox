@@ -595,7 +595,7 @@ lanes go out **only while the pop-up (ZOOM) is open and the step has lanes**,
 in a setSignals call of their own right after the zoom, again when the lanes,
 distance or bar change, and end with every lane 1, FIN_CONSIGNE 0 and the
 distance invalid when the pop-up closes. As TomTom's motorway exit (below):
-CARREFOUR 2, JUNCTION_VIEW 0, PICTO_BIFURCATION from the turn (PSA: 1 exit
+CARREFOUR from the lanes (table below; always 2 until 2026-12-16), JUNCTION_VIEW 0, PICTO_BIFURCATION from the turn (PSA: 1 exit
 by right, 2 exit by left, 3 junction; off-ramp by its side, fork 3, else 0),
 and while the lanes show 0x169 has no arrow and no distance and the zoom no
 bar (the "takeover"). The strings: NOM_SORTIE 16 zeros, PANNEAU empty.
@@ -694,6 +694,43 @@ code 4, PICTO_BIFURCATION 1, ongoing) and went with its end frame at
 owner saw. The sender sends the lanes again, with TomTom's values; whether
 the car's MATT draws them is the next test (in the car, or with its MATT on
 the bench).
+
+### CARREFOUR is the junction's picture (car log and firmware, 2026-12-16)
+
+In the car the MATT draws the lanes, but always with the way to the right
+(the owner). The log showed the phone's lanes were right (`4,4*,5` for a left
+turn, `1,1,5*` for a right one, `4*+1,1` for a left one). The sender had a
+fixed CARREFOUR 2, which is the motorway exit **on the right**.
+
+NavigationApp picks it in `CLaneGuidanceInfoEncoder::encode`
+(`libNavigationAppLogicLib.so` 42.01, `0x2fcfd02c`), from which of left,
+right and straight the lanes have (a U-turn counts as its side) and the way
+to follow; `showJunctionView` then overrides it for exits (maneuver 5 → 2,
+7 → 1):
+
+| CARREFOUR | Ways the lanes have | Way to follow |
+|---|---|---|
+| 0 | one, or nothing to follow | no picture |
+| 1 / 2 | an exit | left / right |
+| 3 | two | right |
+| 4 | straight and right | straight |
+| 5 | two | left |
+| 6 | straight and left | straight |
+| 7 / 8 / 9 | all three | straight / right / left |
+
+It fits the capture above: TomTom sent 3 before the right exit, then 2.
+nac-appserver does the same since then (`cluster_lane_crossroad`). With 0 it
+leaves the lanes out, so the pop-up keeps its arrow. Only 2 has been seen on
+the car's MATT so far.
+
+**The phone goes quiet while it reroutes** (same log). The phone's
+navigation status, 0x8003, was 3 (rerouting) right after its last turn, three
+times; no turns or distances followed until a new Android Auto session
+started 20-25 s later, or the log ended after 54 s. After 5 s without a turn
+nac-appserver clears the displays (`NAV_STALE_MS`). While guiding, also
+standing still for 20 s, the longest gap between turns was 2.3 s, so standing
+still doesn't clear them. Why the phone stayed in rerouting and why the
+sessions restarted isn't known.
 
 ## In nac-appserver: GET navigation.json
 
@@ -1003,7 +1040,8 @@ signals twice, while the bridge recorded the NAC's side of the bus:
 `appserver/cluster.c`. While Android Auto guides (`navigation.json`'s
 `active`), it gives SensorFramework the export signals, in its own peer
 connection (`dbus_open_peer` in `dbusmon/wire.c`), polling the turn state twice
-a second and sending only changes:
+a second and sending only changes (and the open pop-up every second, see
+"The pop-up needs repeating"):
 
 - **`0x169`** (90-99): ETAT_NAV 1, the pictogram from Android Auto's event and
   side (table above), DISTANCE_PRECONS from the metres (the nearest value of
@@ -1136,7 +1174,24 @@ times in slow traffic, 350-200 m before it (seen in the car, December 2026).
 streets in it): the hook logs turns, distances and the raw messages, and
 nac-appserver the pop-up's lines. Both read it from the file, the hook every
 3 s, so changing it restarts nothing. With it off, only the hook's status and
-focus notes are written.
+focus notes are written. It also records the NAC's system log ("Reading the
+logs (DLT)").
+
+#### The pop-up needs repeating (car log, 2026-12-16)
+
+In the car the pop-up, also the arrival flag, came and went at Csilla utca,
+Martinovics tér (about 250 m) and Gyöngyike óvoda. The log shows it open the
+whole time, with the phone's turn and distance coming every 1-2 s. But the
+sender sent the ZOOM only on a change, and above 100 m the distance codes are
+50 m apart: the bus was silent for 26 s at 106 m (Csilla utca, standing),
+5 s at 250 m (Martinovics tér) and 5-10 s per step before the óvoda. Nothing
+else repeats 0x229 (a transfer goes out once per call).
+
+So the car's MATT most likely drops a pop-up that isn't refreshed for a few
+seconds; the next distance step brought it back. That is an inference: its
+timeout wasn't measured, and the bench MATT, another unit, kept a pop-up.
+Since then the open pop-up is sent again every second without a change
+(`POPUP_REPEAT_MS`); with lanes, only the lane frame.
 
 A side note from the tests: the peer address `getSockAddress` hands out
 sometimes refuses the next connection ("auth: REJECTED EXTERNAL ...") and the
@@ -1402,7 +1457,12 @@ first part, within 46 characters: the sender's "Title - Artist".
 ## Reading the logs (DLT)
 
 The services log to `dlt-daemon` (TCP 3490), which keeps up to 10 MB while
-no client is connected, so the log since boot is there. The NAC's firewall
+no client is connected. **That is full 42 s after boot, and everything later
+is dropped** until a client connects (bench, 2026-12-16: connecting 40 minutes
+after boot gave the first 42 s, then only new messages). So a problem has to be
+recorded while it happens. The kernel's messages (`SYS`/`KMSG`) and the journal
+(`SYS`/`JOUR`) go through it too; `dmesg` and `journalctl` themselves reach back
+only 10-20 minutes. The NAC's firewall
 rejects port 3490 even on loopback (INPUT `--dport 3490` and OUTPUT
 `--sport 3490` REJECT rules come before the `lo` accepts), so open it on
 `lo` only for the read and close it again:
@@ -1414,6 +1474,28 @@ dlt-receive -a 127.0.0.1 > /tmp/dlt.txt & p=$!; sleep 25; kill $p
 iptables -w -D OUTPUT $RO; iptables -w -D INPUT $RI
 grep -a "\[CONN\]\[AAP\]" /tmp/dlt.txt
 ```
+
+**Recorded by nac-appserver:** with `LOG=1` in `etc/aanav.conf` it does this by
+itself (`nac/apps/appserver/src/dltlog.h`): `/tmp/nac-syslog/syslog-NNNN.dlt.gz`,
+16 MB each before compression, the newest 64 MB kept. On the idle bench the log
+grows 13-35 KB/s, and recording it takes about 1 % of one core. **Copy logs to
+USB** brings the files along, with what `dmesg`, `journalctl`, `ps` and others print at that
+moment and the NAC's crash reports. Read them with DLT Viewer (unpack first;
+`zcat` of several in order is one valid file). The timestamps are the uptime in
+seconds, the clock of `t` in the hook's logs.
+
+To find out why an Android Auto session ended, look for, around that time:
+
+| In the log | Means |
+|---|---|
+| `SYS`/`KMSG`: `USB disconnect`, resets, errors on the phone's port, before the end | cable, port or the phone's USB |
+| `No PingResponse within time received`, no USB message before it | the phone went silent |
+| `REMOTE_DISCONNECT`, `OnByeByeRequest` | the phone ended it |
+| `DISCONNECT_SESSION`, `onEndSession reason` | the NAC ended it |
+| a new pid of `conn_AndroidAutoProjection.out`, a crash report | the service crashed or was restarted |
+
+The strings are from the firmware's libraries; only the wireless sessions'
+`No PingResponse` and `onEndSession` have been seen in a log so far.
 
 The Android Auto service logs as app `AAP-` (context `409-`), its HMI logic as
 `AAPL`.
