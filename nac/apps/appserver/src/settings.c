@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "elm327_link.h"
+#include "speedlimit.h"
 #include "settings.h"
 
 #define MAX_SETTINGS 48
@@ -360,7 +361,7 @@ static int app_ok(const char *s) { return name_ok(s, 31, "_-") && s[0] != '-'; }
 /* ---- descriptions ------------------------------------------------------- */
 
 enum { T_BOOL, T_INT, T_ENUM };
-enum { A_NONE, A_HUP, A_RESTART };
+enum { A_NONE, A_HUP, A_RESTART, A_LIVE };
 
 struct setting {
     char key[32], def[24], label[128];
@@ -530,6 +531,8 @@ static int read_desc(const char *app, struct desc *d)
             } else if (!strcmp(l, "apply")) {
                 if (!strcmp(v, "none")) {
                     d->apply = A_NONE;
+                } else if (!strcmp(v, "live")) {
+                    d->apply = A_LIVE;
                 } else if (!strncmp(v, "hup ", 4) && trim(v + 4)[0] == '/' && path_ok(trim(v + 4))) {
                     d->apply = A_HUP;
                     strcpy(d->pidfile, trim(v + 4));
@@ -537,7 +540,7 @@ static int read_desc(const char *app, struct desc *d)
                     d->apply = A_RESTART;
                     why = parse_scripts(v + 8, d);
                 } else {
-                    why = "apply must be hup <pidfile>, restart <script> or none";
+                    why = "apply must be hup <pidfile>, restart <script>, live or none";
                 }
             } else {
                 why = "unknown header";
@@ -626,8 +629,20 @@ static void put_value(struct out *o, const struct setting *s, const char *text)
         put_str(o, text);
 }
 
-/* The settings of d with their values from the settings file (conf may be NULL) */
-static void put_settings(struct out *o, const struct desc *d, const char *conf)
+static void put_status(struct out *o, const char *key, const char *label, const char *value)
+{
+    put(o, "{\"key\":");
+    put_str(o, key);
+    put(o, ",\"type\":\"status\",\"label\":");
+    put_str(o, label);
+    put(o, ",\"value\":");
+    put_str(o, value);
+    put(o, "}");
+}
+
+/* The settings of d with their values from the settings file (conf may be NULL);
+ * the speed limits also with the maps and what they do now */
+static void put_settings(struct out *o, const char *app, const struct desc *d, const char *conf)
 {
     put(o, "[");
     for (int i = 0; i < d->count; i++) {
@@ -662,18 +677,16 @@ static void put_settings(struct out *o, const struct desc *d, const char *conf)
         }
         put(o, "}");
     }
+    if (!strcmp(app, "speedlimit")) {
+        char text[512];
+        speedlimit_state_text(text, sizeof text);
+        put(o, "%s", d->count ? "," : "");
+        put_status(o, "STATE", "Now", text);
+        speedlimit_maps_text(text, sizeof text);
+        put(o, ",");
+        put_status(o, "MAPS", "Maps", text);
+    }
     put(o, "]");
-}
-
-static void put_status(struct out *o, const char *key, const char *label, const char *value)
-{
-    put(o, "{\"key\":");
-    put_str(o, key);
-    put(o, ",\"type\":\"status\",\"label\":");
-    put_str(o, label);
-    put(o, ",\"value\":");
-    put_str(o, value);
-    put(o, "}");
 }
 
 /* ELM327 settings are changed through the manager. Never send the PIN itself
@@ -886,8 +899,8 @@ static char *get_reply(void)
             put(&o, ",\"file\":");
             put_str(&o, d->file);
             put(&o, ",\"apply\":\"%s\",\"settings\":",
-                d->apply == A_HUP ? "reload" : d->apply == A_RESTART ? "restart" : "next start");
-            put_settings(&o, d, conf);
+                d->apply == A_HUP || d->apply == A_LIVE ? "reload" : d->apply == A_RESTART ? "restart" : "next start");
+            put_settings(&o, names[i], d, conf);
             if (!conf && conf_errno != ENOENT) {
                 put(&o, ",\"problem\":");
                 put_str(&o, strerror(conf_errno));
@@ -1072,6 +1085,8 @@ static const char *apply(const char *app, const struct desc *d)
 {
     if (d->apply == A_RESTART)
         return restart(d);
+    if (d->apply == A_LIVE)
+        return "reloaded";
     if (d->apply != A_HUP)
         return "next start";
     char line[32], path[64], exe[512];

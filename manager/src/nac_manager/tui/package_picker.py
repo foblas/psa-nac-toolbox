@@ -14,7 +14,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, OptionList, Static
 from textual.widgets.option_list import Option
 
-from nac_manager.usbupdate import PACKAGE_NAME, RELEASE_NAME, select_packages
+from nac_manager.usbupdate import MAP_NAME, PACKAGE_NAME, RELEASE_NAME, select_packages
 
 PACKAGE_BUILD_DIR = Path(__file__).resolve().parents[4] / "dist"
 
@@ -91,7 +91,8 @@ class PackagePicker(ModalScreen[Path | None]):
                         try:
                             if child.is_dir():
                                 entries.append((Path(child.path), True))
-                            elif (PACKAGE_NAME.fullmatch(child.name) or RELEASE_NAME.fullmatch(child.name)) and child.is_file():
+                            elif (any(p.fullmatch(child.name) for p in (PACKAGE_NAME, RELEASE_NAME, MAP_NAME))
+                                  and child.is_file()):
                                 entries.append((Path(child.path), False))
                         except OSError:
                             continue

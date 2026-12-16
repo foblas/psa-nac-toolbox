@@ -258,7 +258,8 @@ async def test_release_picker_reviews_changes_and_shows_progress(tmp_path, monke
                 return CommandResult(command, 0, "COPY=written")
             if uu.RESULT_NAME in command:
                 result = "\n".join(("topswipe: installed 5", "usbupdate: 5 is already installed",
-                                    *(f"{app}: installed 5" for app in ("aanav", "aawifi", "aafs", "appserver"))))
+                                    *(f"{app}: installed 5" for app in ("aanav", "aawifi", "aafs", "appserver",
+                                                                          "speedlimit"))))
                 return CommandResult(command, 0, result if installed.is_set() else "")
             return CommandResult(command, 0, "UU_MANAGER_READY\nUU_RELEASE_READY\nUU_APP=topswipe 4\nUU_APP=usbupdate 5\n")
 

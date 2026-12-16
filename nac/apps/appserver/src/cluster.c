@@ -1,5 +1,6 @@
 #include "cluster.h"
 #include "navmute.h"
+#include "sensor.h"
 #include "media.h"
 
 #include <ctype.h>
@@ -815,33 +816,11 @@ const char *cluster_last_error(void)
 
 static int connect_sensor(void)
 {
-    struct dbus_bus bus;
-    struct dbus_message reply;
-    char address[128], why[256];
-    if (dbus_open(&bus) < 0) {
-        snprintf(last_error, sizeof last_error, "can't connect to the system bus");
-        return -1;
-    }
-    int rc = dbus_call_why(&bus, "com.contiautomotive.sensor", "/com/contiautomotive/sensor",
-                           "com.contiautomotive.sensor.ISensorConnection", "getSockAddress", NULL, NULL,
-                           &reply, why, sizeof why);
-    dbus_close(&bus);
-    if (rc < 0) {
-        snprintf(last_error, sizeof last_error, "getSockAddress: %s", why);
-        return -1;
-    }
-    const char *a = dbus_string(&reply.body);
-    snprintf(address, sizeof address, "%s", a && !reply.body.bad ? a : "");
-    dbus_free(&reply);
-    if (dbus_open_peer(&peer, address) < 0) {
-        snprintf(last_error, sizeof last_error, "can't connect to SensorFramework at \"%s\"", address);
-        return -1;
-    }
-    return 0;
+    return sensor_connect("getSockAddress", &peer, NULL, 0, last_error, sizeof last_error);
 }
 
 /* One setSignals call; on a failed connection, connects again once */
-static int send_signals(const struct dbus_buffer *body)
+static int send_locked(const struct dbus_buffer *body)
 {
     char why[256], first[320] = "";
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -867,6 +846,28 @@ static int send_signals(const struct dbus_buffer *body)
         snprintf(last_error, sizeof last_error, "%s", both);
     }
     return -1;
+}
+
+/* The guidance, the track and the speed limit each have their thread */
+static int send_signals(const struct dbus_buffer *body)
+{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    int rc = send_locked(body);
+    pthread_mutex_unlock(&lock);
+    return rc;
+}
+
+int cluster_send_signal(int id, unsigned char value)
+{
+    struct dbus_buffer body;
+    memset(&body, 0, sizeof body);
+    dbus_put_u32(&body, 0);
+    dbus_pad(&body, 8);
+    size_t start = body.size;
+    put_signal(&body, id, &value, 1);
+    dbus_set_u32(&body, 0, (uint32_t)(body.size - start));
+    return body.bad ? -1 : send_signals(&body);
 }
 
 /* Testing (nac-clustertest): one media frame at the offset given (not the

@@ -70,6 +70,23 @@ mkpkg() {
     rm -rf "$t"
 }
 
+# maptool: a stand-in for "nac-appserver -m FILE"; its maps are "MAP region date"
+maptool() {
+    mkdir -p "$CUSTOM/bin"
+    cat > "$CUSTOM/bin/nac-appserver" << 'TOOL'
+#!/bin/sh
+[ "$1" = -m ] || exit 2
+read -r m region date < "$2"
+[ "$m" = MAP ] || { echo "not a speed limit map"; exit 1; }
+echo "$region $date"
+TOOL
+    chmod 755 "$CUSTOM/bin/nac-appserver"
+}
+
+mkmap() {                    # mkmap REGION DATE [NOTE]
+    printf 'MAP %s %s\n%s\n' "$1" "$2" "$3" > "$C/pkgs/nac-speedmap-$1-$2.dat"
+}
+
 # screen: wait for the page's calls to the browser, then note them
 screen() {
     i=0
@@ -748,6 +765,97 @@ def test_screen_while_the_nac_starts(r: Result) -> None:
 
 
 RELEASE_APPS = ("aanav", "aawifi", "appserver", "newer", "topswipe", "usbupdate")
+
+
+# --- speed limit maps -----------------------------------------------------------
+
+MAP = "custom/speedmap/hungary.dat"
+
+
+@case("maptool; mkmap hungary 20260101; mkmap hungary 20261215; mkmap austria 20261215; mkpkg a1\n"
+      "plug nac-speedmap-hungary-20260101.dat nac-speedmap-hungary-20261215.dat "
+      "nac-speedmap-austria-20261215.dat nac-update-a1.tar.gz; run_once; screen")
+def test_maps_install_with_an_app(r: Result) -> None:
+    has(r.file(MAP), "20261215")
+    has(r.file("custom/speedmap/austria.dat"), "MAP austria")
+    has(r.stick_result(), "alpha: installed 1", "speed limit map hungary: installed 20261215",
+        "nac-speedmap-hungary-20260101.dat: not used, nac-speedmap-hungary-20261215.dat is",
+        "speed limit map austria: installed")
+    assert not [f for f in r.files if f.endswith(".new")], r.files
+
+
+@case("maptool; mkmap hungary 20260601 old; plug nac-speedmap-hungary-20260601.dat; run_once\n"
+      "mkmap hungary 20261215; plug nac-speedmap-hungary-20261215.dat; run_once; run_once\n"
+      "plug nac-speedmap-hungary-20261215.dat; run_once; plug nac-speedmap-hungary-20260601.dat; run_once")
+def test_map_update_and_older_one(r: Result) -> None:
+    has(r.file(MAP), "20261215")
+    has(r.file("custom/update.log"), "installed 20261215 (was 20260601)", "20261215 is already installed",
+        "20260601 is older than what is installed (20261215), not installed")
+    assert r.file("custom/update.log").count("NAC USB update,") == 4, r.file("custom/update.log")
+
+
+@case("maptool; mkmap hungary 20261215; plug nac-speedmap-hungary-20261215.dat; run_once\n"
+      "mkmap hungary 20260601; plug nac-speedmap-hungary-20260601.dat; : > $S/nac-allow-older.txt; run_once")
+def test_older_map_when_asked_for(r: Result) -> None:
+    has(r.file(MAP), "20260601")
+
+
+@case("maptool; mkmap hungary 20261215; plug nac-speedmap-hungary-20261215.dat; run_once\n"
+      "mkmap hungary 20261215 again; plug nac-speedmap-hungary-20261215.dat; run_once")
+def test_another_map_of_the_same_day(r: Result) -> None:
+    has(r.file(MAP), "again")
+
+
+@case("maptool; echo hello > $C/pkgs/nac-speedmap-hungary-20261215.dat\n"
+      "plug nac-speedmap-hungary-20261215.dat; run_once; screen")
+def test_damaged_map(r: Result) -> None:
+    has(r.stick_result(), "nac-speedmap-hungary-20261215.dat: not a speed limit map, not installed")
+    has(r.out, "screen shown")
+    assert r.file(MAP) is None
+
+
+@case("mkmap hungary 20261215; plug nac-speedmap-hungary-20261215.dat; run_once\n"
+      "mkdir $CUSTOM/bin; printf '#!/bin/sh\\necho usage; exit 2\\n' > $CUSTOM/bin/nac-appserver\n"
+      "chmod 755 $CUSTOM/bin/nac-appserver; plug nac-speedmap-hungary-20261215.dat; run_once")
+def test_map_without_an_app_for_it(r: Result) -> None:
+    has(r.file("custom/update.log"), "install the NAC apps first", "update the NAC apps first")
+    assert r.file(MAP) is None
+
+
+@case("maptool; mkmap hungary 20260101 old; plug nac-speedmap-hungary-20260101.dat; run_once\n"
+      "mkmap hungary 20261215; plug nac-speedmap-hungary-20261215.dat; export MAP_RESERVE=999999999; run_once")
+def test_no_room_for_a_map(r: Result) -> None:
+    has(r.stick_result(), "not enough room on the NAC", "nac-remove-speedmap-hungary.txt")
+    has(r.file(MAP), "old")
+
+
+@case("maptool; mkmap hungary 20261215; mkmap austria 20261215; mkpkg a1\n"
+      "plug nac-speedmap-hungary-20261215.dat nac-speedmap-austria-20261215.dat nac-update-a1.tar.gz; run_once\n"
+      "plug; : > $S/nac-remove-speedmap-hungary.txt; : > $S/nac-remove-speedmap-france.txt; run_once; cat $S/* >> $C/out.txt\n"
+      "ls $CUSTOM/speedmap >> $C/out.txt; plug; : > $S/nac-remove-all.txt; run_once")
+def test_remove_maps(r: Result) -> None:
+    has(r.out, "speed limit map hungary: removed", "speed limit map france: isn't installed", "austria.dat")
+    has(r.stick_result(), "speed limit map austria: removed", "alpha: removed")
+    assert not [f for f in r.files if f.startswith("custom/speedmap/")], r.files
+
+
+# The updater before the maps handled the stick, updated itself and handed over
+@case("maptool; mkmap hungary 20261215; plug nac-speedmap-hungary-20261215.dat\n"
+      "echo 'usbupdate: installed 19' > $S/nac-update-result.txt\n"
+      "echo \"$S|\" > $STATE/nac-usbupdate.handled; run_once; run_once")
+def test_map_beside_the_release_that_brought_the_maps(r: Result) -> None:
+    has(r.file(MAP), "MAP hungary")
+    has(r.stick_result(), "usbupdate: installed 19", "speed limit map hungary: installed 20261215")
+    assert r.out.count("installed 20261215") == 1, r.out
+
+
+@case("maptool; mkmap hungary 20261215; mkmap hungary 20260101; mkdir -p $CUSTOM/.update-inbox/job-1\n"
+      "cp $C/pkgs/nac-speedmap-hungary-20261215.dat $CUSTOM/.update-inbox/job-1/; run_once\n"
+      "mkdir $CUSTOM/.update-inbox/job-2; cp $C/pkgs/nac-speedmap-hungary-20260101.dat $CUSTOM/.update-inbox/job-2/\n"
+      "run_once", vm_only=False)
+def test_maps_from_the_manager(r: Result) -> None:
+    has(r.file("custom/update.log"), "NAC manager package update", "installed 20260101 (was 20261215)")
+    has(r.file(MAP), "20260101")
 
 
 def synthetic_release(archive_bytes, *, broken=False, noself=False, odd=False):

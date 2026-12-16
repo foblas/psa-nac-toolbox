@@ -29,9 +29,12 @@ static void fill(void)
         fn[0] = 0xe92d41f0; fn[1] = 0xe24dde82; fn[9] = 0xe58d1824;
         fn[10] = navmute_sites[i].call; fn[11] = 0xe2506000; fn[12] = 0x0a00001e;
     }
+    words[0x1702c / 4] = 0xe92d43f0; words[0x17030 / 4] = 0xe1a04000; words[0x1703c / 4] = 0xe594200c;
+    words[0x17044 / 4] = 0xe24dd00c; words[0x17048 / 4] = 0xe7936000; words[0x17108 / 4] = 0xe7c87103;
+    words[NAVSPEED_AT / 4] = NAVSPEED_OWN;
 }
 
-/* The child: answers each byte on its pipe with its four call words */
+/* The child: answers each byte on its pipe with its four call words, then the limit's */
 static pid_t start(const char *name, int *ask, int *answer)
 {
     int in[2], out[2];
@@ -48,9 +51,10 @@ static pid_t start(const char *name, int *ask, int *answer)
         if (p == MAP_FAILED || write(out[1], &c, 1) != 1)
             _exit(2);
         while (read(in[0], &c, 1) == 1) {
-            unsigned now[NAVMUTE_SITES];
+            unsigned now[NAVMUTE_SITES + 1];
             for (int i = 0; i < NAVMUTE_SITES; i++)
                 now[i] = p[(navmute_sites[i].start + NAVMUTE_CALL) / 4];
+            now[NAVMUTE_SITES] = p[NAVSPEED_AT / 4];
             if (write(out[1], now, sizeof now) != sizeof now)
                 break;
         }
@@ -64,12 +68,15 @@ static pid_t start(const char *name, int *ask, int *answer)
     return pid;
 }
 
+static unsigned speed;  /* the limit's word in the last answer */
+
 static int muted(int ask, int answer)  /* 1 all, 0 none, -1 mixed or other words */
 {
-    unsigned now[NAVMUTE_SITES];
+    unsigned now[NAVMUTE_SITES + 1];
     int nops = 0, calls = 0;
     if (write(ask, "?", 1) != 1 || read(answer, now, sizeof now) != sizeof now)
         return -2;
+    speed = now[NAVMUTE_SITES];
     for (int i = 0; i < NAVMUTE_SITES; i++) {
         nops += now[i] == NAVMUTE_NOP;
         calls += now[i] == navmute_sites[i].call;
@@ -102,6 +109,11 @@ int main(void)
     CHECK(navmute_set(1, &why) == 2 && muted(ask, answer) == 1, "muted: %s", why);
     CHECK(navmute_set(1, &why) == 1 && muted(ask, answer) == 1, "again: already so");
     CHECK(navmute_set(0, &why) == 2 && muted(ask, answer) == 0, "unmuted");
+    CHECK(navspeed_set(-1, &why) == 1 && muted(ask, answer) == 0 && speed == NAVSPEED_OWN, "its own limit");
+    CHECK(navspeed_set(50, &why) == 2 && muted(ask, answer) == 0 && speed == 0xe3a07032, "our limit: %s", why);
+    CHECK(navspeed_set(50, &why) == 1 && navspeed_set(255, &why) == 2 && muted(ask, answer) == 0 &&
+              speed == 0xe3a070ff, "another one");
+    CHECK(navspeed_set(-1, &why) == 2 && muted(ask, answer) == 0 && speed == NAVSPEED_OWN, "its own again");
     navmute_set(1, NULL);
     stop(pid);
     unsigned now[SIZE / 4];
@@ -112,14 +124,18 @@ int main(void)
 
     pid = start(NAVMUTE_PROCESS, &ask, &answer);
     CHECK(muted(ask, answer) == 0 && navmute_set(1, &why) == 2, "restarted: muted again");
+    navspeed_set(90, NULL);
     navmute_end();
-    CHECK(muted(ask, answer) == 0, "the end unmutes");
+    CHECK(muted(ask, answer) == 0 && speed == NAVSPEED_OWN, "the end undoes both");
+    CHECK(navspeed_set(90, &why) == 0 && muted(ask, answer) == 0 && speed == NAVSPEED_OWN, "the limit too");
     CHECK(navmute_set(1, &why) == 0 && muted(ask, answer) == 0, "and stays so");
     stop(pid);
 
+    words[0x17108 / 4]++;
     words[navmute_sites[3].start / 4 + 11]++;  /* the last one differs: none is touched */
     pid = start(NAVMUTE_PROCESS, &ask, &answer);
     CHECK(navmute_set(0, &why) == 0 && strstr(why, "firmware") && muted(ask, answer) == 0, "another build: %s", why);
+    CHECK(navspeed_set(-1, &why) == 0 && strstr(why, "firmware"), "another build, the limit: %s", why);
     stop(pid);
 
     unlink(lib);

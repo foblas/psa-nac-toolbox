@@ -7,7 +7,9 @@
 #   nac-release-<version>.tar.gz        update the installed apps as a release
 #   nac-remove-<app>.txt                remove that app
 #   nac-remove-all.txt                  remove every app but this updater
-#   nac-allow-older.txt                 with a release: go back to an older one
+#   nac-speedmap-<region>-<date>.dat    speed limit map (tools/make_speed_map.py)
+#   nac-remove-speedmap-<region>.txt    remove that map
+#   nac-allow-older.txt                 with a release or a map: go back to an older one
 # and writes what it did to nac-update-result.txt on the stick (and to
 # /Data/mnt-wt/custom/update.log). A stick is handled once per plug-in, also
 # when it is plugged in again before the next round.
@@ -36,7 +38,15 @@ APPS=$CUSTOM/apps
 WORK=$CUSTOM/.update
 SELF=$CUSTOM/start.d/40-usbupdate.sh
 LOG=$CUSTOM/update.log
+# The speed limit maps, <region>.dat: data of their own, which app updates leave
+# alone. nac-appserver uses and checks them (its src/speedmap.c).
+MAPS=$CUSTOM/speedmap
+MAP_CHECK=${MAP_CHECK:-$CUSTOM/bin/nac-appserver}
+MAP_RESERVE=${MAP_RESERVE:-10240}   # KB to leave free: the NAC writes there too
 HANDLED=$STATE/nac-usbupdate.handled
+# The sticks whose maps were handled: an updater from before the maps may have
+# handled the rest of one and then handed over to this one.
+MAPS_HANDLED=$STATE/nac-usbupdate.maps
 RES=$STATE/nac-usbupdate.result
 PIDFILE=$STATE/nac-usbupdate.pid
 MANAGER_PIDFILE=$STATE/nac-usbupdate-manager.pid
@@ -614,8 +624,25 @@ remove_app() {
     say "$app: removed$note"
 }
 
+remove_map() {               # remove_map REGION
+    if [ ! -f "$MAPS/$1.dat" ]; then
+        say "speed limit map $1: isn't installed"
+        return
+    fi
+    CHANGED=1
+    ui_busy "Removing" "Speed limit map $1"
+    rm -f "$MAPS/$1.dat"
+    sync
+    say "speed limit map $1: removed"
+}
+
 remove_all() {
     local d n
+    for d in "$MAPS"/*.dat; do
+        [ -f "$d" ] || continue
+        d=${d##*/}
+        remove_map "${d%.dat}"
+    done
     n=0
     for d in "$APPS"/*; do
         [ -d "$d" ] || continue
@@ -860,6 +887,100 @@ install_pkg() {              # install_pkg DIR APP NAME [release]
     return 0
 }
 
+free_kb() {                  # what is free under CUSTOM: the column before the "%" one
+    local w last
+    last=
+    for w in $(df -k "$CUSTOM" 2>/dev/null | tail -n 1); do
+        case $w in *%) echo "$last"; return ;; esac
+        last=$w
+    done
+}
+
+# install_map FILE [manager]: the map is checked on the stick and again after
+# copying, and replaces the old one only then.
+install_map() {
+    local f base info rc region date old olddate to need free cmd
+    f=$1
+    base=${f##*/}
+    if [ ! -x "$MAP_CHECK" ]; then
+        fail "$base: install the NAC apps first (the App service isn't installed)"
+        return
+    fi
+    info=$("$MAP_CHECK" -m "$f" 2>/dev/null)
+    rc=$?
+    region=${info% *}
+    date=${info##* }
+    if [ $rc = 1 ]; then
+        fail "$base: ${info:-not a speed limit map}, not installed"
+        return
+    elif [ $rc != 0 ] || ! valid_name "$region" || ! valid_version "$date"; then
+        fail "$base: the installed App service doesn't know maps, update the NAC apps first"
+        return
+    fi
+    to=$MAPS/$region.dat
+    olddate=
+    if [ -f "$to" ] && old=$("$MAP_CHECK" -m "$to" 2>/dev/null); then
+        olddate=${old##* }
+        if [ "$olddate" = "$date" ] && cmp -s "$f" "$to"; then
+            say "speed limit map $region: $date is already installed"
+            return
+        fi
+        if [ "$olddate" -gt "$date" ] && [ "$2" != manager ] && [ ! -f "${f%/*}/nac-allow-older.txt" ]; then
+            say "speed limit map $region: $date is older than what is installed ($olddate), not installed"
+            return
+        fi
+    fi
+    cmd=cp
+    need=$(($(wc -c < "$f") / 1024 + 1))
+    if [ "$2" = manager ]; then    # it is on the NAC's flash already
+        cmd=mv
+        need=0
+    fi
+    free=$(free_kb)
+    if [ -n "$free" ] && [ "$free" -lt $((need + MAP_RESERVE)) ]; then
+        fail "$base: not enough room on the NAC ($((free / 1024)) MB free, $(((need + MAP_RESERVE) / 1024 + 1)) MB needed)"
+        [ -n "$olddate" ] && say "Remove the installed map first, with a file named nac-remove-speedmap-$region.txt"
+        return
+    fi
+    CHANGED=1
+    ui_busy "Installing" "Speed limit map $region"
+    mkdir -p "$MAPS"
+    if ! $cmd "$f" "$to.new" 2>/dev/null || ! sync || [ "$("$MAP_CHECK" -m "$to.new" 2>/dev/null)" != "$info" ]; then
+        rm -f "$to.new"
+        fail "$base: copying it failed, not installed"
+        return
+    fi
+    chmod 644 "$to.new"
+    mv -f "$to.new" "$to"
+    sync
+    say "speed limit map $region: installed $date${olddate:+ (was $olddate)}"
+}
+
+has_maps() {                 # has_maps DIR
+    local f
+    for f in "$1"/nac-speedmap-*.dat; do
+        [ -f "$f" ] && return 0
+    done
+    return 1
+}
+
+install_maps() {             # install_maps DIR [manager]: of each region the newest file
+    local f g last
+    rm -f "$MAPS"/*.new      # the power went while one was copied
+    for f in "$1"/nac-speedmap-*.dat; do
+        [ -f "$f" ] || continue
+        last=$f
+        for g in "${f%-*}"-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].dat; do
+            [ -f "$g" ] && last=$g
+        done
+        if [ "$last" != "$f" ]; then
+            say "${f##*/}: not used, ${last##*/} is"
+        else
+            install_map "$f" "$2"
+        fi
+    done
+}
+
 # The updater's own package, installed: check the new script, put the old
 # one back if it fails.
 check_new_self() {          # check_new_self OLDVERSION
@@ -887,7 +1008,12 @@ write_result() {             # write_result SOURCE [manager]
     fi
     rw=
     mount -o remount,rw "$1" 2>/dev/null && rw=1
-    if cp "$RES" "$1/$RESULT_NAME" 2>/dev/null; then
+    if [ "$2" = maps ]; then # after the rest of this stick's result
+        cat "$RES" >> "$1/$RESULT_NAME" 2>/dev/null
+    else
+        cp "$RES" "$1/$RESULT_NAME" 2>/dev/null
+    fi
+    if [ $? = 0 ]; then
         echo "result written to $1"
         SAVED=1
     else
@@ -937,6 +1063,8 @@ collect_packages() {         # collect_packages DIR [manager]
         n=${n%.txt}
         if [ "$n" = all ]; then
             remove_all
+        elif [ "$n" != "${n#speedmap-}" ] && valid_name "${n#speedmap-}"; then
+            remove_map "${n#speedmap-}"
         elif valid_name "$n"; then
             remove_app "$n"
         else
@@ -953,7 +1081,7 @@ collect_packages() {         # collect_packages DIR [manager]
     return 0
 }
 
-handle_source() {            # handle_source DIR [manager]
+handle_source() {            # handle_source DIR [manager|maps]; maps: only those
     local stick source i app base j a b self newself old_self mode
     stick=$1
     source=$2
@@ -964,13 +1092,14 @@ handle_source() {            # handle_source DIR [manager]
     if [ "$source" = manager ]; then
         say "NAC manager package update, $(date '+%Y-%m-%d %H:%M:%S')"
     else
-        echo "$stick|$(stick_id "$stick")" >> "$HANDLED"
+        [ "$source" = maps ] || echo "$stick|$(stick_id "$stick")" >> "$HANDLED"
+        echo "$stick|$(stick_id "$stick")" >> "$MAPS_HANDLED"
         say "NAC USB update, $(date '+%Y-%m-%d %H:%M:%S')"
     fi
     rm -rf "$WORK"
     mkdir -p "$WORK" "$APPS"
     : > "$WORK/pkgs"
-    collect_packages "$stick" "$source" || : > "$WORK/pkgs"
+    [ "$source" = maps ] || collect_packages "$stick" "$source" || : > "$WORK/pkgs"
     mode=
     [ -f "$WORK/release.start" ] && mode=release
 
@@ -1001,6 +1130,7 @@ handle_source() {            # handle_source DIR [manager]
         sort -u "$WORK/release.start" > "$WORK/release.services"
         start_services "$WORK/release.services" release
     fi
+    install_maps "$stick" "$source"    # the App service above checks them
 
     newself=
     if [ -n "$self" ]; then
@@ -1028,12 +1158,13 @@ handle_source() {            # handle_source DIR [manager]
 }
 
 round() {
-    local d f found line id
+    local d f found line id h source
     # forget sticks that were unplugged, or unplugged and plugged in again
     # (the same folder, a new mount); a line without "|" is from an older
     # updater that handed over to this one: that stick counts as this mount
-    if [ -f "$HANDLED" ]; then
-        : > "$HANDLED.new"
+    for h in "$HANDLED" "$MAPS_HANDLED"; do
+        [ -f "$h" ] || continue
+        : > "$h.new"
         while IFS= read -r line; do
             d=${line%%|*}
             [ -d "$d" ] || continue
@@ -1041,17 +1172,24 @@ round() {
             case $line in
             *"|"*) [ "$line" = "$d|$id" ] || continue ;;
             esac
-            echo "$d|$id" >> "$HANDLED.new"
-        done < "$HANDLED"
-        mv -f "$HANDLED.new" "$HANDLED"
-    fi
+            echo "$d|$id" >> "$h.new"
+        done < "$h"
+        mv -f "$h.new" "$h"
+    done
     for d in "$MEDIA"/*; do
         [ -d "$d" ] || continue
-        has_line "$d|$(stick_id "$d")" "$HANDLED" && continue
+        id=$(stick_id "$d")
         found=
-        for f in "$d"/nac-update-*.tar.gz "$d"/nac-release-*.tar.gz "$d"/nac-remove-*.txt; do
-            [ -f "$f" ] && found=1
-        done
+        source=
+        if ! has_line "$d|$id" "$HANDLED"; then
+            for f in "$d"/nac-update-*.tar.gz "$d"/nac-release-*.tar.gz "$d"/nac-remove-*.txt; do
+                [ -f "$f" ] && found=1
+            done
+            has_maps "$d" && found=1
+        elif ! has_line "$d|$id" "$MAPS_HANDLED" && has_maps "$d"; then
+            found=1
+            source=maps
+        fi
         [ -n "$found" ] || continue
         echo "stick $d"
         sleep "$SETTLE"
@@ -1060,7 +1198,7 @@ round() {
             echo "a drive is in use, waiting"
             continue
         fi
-        [ -d "$d" ] && handle_source "$d"
+        [ -d "$d" ] && handle_source "$d" $source
         drive_unlock
     done
     for d in "$INBOX"/job-*; do
@@ -1073,7 +1211,7 @@ round() {
 }
 
 selftest() {
-    for t in sh tar gzip readlink ln find sort head tail tr sed cut mv cp rm mkdir chmod kill sleep mount sync date; do
+    for t in sh tar gzip readlink ln find sort head tail tr sed cut mv cp rm mkdir chmod kill sleep mount sync date df wc cmp; do
         if ! which "$t" > /dev/null 2>&1; then
             echo "selftest: $t missing"
             return 1

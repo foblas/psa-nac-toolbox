@@ -644,7 +644,8 @@ TASKS: list[Task] = [
         id="usbupdate_packages",
         name="NAC packages: install or update",
         category="Custom",
-        description=("Apply a NAC release, an individual package or a folder of packages over SSH. "
+        description=("Apply a NAC release, an individual package, a folder of packages or a speed limit map "
+                     "(nac-speedmap-*.dat) over SSH. "
                      "A release installs or updates every app and keeps their settings; an app it "
                      "adds starts switched off, to be switched on from the NAC settings page. "
                      "For older updaters, run USB updates: install first."),

@@ -31,7 +31,18 @@ extern const struct navmute_site navmute_sites[NAVMUTE_SITES];
  * restarted one. */
 int navmute_set(int on, const char **why);
 
-/* Unmutes, and refuses to mute from then on: the service is ending */
+/* The speed limit in 0x1E9 (speedlimit.h). NavigationApp sends its own limit
+ * again with every other change in that message; InfoNav2Msg::setAdvisedSpeed()
+ * takes it in one instruction, "mov r7, r1". With value 0-255 that becomes
+ * "mov r7, #value": from then on it sends ours, and the message's other parts
+ * (speed cameras) as before. Negative: its own limit again. Same checks, same
+ * results as navmute_set. */
+#define NAVSPEED_AT 0x17040
+#define NAVSPEED_OWN 0xe1a07001u
+#define NAVSPEED_OURS 0xe3a07000u       /* | the value */
+int navspeed_set(int value, const char **why);
+
+/* Undoes both, and refuses to do them from then on: the service is ending */
 void navmute_end(void);
 
 #endif

@@ -24,7 +24,7 @@ don't need a laptop in the car or any cables.
 
 A `nac-release-<version>.tar.gz` archive contains the App service, Swipe
 volume, Android Auto turns, Wireless Android Auto, Android Auto full
-screen, and the USB updater.
+screen, Speed limits, and the USB updater.
 The release installs or updates every app in it. Apps already on the NAC
 keep their settings. An app the release adds starts switched off, and does
 nothing until you switch it on in the NAC settings page (the **NAC** button
@@ -93,6 +93,12 @@ packages that include the settings page or an app's settings description.
 (`nac-update-appserver-12.tar.gz`) and plug it in. The NAC installs
 whichever version is on the stick. (A whole release needs one more file, see
 above.)
+
+## Speed limit maps
+
+A `nac-speedmap-<region>-<date>.dat` file on the stick is a map for the Speed limits
+app. It installs on its own or next to a release or single updates. See
+[SPEED_LIMITS.md](SPEED_LIMITS.md).
 
 ## On the NAC's screen
 

@@ -80,6 +80,8 @@
  *   -S  the socket nac-vucspy reads the copies from (default SPY_SOCKET)
  *   -A  the socket the Android Auto hook sends turns to (default NAV_SOCKET; "" = none)
  *   -T  the hook's turn picture, for GET navturn.json (default NAV_IMAGE)
+ *   -m  check a speed limit map, print its region and date, and exit (for the
+ *       updater; speedlimit.h)
  *   -M  no media listener: GET media.json then knows nothing (tests)
  *   -K  the settings file whose CLUSTER=1 shows the turns on the car's displays
  *       (default CLUSTER_CONF; "" = never; cluster.h)
@@ -112,6 +114,7 @@
 #include "frames.h"
 #include "nav.h"
 #include "navmute.h"
+#include "speedlimit.h"
 #include "media.h"
 #include "settings.h"
 #include "dltlog.h"
@@ -1496,7 +1499,7 @@ int main(int argc, char **argv)
 {
     const char *address = DEFAULT_ADDRESS, *pidfile = DEFAULT_PIDFILE, *root = "";
     int port = DEFAULT_PORT, opt, once = 0;
-    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:A:T:K:y:E:D:C:L:MncovV")) != -1) {
+    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:A:T:K:y:E:D:C:L:m:MncovV")) != -1) {
         switch (opt) {
         case 'l': address = optarg; break;
         case 'P': port = atoi(optarg); break;
@@ -1521,6 +1524,7 @@ int main(int argc, char **argv)
         case 'D': psa_port = atoi(optarg); break;
         case 'C': settings_root(optarg); break;
         case 'L': root = optarg; logcopy_root(optarg); break;
+        case 'm': return speedlimit_check_file(optarg);
         case 'c': once = 1; break;
         case 'o': any_origin = 1; break;
         case 'v': verbose = 1; break;
@@ -1528,7 +1532,7 @@ int main(int argc, char **argv)
         default:
             fprintf(stderr, "usage: %s [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa] "
                     "[-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket] [-A nav-socket] [-K settings] [-y sink] "
-                    "[-E auto|bench|bluetooth-address] [-D port] [-C custom-dir] [-L root] [-n] [-c] [-o] [-v] [-V]\n", argv[0]);
+                    "[-E auto|bench|bluetooth-address] [-D port] [-C custom-dir] [-L root] [-m speed-map] [-n] [-c] [-o] [-v] [-V]\n", argv[0]);
             return 2;
         }
     }
@@ -1594,6 +1598,7 @@ int main(int argc, char **argv)
         media_start();
     if (nav_socket && *nav_socket)
         cluster_start(cluster_conf, cluster_sink);
+    speedlimit_start();
     dltlog_start(cluster_conf, root);
     say("nac-appserver %s on %s:%d, www %s", VERSION, address, port, www);
     if (psa_port) {

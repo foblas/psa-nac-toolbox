@@ -6,6 +6,7 @@ import {areaName, updateInfo} from './toolboxModel';
 const paths = {
     phone: ['M25 12h26q6 0 6 6v60q0 6-6 6H25q-6 0-6-6V18q0-6 6-6Z', 'M33 20h10M34 76h8M45 31q19 0 29 15M45 43q12 0 18 10M45 55q5 0 8 5'],
     aanav: ['M40 81V66m0-14v-5M53 80q2-9 10-13l18-9', 'M22 80V52q0-20 20-20h35M61 15l17 17-17 17'],
+    speedlimit: ['M33 35h12M33 35v12q13-3 13 7 0 8-13 7M60 35q8 0 8 13t-8 13-8-13 8-13Z', 'M48 12a36 36 0 1 1-.1 0Z'],
     topswipe: ['M12 38h14l20-16v47L26 53H12Z', 'M57 33a18 18 0 010 24M67 22a32 32 0 010 46M16 79h63m-56-7-7 7 7 7m49-14 7 7-7 7'],
     usbupdate: ['M19 54v15q0 8 8 8h42q8 0 8-8V54', 'M48 13v46M31 43l17 17 17-17M63 66h4'],
     appserver: ['M12 15h72v27H12ZM12 54h72v27H12Z', 'M24 28h3m12 0h9M24 67h3m12 0h9'],

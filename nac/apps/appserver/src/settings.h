@@ -10,6 +10,8 @@
  *                                       apply=restart start.d/65-a.sh start.d/66-b.sh:
  *                                       those scripts run again, in order, detached
  *                                       (logs in /tmp/nac-custom, as at boot);
+ *                                       apply=live: nac-appserver uses it, and reads
+ *                                       the file every second;
  *                                       apply=none (or none given): at the next start
  *   ENABLED  bool  -        1   "Swipe volume on"
  *   AXIS     enum  x|y      x   "Drag direction"
@@ -35,6 +37,7 @@
  *   the default, with "invalid":"<what the file says>".
  *   App service has read-only {"key":...,"type":"status","label":...,"value":...}
  *   rows for ELM327. The PIN row reports whether a custom PIN is configured.
+ *   speedlimit has two such rows after its settings: what it does now, its maps.
  *   "log" is the end of CUSTOM/update.log (what the USB sticks did).
  *
  * POST settings.json, data {"app":"topswipe","key":"STEP_PX","value":90}:

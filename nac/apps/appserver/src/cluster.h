@@ -300,6 +300,10 @@ int cluster_test_raw(const char *spec);
  * and message); "" after a success. */
 const char *cluster_last_error(void);
 
+/* One setSignals call with one signal of one byte, its ID as it is (no
+ * CLUSTER_OFFSET); from any thread. 0 when it was accepted. */
+int cluster_send_signal(int id, unsigned char value);
+
 /* Starts the sender thread. sink_path: write each setSignals as a text line
  * there instead of sending it (tests); NULL to send. */
 void cluster_start(const char *conf_path, const char *sink_path);

@@ -169,7 +169,7 @@ The bridge app with the NAC button exists only in the bridge repo, at
 
 - **The app's settings description** (`share/<app>/settings`):
   - header lines: `title=`, `file=etc/<name>`, and
-    `apply=hup <pidfile> | restart start.d/<a>.sh [...] | none`;
+    `apply=hup <pidfile> | restart start.d/<a>.sh [...] | live | none`;
   - then one setting per line: `KEY bool|int|enum RANGE DEFAULT "label"`.
 
   The format and the API are in `nac/apps/appserver/src/settings.h`.

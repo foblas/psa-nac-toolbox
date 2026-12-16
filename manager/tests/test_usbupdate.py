@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -271,7 +272,7 @@ def test_release_task_reviews_installed_apps_and_sends_one_archive(monkeypatch, 
         version.size = 2
         archive.addfile(version, io.BytesIO(b"5\n"))
     lines = ["NAC release 5", "topswipe: installed 5 (was 4)", "usbupdate: 5 is already installed"]
-    for app in ("aanav", "aawifi", "aafs", "appserver"):
+    for app in ("aanav", "aawifi", "aafs", "appserver", "speedlimit"):
         lines.append(f"{app}: installed 5")
     runner = PackageRunner("\n".join(lines), release=True)
     action, copied = _action(monkeypatch, "usbupdate_packages", runner)
@@ -287,6 +288,29 @@ def test_release_task_reviews_installed_apps_and_sends_one_archive(monkeypatch, 
     assert journal.status == ActionStatus.VERIFIED, journal.error
     assert journal.after_state["release"] == "5"
     assert len(copied) == 1 and copied[0].endswith(release.name)
+
+
+def test_package_task_sends_a_speed_limit_map(monkeypatch, tmp_path):
+    body = b"roads" * 100
+    data = uu.MAP_HEADER.pack(b"NACSPEED", 1, 0, b"hungary", 20261215, zlib.crc32(body)) + body
+    path = tmp_path / "nac-speedmap-hungary-20261215.dat"
+    path.write_bytes(data)
+    runner = PackageRunner("speed limit map hungary: installed 20261215 (was 20260101)")
+    action, copied = _action(monkeypatch, "usbupdate_packages", runner)
+    action.uploader = object()
+    journal = action.apply(JournalEntry(action_name=action.id), source=str(path))
+    assert journal.status == ActionStatus.VERIFIED, journal.error
+    assert copied[0].endswith(path.name)
+    runner.result = "nac-speedmap-hungary-20261215.dat: not enough room on the NAC"
+    assert action.apply(JournalEntry(action_name=action.id), source=str(path)).status == ActionStatus.FAILED
+
+    path.write_bytes(data[:-1] + b"x")
+    with pytest.raises(ValueError, match="damaged"):
+        uu.select_packages(str(path))[0].read()
+    path.write_bytes(data)
+    other = path.rename(tmp_path / "nac-speedmap-austria-20261215.dat")
+    with pytest.raises(ValueError, match="doesn't match"):
+        uu.select_packages(str(other))[0].read()
 
 
 # --- the other installs record their apps --------------------------------------------------

@@ -1395,6 +1395,44 @@ def test_appservice_settings():
             p.wait(5)
 
 
+def test_speedlimit_settings():
+    """The switch counts at once (apply=live); the maps and the state are rows of their own."""
+    with tempfile.TemporaryDirectory() as www:
+        custom = os.path.join(www, "custom")
+        for folder in ("apps/speedlimit", "share/speedlimit", "etc", "speedmap"):
+            os.makedirs(os.path.join(custom, folder))
+        with open(os.path.join(custom, "share/speedlimit/settings"), "w") as f:
+            f.write("title=Speed limits\nfile=etc/speedlimit.conf\napply=live\n"
+                    'ENABLED bool - 0 "On"\n')
+        with open(os.path.join(custom, "speedmap/x.dat"), "w") as f:
+            f.write("not a map")
+        p, port = start(www, "-s", "", "-A", "", "-M", "-C", custom)
+        try:
+            def rows():
+                app = api(port, "settings.json")["data"]["apps"][0]
+                check(app["apply"] == "reload", f"used at once: {app}")
+                return {row["key"]: row["value"] for row in app["settings"]}
+
+            check(rows() == {"ENABLED": False, "STATE": "Off", "MAPS": "x.dat: not a speed limit map"},
+                  f"speed limits off: {rows()}")
+            got = api(port, "settings.json", {"app": "speedlimit", "key": "ENABLED", "value": True}, "POST")
+            check(got and got.get("ok") and got["data"]["applied"] == "reloaded", f"switched on: {got}")
+            for _ in range(50):
+                if rows()["STATE"] != "Off":
+                    break
+                time.sleep(0.1)
+            check(rows()["STATE"] == "Waiting for a GPS position", f"on: {rows()}")
+            api(port, "settings.json", {"app": "speedlimit", "key": "ENABLED", "value": False}, "POST")
+            for _ in range(100):
+                if rows()["STATE"] == "Off":
+                    break
+                time.sleep(0.1)
+            check(rows()["STATE"] == "Off", f"off again: {rows()}")
+        finally:
+            p.terminate()
+            p.wait(5)
+
+
 def test_settings_restart():
     """apply=restart: the scripts run again, in order, detached; saves during a round queue one more."""
     with tempfile.TemporaryDirectory() as www:
@@ -1828,6 +1866,7 @@ test_settings()
 test_logcopy()
 test_dltlog()
 test_appservice_settings()
+test_speedlimit_settings()
 test_settings_restart()
 test_nac_page()
 test_cluster_sender()

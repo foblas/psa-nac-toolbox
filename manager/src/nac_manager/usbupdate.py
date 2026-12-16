@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import io
 import re
+import struct
 import tarfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -53,6 +55,8 @@ SWITCHED = tuple(app for app, files in APPS.items() if f"share/{app}/settings" i
 MANAGER_VERSION = "manager"
 PACKAGE_NAME = re.compile(r"nac-update-([a-z0-9][a-z0-9-]*)-([0-9]+)\.tar\.gz")
 RELEASE_NAME = re.compile(r"nac-release-([0-9]+)\.tar\.gz")
+MAP_NAME = re.compile(r"nac-speedmap-([a-z0-9][a-z0-9-]*)-([0-9]{8})\.dat")
+MAP_HEADER = struct.Struct("<8sHH32sI28xI16x")    # tools/speed_map.py
 
 
 @dataclass(frozen=True)
@@ -104,6 +108,27 @@ class Package:
         return any(line in (installed, already) or line.startswith(installed + " (was ") for line in lines)
 
 
+@dataclass(frozen=True)
+class SpeedMap(Package):
+    """A speed limit map (tools/make_speed_map.py); app is its region, version its date."""
+
+    def read(self) -> bytes:
+        data = self.path.read_bytes()
+        if len(data) < MAP_HEADER.size or not data.startswith(b"NACSPEED"):
+            raise ValueError(f"{self.name}: not a speed limit map")
+        _, _, _, region, date, crc = MAP_HEADER.unpack_from(data)
+        if zlib.crc32(memoryview(data)[MAP_HEADER.size:]) != crc:
+            raise ValueError(f"{self.name}: the file is damaged")
+        if (region.rstrip(b"\0"), str(date)) != (self.app.encode(), self.version):
+            raise ValueError(f"{self.name}: its region or date doesn't match the filename")
+        return data
+
+    def confirmed(self, lines: list[str]) -> bool:
+        installed = f"speed limit map {self.app}: installed {self.version}"
+        already = f"speed limit map {self.app}: {self.version} is already installed"
+        return any(line in (installed, already) or line.startswith(installed + " (was ") for line in lines)
+
+
 def release_packages(path: Path, version: str) -> list[Package]:
     packages = [Package(path, app, version, f"nac-update-{app}-{version}.tar.gz") for app in sorted(APPS)]
     names = {"RELEASE", *(package.name for package in packages)}
@@ -130,6 +155,8 @@ def select_packages(source: str) -> list[Package]:
     if path.is_file():
         if release := RELEASE_NAME.fullmatch(path.name):
             return release_packages(path, release[1])
+        if speedmap := MAP_NAME.fullmatch(path.name):
+            return [SpeedMap(path, *speedmap.groups())]
         files = [path]
     elif path.is_dir():
         files = sorted(p for p in path.glob("nac-update-*.tar.gz") if p.is_file())

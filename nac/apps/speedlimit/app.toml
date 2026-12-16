@@ -1,0 +1,7 @@
+name = "Speed limits"
+order = 8
+requires = ["appserver"]
+files = [
+    "etc/speedlimit.conf",
+    "share/speedlimit/settings",
+]

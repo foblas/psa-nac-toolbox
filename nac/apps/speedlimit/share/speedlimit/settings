@@ -1,0 +1,9 @@
+# Speed limits from OpenStreetMap for the NAC settings page. Defaults match
+# speedlimit.conf. nac-appserver reads the file itself, and adds the installed
+# maps and what it does now.
+title=Speed limits
+file=etc/speedlimit.conf
+apply=live
+# KEY        TYPE  RANGE  DEFAULT  LABEL
+ENABLED      bool  -      0        "Speed limits from OpenStreetMap"
+LOG          bool  -      0        "Log the position and the limits (the log shows where you drove)"

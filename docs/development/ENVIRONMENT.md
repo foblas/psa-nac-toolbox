@@ -172,6 +172,7 @@ copy a binary to the build VM and use `arm-linux-gnueabihf-objdump`/`readelf`
 | [docs/research/ANDROID_AUTO.md](../research/ANDROID_AUTO.md) | Android Auto: why no turn-by-turn or speed limit reaches the NAC, the Cinemo callbacks, a hook design, reading DLT logs. |
 | [can_table/README.md](../../can_table/README.md) | The AEE2010 CAN table (both directions), the web app's decoder, the cross-check against the bridge. |
 | [USB_UPDATE_PLAN.md](USB_UPDATE_PLAN.md) | Installing, updating and removing NAC apps from a USB stick, without SSH (plan for a later session). |
+| [SPEED_LIMIT_PLAN.md](SPEED_LIMIT_PLAN.md) | Speed limits from OpenStreetMap: the map script, the comparison with TomTom, what is left to do on the NAC. |
 | [NAC_SETTINGS_PLAN.md](NAC_SETTINGS_PLAN.md) | A settings page for the NAC's apps on the NAC's screen: a Preact SPA in `nac/webapp/`, served by nac-appserver from `share/appserver/`, opened from the bridge's web app (plan for a later session). |
 | [docs/research/SELF_TELECODING.md](../research/SELF_TELECODING.md) | The NAC changing its own coding zones (future idea, plan for a later session). |
 | `tools/https_probe/` | The browser storage / https probe page and its results. |

@@ -31,6 +31,7 @@ It has two parts:
 | **Android Auto full screen** | Uses the whole 1920x720 screen instead of a window in the middle ([notes](docs/research/AA_FULLSCREEN.md)) | 42.01.72.32 only |
 | **Android Auto turns** | Receives the next turn from Android Auto and can show it on the car's displays ([notes](docs/research/ANDROID_AUTO.md)) | 42.01.72.32; 44.07.05.22 needs a display offset setting |
 | **Swipe volume** | Drag along the top bar of the screen to change the volume | 42.01.72.32 |
+| **Speed limits** | Sends the speed limit from OpenStreetMap instead of the old TomTom map; you make and renew the map yourself ([guide](docs/guides/SPEED_LIMITS.md)) | 42.01.72.32 |
 | **App service** | Serves the web app of a separate VAN/CAN bridge project, and the NAC settings page, from the NAC itself ([notes](docs/development/WEBAPP_ROADMAP.md)) | 42.01.72.32 |
 | **USB updater** | Installs, updates and removes the apps from a FAT32 USB stick ([guide](docs/guides/USB_UPDATES.md)) | 42.01.72.32 |
 
