@@ -393,11 +393,30 @@ test('An older App service (no settings.json, or another API) gets the update no
     t.w.close();
 });
 
+test('First loading render uses the frame palette or native parent before any message', () => {
+    for (const raw of [null, 'invalid', JSON.stringify({fill: '#d31324', bright: '#ff5363',
+        text: '#ffb0b0', dim: '#4a2a2f', chip: '#38242a'})]) {
+        const {window} = new JSDOM('<iframe></iframe>', {runScripts: 'outside-only'});
+        window.Device = {GetCarBrand: () => 0, GetHMITheme: () => 5};
+        const frame = window.document.querySelector('iframe');
+        if (raw) { frame.setAttribute('data-nac-palette', raw); }
+        const w = frame.contentWindow;
+        fakeServer(w, DATA());
+        likeNac(w);
+        w.eval(page);
+        assert.match(w.document.body.textContent, /Reading the settings/);
+        const css = w.document.querySelector('style').textContent;
+        assert.ok(css.includes(raw && raw !== 'invalid' ? '#ff5363' : '#b2b409'));
+        assert.doesNotMatch(css, /#0b141e|#192c3d|#101c28|#26394a/);
+        window.close();
+    }
+});
+
 test('Toolbox accepts the opening ambience before settings load and later theme changes', async () => {
     const t = open(DATA());
     const css = () => t.$('style').textContent;
     assert.ok(css().indexOf('#2f7fc4') !== -1);
-    // The bridge posts immediately after writing the iframe, before the first paint.
+    // Older hosts send the palette asynchronously after writing the iframe.
     t.w.dispatchEvent(new t.w.MessageEvent('message', {data: {type: 'nac-open',
         theme: {fill: '#d31324', bright: '#ff5363', text: '#ffb0b0', dim: '#4a2a2f', chip: '#38242a'}}}));
     await until(() => t.$('.np-tiles'), 'home');

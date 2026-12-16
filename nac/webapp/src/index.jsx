@@ -15,8 +15,24 @@ export const ENDPOINT = 'ws://127.0.0.1:18300/';
 // when it is open, and {type: 'nac-theme', theme: ...} when the ambience changes. Back posts
 // the string 'nac-close' to the parent, which removes the iframe. Opened on its own (no
 // parent), Back reloads, which brings back whatever the browser's start page loads.
+// postMessage may arrive after QtWebKit paints "Reading the settings...".
+// Older Bridge versions and the standalone loader expose Device on the parent.
+function openingTheme() {
+    try {
+        const frame = window.frameElement;
+        const raw = frame && frame.getAttribute('data-nac-palette');
+        const palette = raw && readPalette(JSON.parse(raw));
+        if (palette) { return {key: 'posted', palette}; }
+    } catch (error) { /* Try the native ambience instead. */ }
+    try {
+        const device = window.parent.Device;
+        if (device) { return themeFor(BRANDS[device.GetCarBrand()], device.GetHMITheme()); }
+    } catch (error) { /* Native getters may be unavailable. */ }
+    return DEFAULT_THEME;
+}
+
 function Themed({children}) {
-    const [theme, setTheme] = useState(DEFAULT_THEME);
+    const [theme, setTheme] = useState(openingTheme);
     // The bridge posts nac-open immediately after document.close(). Register during
     // mount so that the first palette cannot arrive before a deferred effect runs.
     useLayoutEffect(() => {
