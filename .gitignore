@@ -9,6 +9,7 @@ dist/
 /payload/
 /nac/out/
 build/
+log/
 .pytest_cache/
 *.db
 *.db-shm
