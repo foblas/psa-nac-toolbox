@@ -211,6 +211,13 @@ and no restart.
 - `parent.postMessage(msg, "*")` from the iframe reaches the parent, with
   `e.origin` `"null"`. The parent can then remove the iframe.
 
+## Scripts from `file:` are cached (measured 2026-12-16)
+
+A `file:` page can load a `<script>` next to it again and again to follow a
+changing file. The browser caches by the whole address, also across pages: the
+same `status.js?0` came from the cache after the file had changed. Use an address
+that was never used, such as `?` and the time.
+
 ## How these were measured
 
 The test pages were loaded over D-Bus as `data:text/html;base64,...` pages,

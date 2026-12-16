@@ -36,7 +36,8 @@ Download a file, copy it to a USB stick, plug the stick into the car.
 
 Plugging the same stick in again does nothing: those versions are already
 installed, or those apps already removed. A stick with an older package
-installs the older version, which is also how a bad update is undone.
+installs the older version, which is also how a bad update is undone. (Since
+2026-12-16 a whole release needs `nac-allow-older.txt` for that.)
 
 ## What the NAC knows already (firmware 42.01.72.32)
 
@@ -241,6 +242,34 @@ lines are appended to `/Data/mnt-wt/custom/update.log`.
 Paths come from variables (`MEDIA=/media`, `CUSTOM=/Data/mnt-wt/custom`),
 so the script can be tested on the build VM with folders standing in for
 the stick and `/Data`.
+
+### The page on the NAC's screen (2026-12-16)
+
+From the first change on (or when there is a problem to report) the updater
+opens the browser with its own page, `/tmp/nac-usbupdate-ui/update.html`. The
+page is part of the script, so the updater stays one file.
+
+- The page reads `status.js` beside it every second as a `<script>`. It needs no
+  server: nac-appserver is replaced by the same update. The updater replaces
+  `status.js` with a rename. Text from the stick (file names) is reduced to
+  ASCII and quoted before it goes in, and shown with `textContent`.
+- **Each read needs a new address** (`status.js?<time>`). With a counter that
+  started at 0 the browser served the copy from the page before, so a second
+  update would have shown the first one's result.
+- `ui_show` runs on its own, so a browser that doesn't answer never holds up the
+  update. It tries for 2 minutes. At boot the browser got its page window at
+  about 69 s and then loaded its start page over ours, so for the first 3
+  minutes of uptime the page is put back, 3 loads at most.
+- Not shown for the manager's inbox, for versions already installed, or for a
+  refused older release: a stick left in the car must not open it at every start.
+
+A release older than an installed app is refused, unless `nac-allow-older.txt`
+is on the stick or it comes from the manager. Of several releases the newest is
+used; if that one is damaged, nothing is installed.
+
+Tried on the bench with harmless packages, also over a reboot with the "stick"
+already there. Not tried: a real stick, and Android Auto or the reversing
+camera in front.
 
 ## Getting the updater onto a NAC the first time
 

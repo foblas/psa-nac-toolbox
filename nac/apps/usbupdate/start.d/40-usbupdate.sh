@@ -7,10 +7,13 @@
 #   nac-release-<version>.tar.gz        update the installed apps as a release
 #   nac-remove-<app>.txt                remove that app
 #   nac-remove-all.txt                  remove every app but this updater
+#   nac-allow-older.txt                 with a release: go back to an older one
 # and writes what it did to nac-update-result.txt on the stick (and to
 # /Data/mnt-wt/custom/update.log). A stick is handled once per plug-in, also
 # when it is plugged in again before the next round.
 # NAC UART Manager submits the same packages through an inbox under CUSTOM.
+# While it changes something from a stick, or has a problem to report, it opens
+# the NAC's browser with a page that shows the progress and the result.
 #
 #   40-usbupdate.sh             the loop
 #   40-usbupdate.sh --once      one round, then exit
@@ -45,6 +48,12 @@ INBOX=$CUSTOM/.update-inbox
 # to a drive (nac/apps/appserver/src/logcopy.h). A link to "pid-<pid>".
 DRIVE_LOCK=$STATE/nac-usbdrive.lock
 RESULT_NAME=nac-update-result.txt
+# The page on the NAC's screen: it reads status.js next to it every second, so
+# it needs no server (nac-appserver is replaced by the same update).
+UIDIR=$STATE/nac-usbupdate-ui
+DBUS_SEND=${DBUS_SEND:-dbus-send}
+UI_WAIT=${UI_WAIT:-2}        # seconds between two tries to reach the browser
+UPTIME=${UPTIME:-/proc/uptime}
 ME=usbupdate
 
 # --- small helpers -----------------------------------------------------------
@@ -52,6 +61,11 @@ ME=usbupdate
 say() {                      # one line of the result
     echo "$*"
     echo "$*" >> "$RES"
+}
+
+fail() {                     # one line of the result, about a problem
+    BAD=1
+    say "$*"
 }
 
 firstline() {                # first line of a file, without a CR
@@ -106,6 +120,184 @@ drive_lock() {               # take DRIVE_LOCK; fails while another program has 
 
 drive_unlock() {
     [ "$(readlink "$DRIVE_LOCK" 2>/dev/null)" = "pid-$$" ] && rm -f "$DRIVE_LOCK"
+}
+
+# --- the page on the NAC's screen --------------------------------------------
+
+js_text() {                  # lines safe inside a "..." of status.js
+    tr -d '\r' | tr -c '\n -~' '?' | sed 's/[\\"]/\\&/g'
+}
+
+# app_title APP DIR: the app's name for the screen; DIR is its unpacked package
+# or CUSTOM
+app_title() {
+    local t
+    case $1 in
+    appserver) t="App service" ;;
+    "$ME") t="USB updater" ;;
+    *) t=$(sed -n 's/^title=//p' "$2/share/$1/settings" 2>/dev/null | head -n 1) ;;
+    esac
+    echo "${t:-$1}"
+}
+
+ui_status() {                # ui_status true|false(busy) TITLE TEXT
+    {
+        printf 'nacUpdate({busy:%s,bad:%s,step:%s,total:%s,title:"%s",text:"%s",lines:[' \
+            "$1" "${BAD:-0}" "$STEP" "$TOTAL" "$(echo "$2" | js_text)" "$(echo "$3" | js_text)"
+        tail -n +2 "$RES" | js_text | sed 's/.*/"&",/'
+        echo '""]});'
+    } > "$UIDIR/status.new" && mv -f "$UIDIR/status.new" "$UIDIR/status.js"
+}
+
+ui_busy() {                  # ui_busy TITLE TEXT: show what is being done now
+    [ -n "$UI" ] || return 0
+    mkdir -p "$UIDIR"
+    ui_status true "$1" "$2"
+    ui_open
+}
+
+ui_done() {                  # the result; no page if there was nothing to do
+    local title text
+    [ -n "$UI" ] && [ -n "$UI_SHOWN$BAD" ] || return 0
+    if [ -z "$BAD" ]; then
+        title="The update is finished"
+        [ -n "$REL" ] && title="NAC release $REL is installed"
+    elif [ -n "$CHANGED" ]; then
+        title="The update isn't complete"
+    else
+        title="Nothing was updated"
+    fi
+    text="You can remove the drive."
+    [ -n "$BAD" ] && [ -n "$SAVED" ] &&
+        text="$text The details below are also on it, in $RESULT_NAME."
+    mkdir -p "$UIDIR"
+    ui_status false "$title" "$text"
+    ui_open
+}
+
+ui_open() {                  # bring the page up, once per stick
+    [ -z "$UI_SHOWN" ] || return 0
+    UI_SHOWN=1
+    ui_page > "$UIDIR/update.html"
+    UI_ID=$(cut -d' ' -f1 "$UPTIME" 2>/dev/null)-$$
+    echo "$UI_ID" > "$UIDIR/id"
+    # on its own: the browser may not be there yet, and the update doesn't wait
+    ( ui_show "$UI_ID" > "$UIDIR/browser.log" 2>&1 < /dev/null & )
+}
+
+browser() {                  # browser OBJECT METHOD [ARG]: a call to its engine
+    $DBUS_SEND --system --print-reply --dest=conn.brw.Browser1000000 "$@" 2>/dev/null
+}
+
+# Load the page into the browser and show the browser's screen (the same calls
+# as manager/src/nac_manager/browser.py). Tries for 2 minutes. While the NAC
+# starts, the browser loads its own start page a little later, over ours: look
+# again for a while then, but not later, when the user may have left the page.
+ui_show() {                  # ui_show ID
+    local i w url up left
+    DBUS_SYSTEM_BUS_ADDRESS=${DBUS_SYSTEM_BUS_ADDRESS:-unix:path=/run/dbus/system_bus_socket}
+    export DBUS_SYSTEM_BUS_ADDRESS
+    url="file://$UIDIR/update.html?$1"
+    left=3
+    i=0
+    while [ $i -lt 60 ]; do
+        [ "$(cat "$UIDIR/id" 2>/dev/null)" = "$1" ] || return 0   # a newer update's page
+        i=$((i + 1))
+        w=$(browser /Browser conn.brw.IBrowser.getPageWindows | grep -o 'int64 [0-9]*' | head -n 1)
+        w=/Browser/IWebPageWindow${w#int64 }
+        if [ "$w" != /Browser/IWebPageWindow ] &&
+            ! browser "$w" conn.brw.IWebPageWindow.getUrl | grep -qF "update.html?$1"; then
+            if browser "$w" conn.brw.IWebPageWindow.load "string:$url" | grep -q 'int32 0' &&
+                $DBUS_SEND --system --print-reply --dest=com.ovip.hmi.PortalBrowserService \
+                    /OPortalBrowserHMIService \
+                    com.ovip.hmi.PortalBrowserHMIService.sltShowPortalBrowserScreen int32:0; then
+                echo "shown ($i)"
+                left=$((left - 1))
+            fi
+        fi
+        if [ $left -lt 3 ]; then
+            up=$(cut -d. -f1 "$UPTIME" 2>/dev/null)
+            [ $left -gt 0 ] && [ "${up:-999}" -lt 180 ] || return 0
+        fi
+        sleep "$UI_WAIT"
+    done
+    echo "the browser didn't answer"
+}
+
+# ES5: the NAC's browser is an old WebKit.
+ui_page() {
+    cat << 'EOF'
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>NAC update</title>
+<style>
+body { margin: 0; background: #17212b; color: #fff; font: 28px sans-serif; }
+#box { position: absolute; left: 80px; right: 80px; top: 60px; }
+h1 { font-size: 52px; margin: 0 0 16px; font-weight: normal; }
+#text { color: #c5d0da; }
+#keep { margin-top: 12px; color: #ffb74d; }
+#bar { height: 16px; margin: 36px 0; background: #2c3b4a; border-radius: 8px; overflow: hidden; }
+#fill { height: 16px; width: 0; background: #3fa7f5; }
+#lines { font-size: 22px; line-height: 32px; height: 288px; overflow: hidden; color: #c5d0da; }
+#back { display: none; position: absolute; right: 0; top: 520px; padding: 18px 60px;
+        background: #3fa7f5; border-radius: 8px; }
+.bad h1 { color: #ffb74d; }
+</style>
+</head>
+<body>
+<div id="box">
+<h1 id="title">NAC update</h1>
+<div id="text"></div>
+<div id="keep">Don't remove the drive, and don't switch the car off.</div>
+<div id="bar"><div id="fill"></div></div>
+<div id="lines"></div>
+<div id="back">Back</div>
+</div>
+<script>
+var busy = true;
+function el(id) { return document.getElementById(id); }
+function nacUpdate(s) {
+    var i, row, lines = s.lines.slice(0, -1);
+    busy = s.busy;
+    document.body.className = s.bad ? 'bad' : '';
+    el('title').textContent = s.title;
+    el('text').textContent = s.text;
+    el('keep').style.display = s.busy ? 'block' : 'none';
+    el('bar').style.display = s.busy ? 'block' : 'none';
+    el('fill').style.width = (s.total ? Math.round(100 * s.step / (s.total + 1)) : 5) + '%';
+    el('back').style.display = s.busy ? 'none' : 'block';
+    el('lines').innerHTML = '';
+    el('lines').style.marginTop = s.busy ? '0' : '36px';
+    lines = lines.slice(-9);
+    for (i = 0; i < lines.length; i++) {
+        row = document.createElement('div');
+        row.textContent = lines[i];
+        el('lines').appendChild(row);
+    }
+}
+function read() {
+    var s = document.createElement('script');
+    // a new address each time: the browser keeps the files of earlier pages
+    s.src = 'status.js?' + new Date().getTime();
+    s.onload = s.onerror = function () {
+        document.body.removeChild(s);
+        if (busy) { setTimeout(read, 1000); }
+    };
+    document.body.appendChild(s);
+}
+el('back').onclick = function () {
+    history.back();
+    setTimeout(function () {
+        location.href = 'file:///Data/mnt-wt/custom/share/appserver/nac-page.html';
+    }, 3000);
+};
+read();
+</script>
+</body>
+</html>
+EOF
 }
 
 has_line() {                 # has_line LINE FILE
@@ -201,13 +393,15 @@ remove_app() {
     local app note rel
     app=$1
     if [ "$app" = "$ME" ]; then
-        say "$app: the USB updater can't remove itself"
+        fail "$app: the USB updater can't remove itself"
         return
     fi
     if [ ! -d "$APPS/$app" ]; then
         say "$app: isn't installed"
         return
     fi
+    CHANGED=1
+    ui_busy "Removing" "$(app_title "$app" "$CUSTOM")"
     stop_programs "$APPS/$app/FILES"
     note=
     if [ -f "$APPS/$app/remove.sh" ]; then
@@ -261,35 +455,35 @@ unpack() {
     i=$2
     base=${f##*/}
     if ! gzip -t "$f" 2>/dev/null || ! gzip -dc "$f" 2>/dev/null | tar -tf - > "$WORK/$i.list" 2>/dev/null; then
-        say "$base: the file is damaged, copy it again"
+        fail "$base: the file is damaged, copy it again"
         return
     fi
     while IFS= read -r p; do
         p=${p#./}
         [ -z "$p" ] && continue
         if ! allowed_path "$p"; then
-            say "$base: not a NAC update file ($p)"
+            fail "$base: not a NAC update file ($p)"
             return
         fi
     done < "$WORK/$i.list"
     if [ "$3" = release ] && { ! gzip -dc "$f" 2>/dev/null | tar -tvf - > "$WORK/$i.types" 2>/dev/null ||
         grep -qv '^[-d]' "$WORK/$i.types"; }; then
-        say "$base: invalid file type in release package"
+        fail "$base: invalid file type in release package"
         return
     fi
     mkdir -p "$WORK/$i"
     if ! gzip -dc "$f" 2>/dev/null | tar -xf - -C "$WORK/$i" 2>/dev/null; then
-        say "$base: the file is damaged, copy it again"
+        fail "$base: the file is damaged, copy it again"
         return
     fi
     app=$(firstline "$WORK/$i/APP")
     ver=$(firstline "$WORK/$i/VERSION")
     if ! valid_name "$app" || ! valid_version "$ver"; then
-        say "$base: not a NAC update file (APP or VERSION)"
+        fail "$base: not a NAC update file (APP or VERSION)"
         return
     fi
     if [ "$app" = "$ME" ] && [ ! -f "$WORK/$i/start.d/40-usbupdate.sh" ]; then
-        say "$base: not a NAC update file (no updater in it)"
+        fail "$base: not a NAC update file (no updater in it)"
         return
     fi
     echo "$i $app $base" >> "$WORK/pkgs"
@@ -319,7 +513,7 @@ release_apps() {
 # Validate the whole bundle before any of its packages can be installed. Every
 # app in it is installed: one new to this NAC comes with its settings file,
 # which has it switched off until the NAC settings page switches it on.
-unpack_release() {           # unpack_release ARCHIVE
+unpack_release() {           # unpack_release ARCHIVE [manager]
     local f base ver app apps names i pkg
     f=$1
     base=${f##*/}
@@ -336,13 +530,13 @@ unpack_release() {           # unpack_release ARCHIVE
         [ "$(sort "$WORK/release.list")" != "$(printf 'RELEASE\n%s\n' "$names" | sort)" ] ||
         ! gzip -dc "$f" 2>/dev/null | tar -tvf - > "$WORK/release.types" 2>/dev/null ||
         grep -qv '^-' "$WORK/release.types"; then
-        say "$base: invalid NAC release archive"
+        fail "$base: invalid NAC release archive"
         return 1
     fi
     if ! mkdir "$WORK/release" ||
         ! gzip -dc "$f" 2>/dev/null | tar -xf - -C "$WORK/release" 2>/dev/null ||
         [ "$(firstline "$WORK/release/RELEASE")" != "$ver" ]; then
-        say "$base: invalid NAC release version or contents"
+        fail "$base: invalid NAC release version or contents"
         return 1
     fi
     i=0
@@ -351,10 +545,23 @@ unpack_release() {           # unpack_release ARCHIVE
         pkg=nac-update-$app-$ver.tar.gz
         unpack "$WORK/release/$pkg" "$i" release
         if ! has_line "$i $app $pkg" "$WORK/pkgs" || [ "$(firstline "$WORK/$i/VERSION")" != "$ver" ]; then
-            say "$base: invalid package $pkg"
+            fail "$base: invalid package $pkg"
             return 1
         fi
     done
+    # An old release on a stick left in the car would undo a newer one at the
+    # next start. The manager shows both versions before it sends a release.
+    if [ "$2" != manager ] && [ ! -f "${f%/*}/nac-allow-older.txt" ]; then
+        for app in $apps; do
+            pkg=$(firstline "$APPS/$app/VERSION")
+            if valid_version "$pkg" && [ "$pkg" -gt "$ver" ]; then
+                say "NAC release $ver is older than what is installed ($app: $pkg), not installed"
+                say "To go back to it, put a file named nac-allow-older.txt on the stick"
+                return 1
+            fi
+        done
+    fi
+    REL=$ver
     say "NAC release $ver"
 }
 
@@ -382,14 +589,15 @@ install_pkg() {              # install_pkg DIR APP NAME [release]
     while IFS= read -r rel; do
         o=$(owner_of "$rel" "$app")
         if [ -n "$o" ]; then
-            say "$app: $rel belongs to $o, not installed"
+            fail "$app: $rel belongs to $o, not installed"
             return 1
         fi
     done < "$new"
 
+    ui_busy "Installing ${REL:+NAC release $REL}" "$(app_title "$app" "$dir") ($STEP of $TOTAL)"
     if [ "$app" = "$ME" ]; then
         if ! sh -n "$dir/start.d/40-usbupdate.sh" 2>/dev/null; then
-            say "$app: the new updater is damaged, not installed"
+            fail "$app: the new updater is damaged, not installed"
             return 1
         fi
         rm -rf "$WORK/$ME.rec"
@@ -398,6 +606,7 @@ install_pkg() {              # install_pkg DIR APP NAME [release]
         stop_programs "$new" "$rec/FILES"
     fi
 
+    CHANGED=1
     # the files: a rename each, the replaced file kept as .old; settings
     # only where there are none
     while IFS= read -r rel; do
@@ -450,7 +659,7 @@ install_pkg() {              # install_pkg DIR APP NAME [release]
         start_services "$new"
     fi
     if [ -z "$ok" ]; then
-        say "$app: install.sh failed, plug the stick in again to retry"
+        fail "$app: install.sh failed, plug the stick in again to retry"
         return 1
     fi
     # the updater's own line comes after its self-test (handle_stick)
@@ -470,7 +679,7 @@ check_new_self() {          # check_new_self OLDVERSION
     rm -rf "$APPS/$ME"
     [ -d "$WORK/$ME.rec" ] && cp -r "$WORK/$ME.rec" "$APPS/$ME"
     sync
-    say "$ME: the new updater failed its self-test, kept ${old:-the old one}"
+    fail "$ME: the new updater failed its self-test, kept ${old:-the old one}"
     return 1
 }
 
@@ -488,6 +697,7 @@ write_result() {             # write_result SOURCE [manager]
     mount -o remount,rw "$1" 2>/dev/null && rw=1
     if cp "$RES" "$1/$RESULT_NAME" 2>/dev/null; then
         echo "result written to $1"
+        SAVED=1
     else
         echo "couldn't write the result to $1"
     fi
@@ -496,24 +706,33 @@ write_result() {             # write_result SOURCE [manager]
 }
 
 collect_packages() {         # collect_packages DIR [manager]
-    local stick f release n i
+    local stick f release best n i
     stick=$1
     release=
-    for f in "$stick"/nac-release-*.tar.gz; do
+    best=
+    for f in "$stick"/nac-release-*.tar.gz; do   # the newest one
         [ -f "$f" ] || continue
-        if [ -n "$release" ]; then
-            say "Copy one NAC release archive per stick"
-            return 1
+        n=${f##*/nac-release-}
+        n=${n%.tar.gz}
+        if ! valid_version "$n"; then
+            [ -n "$release" ] || release=$f     # unless there is a proper one
+        elif [ -z "$best" ] || [ "$n" -gt "$best" ]; then
+            best=$n
+            release=$f
         fi
-        release=$f
     done
+    if [ -n "$release" ]; then
+        for f in "$stick"/nac-release-*.tar.gz; do
+            [ "$f" = "$release" ] || say "${f##*/}: not used, ${release##*/} is"
+        done
+    fi
     if [ -n "$release" ]; then
         for f in "$stick"/nac-update-*.tar.gz "$stick"/nac-remove-*.txt; do
             [ -f "$f" ] || continue
-            say "Use the NAC release archive by itself, without individual updates or removal files"
+            fail "Use the NAC release archive by itself, without individual updates or removal files"
             return 1
         done
-        unpack_release "$release" || return 1
+        unpack_release "$release" "$2" || return 1
         : > "$WORK/release.start"
         return
     fi
@@ -529,7 +748,7 @@ collect_packages() {         # collect_packages DIR [manager]
         elif valid_name "$n"; then
             remove_app "$n"
         else
-            say "${f##*/}: not a NAC remove file"
+            fail "${f##*/}: not a NAC remove file"
         fi
     done
 
@@ -547,6 +766,9 @@ handle_source() {            # handle_source DIR [manager]
     stick=$1
     source=$2
     : > "$RES"
+    BAD= CHANGED= REL= SAVED= UI_SHOWN= STEP=0 TOTAL=0
+    UI=1
+    [ "$source" = manager ] && UI=     # the manager shows it on the PC
     if [ "$source" = manager ]; then
         say "NAC manager package update, $(date '+%Y-%m-%d %H:%M:%S')"
     else
@@ -563,12 +785,16 @@ handle_source() {            # handle_source DIR [manager]
     # one package per app; the updater's own last
     self=
     while read -r i app base; do
+        TOTAL=$((TOTAL + 1))
+    done < "$WORK/pkgs"
+    while read -r i app base; do
+        [ "$app" = "$ME" ] || STEP=$((STEP + 1))
         n=0
         while read -r j a b; do
             [ "$a" = "$app" ] && n=$((n + 1))
         done < "$WORK/pkgs"
         if [ $n -gt 1 ]; then
-            say "$base: two files for $app on the stick, neither installed"
+            fail "$base: two files for $app on the stick, neither installed"
         elif [ "$app" = "$ME" ]; then
             self="$i $base"
         elif install_pkg "$WORK/$i" "$app" "$base" "$mode" && [ "$mode" = release ]; then
@@ -579,6 +805,7 @@ handle_source() {            # handle_source DIR [manager]
         fi
     done < "$WORK/pkgs"
     if [ "$mode" = release ]; then
+        [ -n "$UI_SHOWN" ] && ui_busy "Installing NAC release $REL" "Starting the apps"
         sort -u "$WORK/release.start" > "$WORK/release.services"
         start_services "$WORK/release.services" release
     fi
@@ -586,6 +813,7 @@ handle_source() {            # handle_source DIR [manager]
     newself=
     if [ -n "$self" ]; then
         set -- $self
+        STEP=$TOTAL
         old_self=$(firstline "$APPS/$ME/VERSION")
         if install_pkg "$WORK/$1" "$ME" "$2"; then
             if check_new_self "$old_self"; then
@@ -596,6 +824,7 @@ handle_source() {            # handle_source DIR [manager]
     fi
 
     write_result "$stick" "$source"
+    ui_done
     rm -rf "$WORK"
     rm -f "$RES"
     if [ -n "$newself" ]; then
@@ -652,7 +881,7 @@ round() {
 }
 
 selftest() {
-    for t in sh tar gzip readlink ln find sort head tr mv cp rm mkdir chmod kill sleep mount sync date; do
+    for t in sh tar gzip readlink ln find sort head tail tr sed cut mv cp rm mkdir chmod kill sleep mount sync date; do
         if ! which "$t" > /dev/null 2>&1; then
             echo "selftest: $t missing"
             return 1

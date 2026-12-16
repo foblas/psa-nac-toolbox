@@ -44,6 +44,9 @@ case_init() {
     export MEDIA=$C/media CUSTOM=$C/custom STATE=$C/state LOGDIR=$C/log SETTLE=0 INTERVAL=1
     export MOUNTINFO=$C/mountinfo SYSBLOCK=$C/sys
     : > "$MOUNTINFO"
+    # the browser: a stand-in for dbus-send that notes the calls and answers them
+    export DBUS_SEND="sh $WS/dbus.sh" DBUS_NOTE=$C/browser UI_WAIT=1 UPTIME=$C/uptime
+    echo "5000.00 1.00" > "$UPTIME"
     cp "$WS/updater.sh" "$CUSTOM/start.d/40-usbupdate.sh"
     N=0
 }
@@ -65,6 +68,13 @@ mkpkg() {
         ( cd "$t" && tar -czf "$out" $(ls) )
     fi
     rm -rf "$t"
+}
+
+# screen: wait for the page's calls to the browser, then note them
+screen() {
+    i=0
+    while [ ! -f "$DBUS_NOTE.shown" ] && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+    cat "$DBUS_NOTE.calls" "$DBUS_NOTE.shown" >> "$C/out.txt" 2>/dev/null
 }
 
 # plug FILE...: unplug the stick and plug in a new one with these files
@@ -119,6 +129,18 @@ cleanup() {
     done
 }
 '''
+
+DBUS = r"""#!/bin/sh
+# stand-in for dbus-send: the browser's answers; $DBUS_NOTE.gone = not running yet
+[ -f "$DBUS_NOTE.gone" ] && { echo gone >> "$DBUS_NOTE.calls"; rm "$DBUS_NOTE.gone"; exit 1; }
+case "$*" in
+*getPageWindows*) printf '   array [\n      int64 1234\n   ]\n' ;;
+*getUrl*) echo "   string \"$(cat "$DBUS_NOTE.url" 2>/dev/null)\"" ;;
+*IWebPageWindow1234*.load*) for a in "$@"; do u=${a#string:}; done
+    echo "$u" > "$DBUS_NOTE.url"; echo "load $u" >> "$DBUS_NOTE.calls"; echo "   int32 0" ;;
+*sltShowPortalBrowserScreen*) echo "screen shown" >> "$DBUS_NOTE.shown" ;;
+esac
+"""
 
 SVC_START = '#!/bin/sh\nexec "$CUSTOM/bin/sleep" 300\n'
 
@@ -635,6 +657,95 @@ def test_release_refuses_a_bad_inner_version_before_installing(r: Result) -> Non
     assert not any(name.startswith("custom/apps/") for name in r.files)
 
 
+# --- several releases, older ones ----------------------------------------------------
+
+@case("""
+cp "$WS/releases/nac-release-5.tar.gz" "$C/pkgs/"; plug nac-release-5.tar.gz
+echo junk > "$S/nac-release-4.tar.gz"; echo junk > "$S/nac-release-10 (1).tar.gz"
+run_once
+""")
+def test_the_newest_of_several_releases(r: Result) -> None:
+    has(r.stick_result(), "NAC release 5", "appserver: installed 5",
+        "nac-release-4.tar.gz: not used, nac-release-5.tar.gz is")
+    assert "damaged" not in r.stick_result() and "invalid" not in r.stick_result()
+
+
+@case("cp $WS/releases/nac-release-5.tar.gz $C/pkgs/; echo junk > $C/pkgs/nac-release-10.tar.gz; "
+      "plug nac-release-10.tar.gz nac-release-5.tar.gz; run_once; screen")
+def test_a_damaged_newest_release_is_not_replaced_by_an_older_one(r: Result) -> None:
+    has(r.stick_result(), "nac-release-10.tar.gz: invalid NAC release archive")   # 10 > 5, not "10" < "5"
+    assert not any(name.startswith("custom/apps/") for name in r.files)
+    has(r.file("state/nac-usbupdate-ui/status.js"), "busy:false", "bad:1", "Nothing was updated")
+
+
+OLDER = """
+mkdir -p "$CUSTOM/apps/topswipe" "$CUSTOM/apps/aanav"
+echo 12 > "$CUSTOM/apps/topswipe/VERSION"; echo manager > "$CUSTOM/apps/aanav/VERSION"
+cp "$WS/releases/nac-release-5.tar.gz" "$C/pkgs/"
+"""
+
+
+@case(OLDER + "plug nac-release-5.tar.gz; run_once")
+def test_an_older_release_is_refused(r: Result) -> None:
+    has(r.stick_result(), "NAC release 5 is older than what is installed (topswipe: 12), not installed",
+        "nac-allow-older.txt")
+    assert r.file("custom/apps/topswipe/VERSION") == "12"
+    assert r.file("custom/apps/appserver/VERSION") is None
+    assert not any("nac-usbupdate-ui" in name for name in r.files), "a stick left in the car opens no page"
+
+
+@case(OLDER + "touch $C/pkgs/nac-allow-older.txt; plug nac-release-5.tar.gz nac-allow-older.txt; run_once")
+def test_an_older_release_when_asked_for(r: Result) -> None:
+    has(r.stick_result(), "topswipe: installed 5 (was 12)", "aanav: installed 5 (was manager)")
+
+
+@case(OLDER + "mkdir -p $CUSTOM/.update-inbox/job-r; cp $C/pkgs/* $CUSTOM/.update-inbox/job-r/; run_once")
+def test_an_older_release_from_the_manager(r: Result) -> None:
+    has(r.file("custom/.update-inbox/job-r/nac-update-result.txt"), "topswipe: installed 5 (was 12)")
+    assert not any("nac-usbupdate-ui" in name for name in r.files), "the manager shows the progress itself"
+
+
+# --- the page on the NAC's screen ----------------------------------------------------
+
+STATUS = "state/nac-usbupdate-ui/status.js"
+
+
+@case("cp $WS/releases/nac-release-5.tar.gz $C/pkgs/; plug nac-release-5.tar.gz; run_once; screen")
+def test_screen_shows_a_release(r: Result) -> None:
+    has(r.out, "load file://", "/state/nac-usbupdate-ui/update.html?5000.00-", "screen shown")
+    assert r.out.count("load file://") == 1
+    assert STATUS in r.files
+
+
+@case("mkpkg a1; plug nac-update-a1.tar.gz; run_once; screen; cat $STATE/nac-usbupdate-ui/status.js >> $C/out.txt")
+def test_screen_result(r: Result) -> None:
+    has(r.out, 'nacUpdate({busy:false,bad:0,step:1,total:1,title:"The update is finished",'
+               'text:"You can remove the drive.",lines:["alpha: installed 1",\n""]});')
+
+
+@case("mkpkg a1; plug nac-update-a1.tar.gz; run_once; screen; rm -rf $STATE/nac-usbupdate-ui $DBUS_NOTE.*; "
+      "plug nac-update-a1.tar.gz; run_once; sleep 1")
+def test_no_screen_when_nothing_is_new(r: Result) -> None:
+    has(r.stick_result(), "already installed")
+    assert not any("nac-usbupdate-ui" in name for name in r.files)
+
+
+@case("""mkpkg a1; plug nac-update-a1.tar.gz; echo junk > "$S/nac-update-a\\\\\\"b.tar.gz"
+run_once; screen; cat $STATE/nac-usbupdate-ui/status.js >> $C/out.txt""")
+def test_screen_names_from_the_stick_are_quoted(r: Result) -> None:
+    has(r.out, "bad:1", "The update isn't complete", r'"nac-update-a\\\"b.tar.gz: the file is damaged')
+
+
+@case("touch $DBUS_NOTE.gone; echo '40.00 1.00' > $UPTIME; mkpkg a1; plug nac-update-a1.tar.gz; run_once; "
+      "screen; echo data:start > $DBUS_NOTE.url; rm $DBUS_NOTE.shown; screen; "
+      "echo '500.00 1.00' > $UPTIME; sleep 3; echo data:user > $DBUS_NOTE.url; sleep 3; cat $DBUS_NOTE.url >> $C/out.txt")
+def test_screen_while_the_nac_starts(r: Result) -> None:
+    """The browser isn't there at first, then loads its start page over ours:
+    the page comes up again, but not once the NAC runs (the user left it)."""
+    has(r.out, "gone", "data:user")
+    assert r.out.count("screen shown") == 2
+
+
 RELEASE_APPS = ("aanav", "aawifi", "appserver", "newer", "topswipe", "usbupdate")
 
 
@@ -706,6 +817,7 @@ def workspace_tar() -> bytes:
     with tarfile.open(fileobj=buf, mode="w") as tar:
         add("updater.sh", updater_text().encode(), 0o755)
         add("lib.sh", LIB.encode())
+        add("dbus.sh", DBUS.encode())
         for tree, files in TREES.items():
             for path, text in files.items():
                 mode = 0o755 if path.endswith(".sh") or path.startswith("bin/") else 0o644

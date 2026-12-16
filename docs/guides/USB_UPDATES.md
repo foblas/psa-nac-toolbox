@@ -37,8 +37,19 @@ with **Browse…**. Click **Review changes** to check each app's current and tar
 version on the NAC, then click **Apply release**.
 
 For USB, copy just the release archive to the top folder of the FAT32 stick.
-The results appear in `nac-update-result.txt`. Keep the NAC running
+The NAC's screen shows the progress and the result (see "On the NAC's screen"
+below), and the result is also in `nac-update-result.txt`. Keep the NAC running
 until the update finishes, especially when it restarts Android Auto.
+
+With more than one release on the stick, the NAC uses the newest. Don't put
+single app updates or remove files next to a release: nothing is installed then.
+
+**Going back to an older release:** the NAC refuses a release that is older than
+what is installed, so a forgotten stick can't undo an update. To go back on
+purpose, put an empty file named `nac-allow-older.txt` next to the older release
+on the stick, and make sure that it's the only release there. Delete the file
+afterwards. The manager doesn't need it: it shows both versions before it
+installs.
 
 An older updater needs a one-time upgrade. In the manager, click **Set up
 updater** in the update task or open **Apps & updates → USB updater → Install**.
@@ -60,8 +71,8 @@ the list of apps from the release itself.
    several apps on one stick, but only one file per app.
 3. **Plug the stick into the car.** Turn the car on (the NAC must be
    running), plug in the stick and wait about a minute. Leave the engine
-   running or the ignition on until you unplug it. You won't see anything
-   on the screen.
+   running or the ignition on until you unplug it. The NAC's screen shows
+   when it's done (see "On the NAC's screen" below).
 4. **Check the result.** Unplug the stick and plug it into a computer. A
    new file, `nac-update-result.txt`, says what happened, for example:
 
@@ -80,7 +91,21 @@ packages that include the settings page or an app's settings description.
 
 **Going back to an older version:** put the older file on the stick
 (`nac-update-appserver-12.tar.gz`) and plug it in. The NAC installs
-whichever version is on the stick.
+whichever version is on the stick. (A whole release needs one more file, see
+above.)
+
+## On the NAC's screen
+
+When the NAC installs or removes something from a stick, it opens
+**Connected Apps** by itself and shows what it is doing. At the end the page says
+that you can remove the drive, or what went wrong. **Back** returns to the page
+that was open in Connected Apps before. To return to the radio or the map, use
+the NAC's own buttons.
+
+The page doesn't open when there is nothing to do: the same version is already
+installed, or the release on the stick is older. The update goes on without the
+page if Connected Apps doesn't start. The page needs a USB updater that has it,
+so the update that brings it doesn't show it yet.
 
 ## Installing packages from the NAC UART Manager
 
@@ -115,6 +140,8 @@ first.
 | `appserver: installed 13 (was 12)` | Done. | Nothing. |
 | `appserver: installed 13 (was manager)` | Done. Before, it was installed with the NAC UART Manager. | Nothing. |
 | `appserver: 13 is already installed` | That version was already there, so nothing changed. Plugging the same stick in twice does this. | Nothing. |
+| `nac-release-17.tar.gz: not used, nac-release-18.tar.gz is` | There was more than one release on the stick. The newest was used. | Nothing. You can delete the old one. |
+| `NAC release 17 is older than what is installed (...), not installed` | Nothing was changed. | Nothing, or see "Going back to an older release". |
 | `topswipe: removed` | Done. | Nothing. |
 | `topswipe: isn't installed` | There was nothing to remove. | Nothing. |
 | `all: no apps to remove` | `nac-remove-all.txt` found no apps. | Nothing. |
