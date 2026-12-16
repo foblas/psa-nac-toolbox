@@ -100,6 +100,18 @@ int cluster_lane_picto(int event, int side);
  * recommended ones), 0 for none (out all CLUSTER_LANE_NONE). */
 int cluster_lanes(const char *lanes, unsigned char out[CLUSTER_LANES]);
 
+/* The lane message's texts, with LANE_TEXT=1 in the settings file (an
+ * experiment, off by default; TomTom sent both empty on 2026-12-11):
+ *   NOM_SORTIE, the exit's name: 16 bytes filled with 0, so 15 of text
+ *   PANNEAU, the road sign: its text and a 0, at most CLUSTER_SIGN_TEXT bytes
+ * Which one a MATT draws isn't known, so both get the street (cut to fit, not
+ * within a character) with a mark in front: "1:" in the first, "2:" in the
+ * second. sign's length is returned, with its 0; 1 for no street. */
+#define CLUSTER_EXIT_TEXT 16
+#define CLUSTER_SIGN_TEXT 74  /* the mark, a street (at most 71) and the 0; the NAC's limit is 100 */
+size_t cluster_lane_text(const char *street, unsigned char exit_name[CLUSTER_EXIT_TEXT],
+                         unsigned char sign[CLUSTER_SIGN_TEXT]);
+
 /* What the displays should show. Equal states send nothing. */
 struct cluster_state {
     int active;
@@ -127,6 +139,7 @@ struct cluster_state {
      * 0x169 without its arrow and distance (63, 0x1FFF), and the bar only in
      * the lanes, the pop-up's SEG_DEC all 0 */
     unsigned char lane_takeover;
+    int lane_text;  /* the street in the lane message's two text fields: cluster_lane_text() */
 };
 
 /* The pop-up's countdown bar for the metres to the turn: all 8 segments lit
@@ -162,6 +175,9 @@ void cluster_popup_update(struct cluster_popup *popup, const struct nav_state *n
 /* LOG=1 in the settings file (the last one wins; missing: 0): log each time the
  * pop-up opens and closes, with the street */
 int cluster_logging(const char *conf_path);
+
+/* LANE_TEXT=1, read the same way */
+int cluster_lane_texts(const char *conf_path);
 
 /* Why the pop-up that was open for maneuver before is gone in state (or gave
  * way to another one's), for the log */
@@ -253,6 +269,8 @@ int cluster_test_nav(int offset, int picto, int meters, const char *street, int 
 /* For nac-clustertest: the lane message's CARREFOUR, JUNCTION_VIEW and
  * PICTO_BIFURCATION in the next cluster_test_nav (0 = none) */
 void cluster_test_lane_view(int crossroad, int view, int picto, int takeover);
+/* For nac-clustertest --lane-text: the street in the lane message's texts too */
+void cluster_test_lane_text(int on);
 /* For nac-clustertest --sig: one setSignals call with the given signals,
  * "ID=HEX[,ID=HEX...]" (decimal IDs, no offset), e.g. "21=000000,28=02" */
 int cluster_test_raw(const char *spec);

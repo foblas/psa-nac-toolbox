@@ -723,6 +723,27 @@ nac-appserver does the same since then (`cluster_lane_crossroad`). With 0 it
 leaves the lanes out, so the pop-up keeps its arrow. Only 2 has been seen on
 the car's MATT so far.
 
+### The lane message's texts: NOM_SORTIE and PANNEAU (2026-12-16, car test pending)
+
+The lane message has two texts, both UTF-8: **NOM_SORTIE** (exit name, bytes
+9-24, 16 bytes filled with 0; `NavLaneMsg::setExitStreetName` refuses more than
+15) and **PANNEAU** (road sign, byte 25 on, ends with a 0;
+`setRoadPanelName` refuses more than 99). NavigationApp's `showJunctionView`
+fills them from the maneuver's `getExitName()` and `getSignPostText()`. TomTom
+sent both empty in the car capture of 2026-12-11, so it isn't known whether,
+or where, a MATT draws them. The bench MATT can't tell: it doesn't draw the
+motorway picture.
+
+**`LANE_TEXT=1`** in `etc/aanav.conf` (an experiment, off by default, at once)
+puts the next road's name in both, with a mark: `1:` in NOM_SORTIE (then at
+most 13 bytes of the name), `2:` in PANNEAU. A name without a mark is the
+pop-up's own (ZOOM). Off, the message is TomTom's 25 bytes as before. Once the
+car shows which one is drawn, the mark and the other text can go.
+
+Bench, 2026-12-16 (`nac-clustertest --lane-text`, read on the bus): accepted,
+and sent whole with both texts, 36 bytes for a short street and 98 for the
+longest; the MATT acknowledges it (`269 30 00 0A`).
+
 **The phone goes quiet while it reroutes** (same log). The phone's
 navigation status, 0x8003, was 3 (rerouting) right after its last turn, three
 times; no turns or distances followed until a new Android Auto session

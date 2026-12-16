@@ -1736,6 +1736,22 @@ def test_cluster_lane_sender():
             again = sink_calls(sink, repeats=True)[before:]
             check(len(again) >= 2 and all(call == lane for call in again),
                   f"lanes: their frame alone is repeated: {again}")
+            text = lambda data: ",".join(f"{c:02x}" for c in data)
+
+            def shown(exit_name, sign):
+                """Guiding goes on (a turn expires after 5 s) until the lanes have these texts"""
+                nav_send(sock, turn)
+                nav_send(sock, dict(dist, meters=300))
+                last = lanes()[-1]
+                return last.get("941") == text(exit_name.ljust(16, b"\0")) and last.get("942") == text(sign + b"\0")
+
+            check(lane.get("941") == text(bytes(16)) and lane.get("942") == "00", f"no texts by default: {lane}")
+            with open(conf, "w") as f:
+                f.write("CLUSTER=1\nLANE_TEXT=1\n")
+            check(wait_for(lambda: shown(b"1:M0", b"2:M0")), f"LANE_TEXT=1: both texts: {lanes()[-1]}")
+            with open(conf, "w") as f:
+                f.write("CLUSTER=1\nLANE_TEXT=0\n\n")
+            check(wait_for(lambda: shown(b"", b"")), "and off again")
         finally:
             p.terminate()
             p.wait(5)

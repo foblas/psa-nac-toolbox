@@ -145,6 +145,25 @@ size_t cluster_street(const char *road, unsigned char *out)
     return n + 1;
 }
 
+size_t cluster_lane_text(const char *street, unsigned char exit_name[CLUSTER_EXIT_TEXT],
+                         unsigned char sign[CLUSTER_SIGN_TEXT])
+{
+    memset(exit_name, 0, CLUSTER_EXIT_TEXT);
+    sign[0] = 0;
+    if (!*street)
+        return 1;
+    size_t n = strlen(street), max = CLUSTER_EXIT_TEXT - 3;  /* "1:" and at least one 0 */
+    if (n > max) {
+        n = max;
+        while (n > 0 && ((unsigned char)street[n] & 0xc0) == 0x80)  /* don't cut a character */
+            n--;
+    }
+    memcpy(exit_name, "1:", 2);
+    memcpy(exit_name + 2, street, n);
+    memcpy(sign, "2:", 2);
+    return 2 + cluster_street(street, sign + 2);
+}
+
 /* LANE_GUID codes for a lane's direction (LaneShape): the lane to take, other lanes */
 static unsigned lane_code(int shape, int recommended)
 {
@@ -504,12 +523,10 @@ static void put_zoom(struct dbus_buffer *b, const struct cluster_state *s, int e
     }
 }
 
-/* NavLaneMsg's signals: the lanes with the pop-up's distance and bar; no
- * crossroad, junction view, fork pictogram, exit or sign (their "none", as
- * NavLaneMsg::init sets them). end: no lanes, FIN_CONSIGNE 0. */
+/* NavLaneMsg's signals: the lanes with the pop-up's distance and bar; the
+ * exit and sign texts only with lane_text. end: no lanes, FIN_CONSIGNE 0. */
 static void put_lane(struct dbus_buffer *b, const struct cluster_state *s, int end)
 {
-    unsigned char none = 0;
     put1(b, SIG_LANE_TYPE, TYPE_INFONAV_LANE);
     for (int i = 0; i < CLUSTER_LANES; i++)
         put1(b, SIG_LANE_GUID_1 + i, end ? CLUSTER_LANE_NONE : s->lanes[i]);
@@ -523,9 +540,11 @@ static void put_lane(struct dbus_buffer *b, const struct cluster_state *s, int e
     /* TomTom's frame is 25 bytes: NOM_SORTIE is a fixed 16 (zeros when
      * there's no exit name). Sent as 1 byte, the frame was 10 bytes and the
      * MATT showed only a blank picture (bench, 2026-12-10/11). */
-    unsigned char exit_name[16] = {0};
+    unsigned char exit_name[CLUSTER_EXIT_TEXT], sign[CLUSTER_SIGN_TEXT];
+    size_t sign_len = cluster_lane_text(!end && s->lane_text && s->street_len ? (const char *)s->street : "",
+                                        exit_name, sign);
     put_signal(b, SIG_LANE_NOM_SORTIE, exit_name, sizeof exit_name);
-    put_signal(b, SIG_LANE_PANNEAU, &none, 1);
+    put_signal(b, SIG_LANE_PANNEAU, sign, sign_len);
 }
 
 void cluster_body(const struct cluster_state *s, int parts, struct dbus_buffer *body)
@@ -617,17 +636,28 @@ static const char *setting_value(const char *line, const char *key, char *value,
     return value;
 }
 
-int cluster_logging(const char *conf_path)
+/* KEY=0|1 (the last one wins; missing: 0) */
+static int read_switch(const char *conf_path, const char *key)
 {
     FILE *f = conf_path && *conf_path ? fopen(conf_path, "r") : NULL;
     char line[256], value[32];
     int on = 0;
     while (f && fgets(line, sizeof line, f))
-        if (setting_value(line, "LOG", value, sizeof value) && (value[0] == '0' || value[0] == '1'))
+        if (setting_value(line, key, value, sizeof value) && (value[0] == '0' || value[0] == '1'))
             on = value[0] == '1';
     if (f)
         fclose(f);
     return on;
+}
+
+int cluster_logging(const char *conf_path)
+{
+    return read_switch(conf_path, "LOG");
+}
+
+int cluster_lane_texts(const char *conf_path)
+{
+    return read_switch(conf_path, "LANE_TEXT");
 }
 
 int cluster_offset(const char *conf_path)
@@ -843,7 +873,12 @@ int cluster_test_inject(int offset, const char *song, const char *artist)
     return send_signals(&body);  /* connects first */
 }
 
-static int g_test_crossroad, g_test_view, g_test_picto, g_test_takeover;
+static int g_test_crossroad, g_test_view, g_test_picto, g_test_takeover, g_test_lane_text;
+
+void cluster_test_lane_text(int on)
+{
+    g_test_lane_text = on;
+}
 
 void cluster_test_lane_view(int crossroad, int view, int picto, int takeover)
 {
@@ -864,6 +899,7 @@ int cluster_test_nav(int offset, int picto, int meters, const char *street, int 
     s.distance = s.active ? cluster_distance_code(meters) : DISTANCE_UNKNOWN;
     s.street_len = cluster_street(s.active ? street : "", s.street);
     s.lane_count = cluster_lanes(lanes, s.lanes);
+    s.lane_text = g_test_lane_text;
     s.lane_crossroad = (unsigned char)(g_test_crossroad & 15);
     s.lane_view = (unsigned char)(g_test_view & 15);
     s.lane_picto = (unsigned char)(g_test_picto & 3);
@@ -999,7 +1035,7 @@ static void *sender_thread(void *arg)
     struct cluster_state last_info = {0}, last_detail = {0}, last_lane = {0}, want;
     struct cluster_popup popup = {0};
     unsigned logged_zoom = 0;
-    int logging = 0;
+    int logging = 0, lane_text = 0;
     int info_valid = 0, detail_valid = 0, lane_shown = 0, enabled = -1, failing = 0;
     uint32_t retry_at = 0, popup_at = 0;
     struct stat seen = {0};
@@ -1028,6 +1064,7 @@ static void *sender_thread(void *arg)
             enabled = on;
             cluster_read_map(conf_file, &map);
             logging = cluster_logging(conf_file);
+            lane_text = cluster_lane_texts(conf_file);
             seen = st;
         }
         media_step(enabled, resend, now);
@@ -1056,10 +1093,13 @@ static void *sender_thread(void *arg)
          * the bar only in the lanes (ANDROID_AUTO.md, "Lanes on the MATT") */
         int want_lane = CLUSTER_SEND_LANES && want.zoom && want.lane_count > 0;
         want.lane_takeover = (unsigned char)want_lane;
+        want.lane_text = lane_text;
         int lane = want_lane ? !lane_shown || memcmp(want.lanes, last_lane.lanes, sizeof want.lanes) ||
                                    want.distance != last_lane.distance || want.bar != last_lane.bar ||
                                    want.zoom != last_lane.zoom || want.lane_crossroad != last_lane.lane_crossroad ||
-                                   want.lane_picto != last_lane.lane_picto
+                                   want.lane_picto != last_lane.lane_picto ||
+                                   want.lane_text != last_lane.lane_text ||
+                                   (want.lane_text && !same_street(&want, &last_lane))
                              : lane_shown;
 
         int info = !info_valid || want.active != last_info.active || want.picto != last_info.picto ||

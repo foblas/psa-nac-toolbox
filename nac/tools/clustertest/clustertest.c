@@ -22,7 +22,8 @@
  * (0-3) set the lane message's JUNCTION_VIEW, CARREFOUR and PICTO_BIFURCATION
  * (the MATT's junction view picture). --takeover sends them as TomTom does while its
  * motorway junction view shows: 0x169 with no arrow or distance, the bar only in the
- * lanes. --picto -1 sends "guidance ended" (and ends the lanes).
+ * lanes. --lane-text also puts the street in the lane message's two text fields, as
+ * LANE_TEXT=1 does (cluster_lane_text). --picto -1 sends "guidance ended" (and ends the lanes).
  * For trying what the MATT shows, e.g. a far turn. Don't use it while Android Auto guides (the sender would
  * overwrite it at the next change).
  *
@@ -50,7 +51,7 @@ static void usage(const char *prog)
     fprintf(stderr, "usage: %s --offset N --text \"title\" [--artist \"artist\"]\n"
                     "       %s --offset N --picto P --meters M [--street \"name\"] [--bar 0-8]\n"
                     "                 [--junction 1-15] [--lanes \"4*,1\"]   (P -1: guidance ended)\n"
-                    "                 [--view V] [--crossroad C] [--jpicto J] [--takeover]\n"
+                    "                 [--view V] [--crossroad C] [--jpicto J] [--takeover] [--lane-text]\n"
                     "       %s --sig ID=HEX[,ID=HEX...]   (raw signals, decimal IDs, no offset)\n",
             prog, prog, prog);
 }
@@ -86,6 +87,8 @@ int main(int argc, char **argv)
             jpicto = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--takeover"))
             takeover = 1;
+        else if (!strcmp(argv[i], "--lane-text"))
+            cluster_test_lane_text(1);
         else if (!strcmp(argv[i], "--sig") && i + 1 < argc)
             sig = argv[++i];
         else {

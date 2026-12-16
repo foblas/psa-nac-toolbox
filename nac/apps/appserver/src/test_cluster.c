@@ -404,6 +404,33 @@ int main(void)
               "NOM_SORTIE 16 zero bytes (a 25-byte frame, as TomTom's), PANNEAU empty: %s", got);
         CHECK(!strstr(got, "b2030000") && !strstr(got, "5a000000"), "the lanes alone");
     }
+    {
+        /* LANE_TEXT: the street in NOM_SORTIE (16 bytes) and PANNEAU, marked 1: and 2: */
+        unsigned char exit_name[CLUSTER_EXIT_TEXT], sign[CLUSTER_SIGN_TEXT];
+        size_t n = cluster_lane_text("Petőfi u.", exit_name, sign);
+        CHECK(!memcmp(exit_name, "1:Petőfi u.\0\0\0\0", 16) && n == 13 && !memcmp(sign, "2:Petőfi u.", 13),
+              "a short street in both: %s, %s", exit_name, sign);
+        n = cluster_lane_text("Kossuth Lajoő utca", exit_name, sign);
+        CHECK(!strcmp((char *)exit_name, "1:Kossuth Lajo") && exit_name[15] == 0 &&
+                  !strcmp((char *)sign, "2:Kossuth Lajoő utca"), "the exit's cut before a character: %s", exit_name);
+        char longest[200];
+        memset(longest, 'x', sizeof longest - 1);
+        longest[sizeof longest - 1] = 0;
+        CHECK(cluster_lane_text(longest, exit_name, sign) == CLUSTER_SIGN_TEXT && sign[CLUSTER_SIGN_TEXT - 1] == 0,
+              "the sign's longest");
+        CHECK(cluster_lane_text("", exit_name, sign) == 1 && !exit_name[0] && !sign[0], "no street: no mark either");
+
+        struct cluster_state text = st;
+        text.lane_text = 1;
+        text.street_len = cluster_street("M0", text.street);
+        cluster_body(&text, CLUSTER_LANE, &body);
+        hex(&body, got);
+        CHECK(strstr(got, "ad03000000000000" "10000000" "313a4d30000000000000000000000000") &&
+                  strstr(got, "ae03000000000000" "05000000" "323a4d3000"), "the texts in the message: %s", got);
+        cluster_body(&text, CLUSTER_LANE_END, &body);
+        hex(&body, got);
+        CHECK(!strstr(got, "313a4d30") && !strstr(got, "323a4d30"), "no texts at the lanes' end");
+    }
     cluster_body(&st, CLUSTER_LANE_END, &body);
     hex(&body, got);
     CHECK(strstr(got, "9b030000000000000100000001") && strstr(got, "ac030000000000000100000000") &&
