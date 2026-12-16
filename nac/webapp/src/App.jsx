@@ -1,10 +1,10 @@
 import {useEffect, useRef, useState} from 'react';
-import {Frame, Nav, Row, Switch, Choice, Options, Stepper, Button} from './shared/ui';
+import {Frame, Nav, Row, Switch, Choice, Options, Stepper, Button, RefreshButton} from './shared/ui';
 import {readSettings, appSummary, versionText, stepOf, limits, parseInt10, rangeText, appliedText, valuesOf,
     changes, put, putIn} from './model';
 import Logs from './Logs';
 import {catalog, summary} from './catalog';
-import {Settings, Home, Icon, Preview, RefreshButton} from './Toolbox';
+import {Settings, Home, Icon, Preview} from './Toolbox';
 import {SwipeDetails, UsbDetails} from './ToolboxDetails';
 import {updateInfo} from './toolboxModel';
 

@@ -21,6 +21,7 @@ const toolbox = `
 .np .st-acts button{font-weight:bold;}
 .np .st-acts .np-icon{width:24px;height:24px;margin-right:8px;vertical-align:middle;}
 .np .np-accent{stroke:#4aa3f0;}
+.np .st-refresh .st-i-refresh{stroke:#4aa3f0;}
 .np .np-tiles{position:absolute;top:2px;bottom:6px;left:0;right:0;}
 .np .np-tile,.np .np-visual{background:#132231;background-image:linear-gradient(125deg,#192c3d,#101c28);
     border:1px solid #304658;border-radius:10px;}

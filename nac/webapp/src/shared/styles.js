@@ -33,13 +33,8 @@ export default css([
         'background:#4b5b6a;vertical-align:0;'],
     ['.st .st-live.on', 'color:#9fd0ff;border-color:#4aa3f0;'],
     ['.st-live.on:before', 'background:#6fd19a;'],
-    // Icon Refresh: an open ring with an arrow head, drawn in a 32 × 32 box.
     ['.st .st-refresh', 'width:48px;padding:0;'],
-    ['.st-i-refresh', 'display:inline-block;position:relative;width:32px;height:32px;vertical-align:middle;'],
-    ['.st-i-refresh:before', 'content:"";position:absolute;left:7px;top:7px;width:12px;height:12px;' +
-        'border:3px solid #eef3f7;border-right-color:transparent;border-radius:9px;'],
-    ['.st-i-refresh:after', 'content:"";position:absolute;left:18px;top:8px;width:0;height:0;border-top:8px solid #eef3f7;' +
-        'border-left:5px solid transparent;border-right:5px solid transparent;'],
+    ['.st-refresh .st-i-refresh', 'display:block;margin:0 auto;'],
     ['.st button:disabled .st-i-refresh', 'opacity:.35;'],
     ['.st-head', 'overflow:hidden;padding-top:3px;'],
     ['.st .st-title', 'font-size:20px;line-height:24px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'],

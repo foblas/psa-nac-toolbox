@@ -1,5 +1,5 @@
 import {render} from 'react-dom';
-import {useEffect, useState} from 'react';
+import {useLayoutEffect, useState} from 'react';
 import App from './App';
 import css from './styles';
 import {createSocketBridge} from './shared/socketBridge';
@@ -17,7 +17,9 @@ export const ENDPOINT = 'ws://127.0.0.1:18300/';
 // parent), Back reloads, which brings back whatever the browser's start page loads.
 function Themed({children}) {
     const [theme, setTheme] = useState(DEFAULT_THEME);
-    useEffect(() => {
+    // The bridge posts nac-open immediately after document.close(). Register during
+    // mount so that the first palette cannot arrive before a deferred effect runs.
+    useLayoutEffect(() => {
         function message(event) {
             const data = event && event.data;
             if (!data || (data.type !== 'nac-open' && data.type !== 'nac-theme')) { return; }

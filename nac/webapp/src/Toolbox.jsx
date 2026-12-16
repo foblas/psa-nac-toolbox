@@ -23,16 +23,6 @@ export function Icon({name}) {
     </svg>;
 }
 
-export function RefreshButton({onClick}) {
-    return <button type="button" className="st-refresh" aria-label="Refresh" onClick={onClick}>
-        <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true" fill="none"
-            stroke="#eef3f7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
-            style={{display: 'block', margin: '0 auto'}}>
-            <path d="M20 15a8.5 8.5 0 1 1-2-9l3 3M21 3.5V9h-5.5"/>
-        </svg>
-    </button>;
-}
-
 export function Home({items, values, showStatus, open, log}) {
     return <nav className="np-tiles" aria-label="Apps">{items.map((item, i) =>
         <button type="button" className="np-tile" key={item.key} data-key={item.key} onClick={() => open(item.key)}

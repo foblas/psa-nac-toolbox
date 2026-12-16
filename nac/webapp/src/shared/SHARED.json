@@ -1,6 +1,6 @@
 {
     "about": "Copies of the bridge web app's shared kit (PSAVanCanBridgeNext, webapp/app/src), unchanged. Edit them in the bridge, then copy them over again; npm run check-shared <bridge checkout> lists what differs.",
-    "bridge_commit": "74cee4f",
+    "bridge_commit": "25adc8f",
     "files": {
         "ui.jsx": "components/ui.jsx",
         "Scroller.jsx": "components/Scroller.jsx",

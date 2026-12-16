@@ -107,10 +107,18 @@ export function LiveSwitch({on, onToggle}) {
         className={'st-live' + (on ? ' on' : '')} onClick={() => onToggle(!on)}>Live</button>;
 }
 
+export function RefreshIcon() {
+    return <svg className="st-i-refresh" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+        stroke="#eef3f7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 15a8.5 8.5 0 1 1-2-9l3 3M21 3.5V9h-5.5" />
+    </svg>;
+}
+
 // Icon-only Refresh of the top bar, next to the Live switch.
 export function RefreshButton({disabled, onClick}) {
     return <button type="button" className="st-refresh" aria-label="Refresh" disabled={disabled} onClick={onClick}>
-        <span className="st-i-refresh" aria-hidden="true" /></button>;
+        <RefreshIcon />
+    </button>;
 }
 
 export function Chip({bad, onClick, children}) {

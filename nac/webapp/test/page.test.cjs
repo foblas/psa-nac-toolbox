@@ -93,6 +93,7 @@ test('Starts by itself in a page, talking to nac-appserver on 127.0.0.1:18300', 
 test('Home lists installed apps and logs, with separate in-app Back and Home actions', async () => {
     const t = open(DATA());
     await until(() => t.$('.np-tiles'), 'the home screen');
+    assert.ok(t.$('.st-acts .st-refresh svg.st-i-refresh path'));
     assert.deepEqual(t.server.requests, [{method: 'GET', path: 'settings.json', data: null}]);
     assert.deepEqual(t.$$('.st-ititle').map(e => e.textContent),
         ['Swipe volume', 'USB updates', 'Logs', 'App service']);
@@ -392,15 +393,19 @@ test('An older App service (no settings.json, or another API) gets the update no
     t.w.close();
 });
 
-test('Back closes the page; the posted ambience colours the page', async () => {
+test('Toolbox accepts the opening ambience before settings load and later theme changes', async () => {
     const t = open(DATA());
-    await until(() => t.$('.np-tiles'), 'home');
     const css = () => t.$('style').textContent;
     assert.ok(css().indexOf('#2f7fc4') !== -1);
+    // The bridge posts immediately after writing the iframe, before the first paint.
     t.w.dispatchEvent(new t.w.MessageEvent('message', {data: {type: 'nac-open',
-        theme: {fill: '#aa2222', bright: '#ff4444', text: '#ffb0b0', dim: '#4a2a2f', chip: '#38242a'}}}));
+        theme: {fill: '#d31324', bright: '#ff5363', text: '#ffb0b0', dim: '#4a2a2f', chip: '#38242a'}}}));
+    await until(() => t.$('.np-tiles'), 'home');
+    assert.ok(css().includes('.np .np-accent{stroke:#ff5363;'), 'red icons on first open');
+    t.w.dispatchEvent(new t.w.MessageEvent('message', {data: {type: 'nac-theme',
+        theme: {fill: '#6f9600', bright: '#b5ec1a', text: '#efffb0', dim: '#394a2a', chip: '#303824'}}}));
     await tick();
-    assert.ok(css().indexOf('#aa2222') !== -1 && css().indexOf('#2f7fc4') === -1);
+    assert.ok(css().includes('.np .np-accent{stroke:#b5ec1a;'), 'green icons after a live change');
     t.w.dispatchEvent(new t.w.MessageEvent('message', {data: {type: 'nac-theme', theme: {fill: 'javascript:'}}}));
     await tick();
     assert.ok(css().indexOf('#2f7fc4') !== -1, 'an invalid palette: the default');
