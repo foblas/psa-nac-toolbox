@@ -64,6 +64,7 @@ say() {                      # one line of the result
 }
 
 fail() {                     # one line of the result, about a problem
+    [ -n "$BAD" ] || FIRST_ERROR=$*
     BAD=1
     say "$*"
 }
@@ -145,7 +146,8 @@ ui_status() {                # ui_status true|false(busy) TITLE TEXT
         printf 'nacUpdate({busy:%s,bad:%s,step:%s,total:%s,title:"%s",text:"%s",lines:[' \
             "$1" "${BAD:-0}" "$STEP" "$TOTAL" "$(echo "$2" | js_text)" "$(echo "$3" | js_text)"
         tail -n +2 "$RES" | js_text | sed 's/.*/"&",/'
-        echo '""]});'
+        printf '""],release:"%s",saved:%s,error:"%s"});\n' \
+            "${REL:-}" "${SAVED:-0}" "$(printf '%s' "$FIRST_ERROR" | tr '\n' ' ' | js_text)"
     } > "$UIDIR/status.new" && mv -f "$UIDIR/status.new" "$UIDIR/status.js"
 }
 
@@ -231,51 +233,247 @@ ui_page() {
 <html>
 <head>
 <meta charset="utf-8">
-<title>NAC update</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>USB update</title>
 <style>
-body { margin: 0; background: #17212b; color: #fff; font: 28px sans-serif; }
-#box { position: absolute; left: 80px; right: 80px; top: 60px; }
-h1 { font-size: 52px; margin: 0 0 16px; font-weight: normal; }
-#text { color: #c5d0da; }
-#keep { margin-top: 12px; color: #ffb74d; }
-#bar { height: 16px; margin: 36px 0; background: #2c3b4a; border-radius: 8px; overflow: hidden; }
-#fill { height: 16px; width: 0; background: #3fa7f5; }
-#lines { font-size: 22px; line-height: 32px; height: 288px; overflow: hidden; color: #c5d0da; }
-#back { display: none; position: absolute; right: 0; top: 520px; padding: 18px 60px;
-        background: #3fa7f5; border-radius: 8px; }
-.bad h1 { color: #ffb74d; }
+body { margin:0; background:#0b141e; color:#eef3f7; font:16px/1.3 sans-serif; }
+#box { position:absolute; top:0; bottom:0; left:20px; right:20px; max-height:363px; }
+#header { height:52px; border-bottom:1px solid #304658; }
+#heading { display:inline-block; padding-top:5px; vertical-align:middle; }
+h1 { margin:0; font-size:20px; line-height:24px; }
+#source { font-size:14px; color:#b9cede; }
+button { height:44px; margin:4px 0 0; padding:0 15px; border:1px solid #3b5368; border-radius:6px;
+    background:#26394a; color:#eef3f7; font:bold 16px sans-serif; vertical-align:middle; }
+button:active { background:#304658; }
+button:disabled { opacity:.4; }
+#back { display:none; margin-right:12px; }
+#details { display:none; float:right; }
+svg { vertical-align:middle; fill:none; stroke:currentColor; stroke-width:4; stroke-linecap:round; stroke-linejoin:round; }
+button svg, #notice svg { width:1.35em; height:1.35em; margin-right:.45em; stroke-width:6; }
+#main, #log { position:absolute; top:63px; bottom:73px; left:0; right:0; }
+#panel { display:table; position:absolute; width:32%; height:100%; text-align:center;
+    background:#132231; background-image:linear-gradient(125deg,#192c3d,#101c28);
+    border:1px solid #304658; border-radius:10px; box-sizing:border-box; }
+.cell { display:table-cell; vertical-align:middle; }
+#panel svg { display:block; width:7.5em; height:7.5em; margin:0 auto .65em; }
+#label { font-size:1.22em; }
+#info { position:absolute; left:36%; width:63%; display:table; table-layout:fixed; height:100%; }
+#context, #description, .result { color:#c3d7e8; }
+#title { font-size:1.65em; line-height:1.2; margin:.2em 0 .45em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#description { line-height:1.4; max-height:4.2em; overflow:hidden; word-wrap:break-word; }
+#bar { height:.55em; border-radius:1em; background:#2c4052; overflow:hidden; }
+#fill { height:100%; border-radius:1em; background:currentColor; }
+#recent { margin-top:1em; }
+.entry { line-height:2.55em; border-top:1px solid #304658; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.result { float:right; margin-left:1em; }
+.tick { color:#57deb4; margin-right:.65em; font-weight:bold; }
+#notice { position:absolute; bottom:10px; width:100%; box-sizing:border-box; padding:0 1em;
+    border-radius:7px; color:#ffca78; background:#2a241d; font-weight:bold; line-height:3.25em; }
+#log, #safe, #done, #problem, #minus { display:none; }
+#lines { height:100%; margin-right:5em; overflow:hidden; line-height:1.35; word-wrap:break-word; }
+.line { padding:.28em 0; border-bottom:1px solid #304658; }
+#log button { position:absolute; right:0; width:4em; height:48%; margin:0; padding:0; }
+#up { top:0; }
+#down { bottom:0; }
+#log button svg { margin:0; }
+.removing #arrow, .finished #drive, .finished #keep { display:none; }
+.removing #minus, .finished #safe, .success #done, .failed #problem { display:inline; }
+.finished #notice { background:#102c2b; color:#69e4be; }
+.success #panel { color:#5cdeb2; }
+.failed #panel, .warning { color:#ffbf63; }
+@media screen and (min-width:900px) {
+    body { font-size:24px; }
+    #box { max-height:620px; left:40px; right:40px; }
+    #header { height:72px; }
+    #heading { padding-top:11px; }
+    h1 { font-size:26px; line-height:31px; }
+    #source { font-size:17px; }
+    button { height:54px; margin-top:9px; font-size:20px; }
+    #main, #log { top:85px; bottom:110px; }
+    #notice { bottom:14px; }
+}
 </style>
+<style id="theme">.accent { color:#4aa3f0; }</style>
 </head>
 <body>
 <div id="box">
-<h1 id="title">NAC update</h1>
-<div id="text"></div>
-<div id="keep">Don't remove the drive, and don't switch the car off.</div>
-<div id="bar"><div id="fill"></div></div>
-<div id="lines"></div>
-<div id="back">Back</div>
+    <div id="header">
+        <button id="details"><svg class="accent" viewBox="0 0 96 96"><path d="M18 10h43l17 17v59H18ZM60 10v19h18M32 43h32M32 56h32M32 69h18"/></svg>Details</button>
+        <button id="back"><svg viewBox="0 0 96 96"><path d="M62 14L28 48l34 34"/></svg>Back</button>
+        <div id="heading"><h1 id="headingText">USB update</h1><div id="source">USB drive</div></div>
+    </div>
+    <div id="main">
+        <div id="panel" class="accent"><div class="cell">
+            <svg viewBox="0 0 96 96" aria-hidden="true">
+                <g id="drive">
+                    <g stroke="#edf5ff" stroke-width="3">
+                        <path d="M20 33V10H50V33M29 18v6m12-6v6M29 74h12"/>
+                        <rect x="14" y="33" width="42" height="52" rx="8"/>
+                    </g>
+                    <path id="arrow" d="M76 22v42M64 52l12 12 12-12M63 74h26"/>
+                    <path id="minus" d="M63 48h26"/>
+                </g>
+                <g id="done">
+                    <path stroke="#edf5ff" d="M84 45a37 37 0 1 1-13-25"/>
+                    <path stroke-width="5" d="M27 45l18 18 40-43"/>
+                </g>
+                <g id="problem">
+                    <path stroke="#edf5ff" d="M44 13Q48 6 52 13L89 78Q92 84 85 84H11Q4 84 7 78Z"/>
+                    <path stroke-width="6" d="M48 34v23m0 12v1"/>
+                </g>
+            </svg>
+            <b id="label">USB update</b>
+        </div></div>
+        <div id="info"><div class="cell">
+            <div id="context"></div>
+            <h2 id="title">Reading update status…</h2>
+            <div id="bar"><div id="fill" class="accent"></div></div>
+            <div id="description"></div>
+            <div id="recent"></div>
+        </div></div>
+    </div>
+    <div id="log">
+        <div id="lines"></div>
+        <button id="up" aria-label="Scroll up"><svg viewBox="0 0 96 96"><path d="M15 64l33-32 33 32"/></svg></button>
+        <button id="down" aria-label="Scroll down"><svg viewBox="0 0 96 96"><path d="M15 32l33 32 33-32"/></svg></button>
+    </div>
+    <div id="notice">
+        <span id="keep"><svg viewBox="0 0 96 96"><path d="M45 13Q48 7 52 13L90 79Q92 85 85 85H11Q4 85 7 79ZM48 36v22m0 12v1"/></svg>Keep the car on and the USB drive connected.</span>
+        <span id="safe"><svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="39"/><path d="M29 49l13 13 25-28"/></svg>You can remove the USB drive.</span>
+    </div>
 </div>
 <script>
-var busy = true;
+'use strict';
+var busy = true, inLog = false, lines = [], lastStatus = '';
 function el(id) { return document.getElementById(id); }
-function nacUpdate(s) {
-    var i, row, lines = s.lines.slice(0, -1);
-    busy = s.busy;
-    document.body.className = s.bad ? 'bad' : '';
-    el('title').textContent = s.title;
-    el('text').textContent = s.text;
-    el('keep').style.display = s.busy ? 'block' : 'none';
-    el('bar').style.display = s.busy ? 'block' : 'none';
-    el('fill').style.width = (s.total ? Math.round(100 * s.step / (s.total + 1)) : 5) + '%';
-    el('back').style.display = s.busy ? 'none' : 'block';
-    el('lines').innerHTML = '';
-    el('lines').style.marginTop = s.busy ? '0' : '36px';
-    lines = lines.slice(-9);
+function show(id, visible) { el(id).style.display = visible ? 'block' : 'none'; }
+function text(id, value) { el(id).textContent = value; }
+
+// Bright accents from nac/webapp/src/shared/theme.js, indexed by Device brand and ambience.
+// The app service and its files may be replaced during this update.
+var colours = {
+    0: ['3fb4ff','c9a088','ff5363','b5ec1a','33c4e6',null,null,null,'ff5363','cdb5a0'],
+    1: ['feb73f','e8394d','1fb3d4','a5795c','4fb0b0','e8394d','1fb3d4','a5795c'],
+    2: ['f1d384','ff4d7e','ff4d7e','5fd0d9',null,null,null,null,'ff4d7e','b2abff'],
+    4: ['b0b0b0'], 5: ['b0b0b0']
+};
+function applyTheme() {
+    var accent = '4aa3f0', entries, id;
+    try {
+        entries = colours[window.Device.GetCarBrand()];
+        id = window.Device.GetHMITheme();
+        if (entries) {
+            accent = typeof id === 'number' && entries[id] || entries[0];
+        }
+    } catch (ignore) {}
+    // Keep success and warning colours independent of the selected accent.
+    text('theme', '.accent { color:#' + accent + '; }');
+}
+applyTheme();
+try { window.HMI.Settings.addEventListener('themeSet', applyTheme); } catch (ignore) {}
+
+function edges() {
+    var log = el('lines');
+    el('up').disabled = log.scrollTop <= 0;
+    el('down').disabled = log.scrollTop + log.clientHeight >= log.scrollHeight - 1;
+}
+function scrollLog(direction) {
+    var log = el('lines');
+    log.scrollTop += direction * (log.clientHeight - 40);
+    edges();
+}
+function view(details) {
+    inLog = details;
+    show('log', details);
+    show('main', !details);
+    el('back').style.display = details || !busy ? 'inline-block' : 'none';
+    show('details', !details && lines.length > 0);
+    text('headingText', details ? 'Update details' : 'USB update');
+    if (details) { edges(); }
+}
+el('details').onclick = function () { view(true); };
+el('up').onclick = function () { scrollLog(-1); };
+el('down').onclick = function () { scrollLog(1); };
+el('back').onclick = function () {
+    if (inLog) { view(false); return; }
+    if (busy) { return; }
+    history.back();
+    setTimeout(function () {
+        location.href = 'file:///Data/mnt-wt/custom/share/appserver/nac-page.html';
+    }, 3000);
+};
+
+function append(parent, tag, cls, value) {
+    var node = document.createElement(tag);
+    node.className = cls;
+    node.textContent = value;
+    parent.appendChild(node);
+    return node;
+}
+var names = {aafs:'Android Auto full screen', aanav:'Android Auto turns',
+    aawifi:'Wireless Android Auto', appserver:'App service', topswipe:'Swipe volume', usbupdate:'USB updater'};
+function results(s) {
+    var recent = el('recent'), log = el('lines'), pos = log.scrollTop, i, match, row;
+    log.textContent = '';
+    recent.textContent = '';
     for (i = 0; i < lines.length; i++) {
-        row = document.createElement('div');
-        row.textContent = lines[i];
-        el('lines').appendChild(row);
+        append(log, 'div', lines[i] === s.error ? 'line warning' : 'line', lines[i]);
     }
+    log.scrollTop = pos;
+    if (s.bad && !s.busy) {
+        if (s.saved) { append(recent, 'div', 'entry', 'Saved to nac-update-result.txt'); }
+        return;
+    }
+    for (i = lines.length - 1; i >= 0 && recent.childNodes.length < 2; i--) {
+        match = /^([a-z0-9-]+): (installed|removed)\b/.exec(lines[i]);
+        if (!match) { continue; }
+        row = append(recent, 'div', 'entry', '');
+        append(row, 'span', 'result', match[2] === 'installed' ? 'Installed' : 'Removed');
+        append(row, 'span', 'tick', '\u2713');
+        append(row, 'span', '', Object.prototype.hasOwnProperty.call(names, match[1]) ? names[match[1]] : match[1]);
+    }
+}
+function problem(error) {
+    if (/: invalid NAC release archive$/.test(error)) {
+        return 'The release archive is invalid. Copy a fresh release to the drive.';
+    }
+    if (/: install\.sh failed,/.test(error)) {
+        var app = error.split(':')[0];
+        return (Object.prototype.hasOwnProperty.call(names, app) ? names[app] : app) +
+            ' failed to install. Remove the drive and plug it in again to retry.';
+    }
+    return error.length > 92 ? 'See Details for the full error message.' : error;
+}
+function nacUpdate(s) {
+    var key = JSON.stringify(s), wasBusy = busy, removing = s.title === 'Removing',
+        starting = s.text === 'Starting the apps', label, context, title, description = '';
+    if (key === lastStatus) { return; }
+    lastStatus = key;
+    busy = s.busy;
+    lines = s.lines.slice(0, -1);
+    text('source', s.release ? 'NAC release ' + s.release : 'USB drive');
+    document.body.className = busy ? (removing ? 'removing' : '') : 'finished ' + (s.bad ? 'failed' : 'success');
+    if (busy) {
+        label = removing ? 'Removing' : starting ? 'Starting apps' : 'Installing';
+        context = removing ? 'Removing app' : starting ? 'Applying the update' :
+            'Installing app ' + s.step + ' of ' + s.total;
+        title = s.text.replace(/ \(\d+ of \d+\)$/, '');
+        if (s.bad) { description = 'An earlier step failed. See Details.'; }
+        el('fill').style.width = (s.total ? Math.round(100 * s.step / (s.total + 1)) : 5) + '%';
+    } else {
+        label = s.bad ? (s.title === 'Nothing was updated' ? 'Update failed' : 'Incomplete') : 'Complete';
+        context = s.bad ? 'USB update' : 'USB update complete';
+        title = s.title;
+        if (s.bad) { description = problem(s.error); }
+    }
+    text('label', label);
+    text('context', context);
+    text('title', title);
+    text('description', description);
+    show('bar', busy && !removing && s.total > 0);
+    results(s);
+    // Always surface the final outcome, even if the driver was reading the log.
+    view(inLog && !(wasBusy && !busy));
 }
 function read() {
     var s = document.createElement('script');
@@ -287,12 +485,6 @@ function read() {
     };
     document.body.appendChild(s);
 }
-el('back').onclick = function () {
-    history.back();
-    setTimeout(function () {
-        location.href = 'file:///Data/mnt-wt/custom/share/appserver/nac-page.html';
-    }, 3000);
-};
 read();
 </script>
 </body>
@@ -766,7 +958,7 @@ handle_source() {            # handle_source DIR [manager]
     stick=$1
     source=$2
     : > "$RES"
-    BAD= CHANGED= REL= SAVED= UI_SHOWN= STEP=0 TOTAL=0
+    BAD= FIRST_ERROR= CHANGED= REL= SAVED= UI_SHOWN= STEP=0 TOTAL=0
     UI=1
     [ "$source" = manager ] && UI=     # the manager shows it on the PC
     if [ "$source" = manager ]; then

@@ -720,7 +720,8 @@ def test_screen_shows_a_release(r: Result) -> None:
 @case("mkpkg a1; plug nac-update-a1.tar.gz; run_once; screen; cat $STATE/nac-usbupdate-ui/status.js >> $C/out.txt")
 def test_screen_result(r: Result) -> None:
     has(r.out, 'nacUpdate({busy:false,bad:0,step:1,total:1,title:"The update is finished",'
-               'text:"You can remove the drive.",lines:["alpha: installed 1",\n""]});')
+               'text:"You can remove the drive.",lines:["alpha: installed 1",\n'
+               '""],release:"",saved:1,error:""});')
 
 
 @case("mkpkg a1; plug nac-update-a1.tar.gz; run_once; screen; rm -rf $STATE/nac-usbupdate-ui $DBUS_NOTE.*; "

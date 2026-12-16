@@ -97,10 +97,15 @@ above.)
 ## On the NAC's screen
 
 When the NAC installs or removes something from a stick, it opens
-**Connected Apps** by itself and shows what it is doing. At the end the page says
-that you can remove the drive, or what went wrong. **Back** returns to the page
-that was open in Connected Apps before. To return to the radio or the map, use
-the NAC's own buttons.
+**Connected Apps** by itself. Keep the car on and the drive connected until the
+green message says you can remove it. Check the result above that message to
+see whether the update succeeded. If something failed, the page shows the
+first problem and tells you if it saved the report on the drive.
+
+Tap **Details** to see all the results so far. The arrows scroll through long
+lists. **Back** takes you from Details to the summary. Once the update finishes,
+**Back** on the summary returns to the previous Connected Apps page. Use the
+NAC's own buttons to return to the radio or map.
 
 The page doesn't open when there is nothing to do: the same version is already
 installed, or the release on the stick is older. The update goes on without the
