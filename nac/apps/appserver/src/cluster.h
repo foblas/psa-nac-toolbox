@@ -78,20 +78,18 @@ size_t cluster_street(const char *road, unsigned char *out);
 #ifndef CLUSTER_SEND_LANES
 #define CLUSTER_SEND_LANES 1
 #endif
-/* The lane message's CARREFOUR: the junction's picture, with the way to take.
- * As NavigationApp picks it (CLaneGuidanceInfoEncoder::encode, 42.01), from
- * the directions its lanes have and the one to follow; lanes: cluster_lanes()'s
- * codes. An exit has its own picture whatever the lanes say. TomTom sent 3 and
- * then 2 before a motorway exit on the right (car capture, 2026-12-11).
+/* The lane message's CARREFOUR: the junction's picture, with the way to take,
+ * from the directions the lanes have and the one to follow; lanes:
+ * cluster_lanes()'s codes. An exit has its own picture whatever the lanes say.
+ * TomTom sent 3 and then 2 before a motorway exit on the right (car capture,
+ * 2026-12-11). The numbers are what the car's MATT draws (the owner's photos of
+ * LANE_TEST, 2026-12-16); NavigationApp's own table has others for 4-9.
  *   1 exit left, 2 exit right
- *   two directions:   3 right, 4 straight on (or right), 5 left,
- *                     6 straight on (or left)
- *   three directions: 7 straight on, 8 right, 9 left
- *   0 none: all lanes go the same way, or none is marked to take
- * The car's MATT draws its own pictures for these numbers, and 5 was an arrow
- * straight on (the owner's photo, 2026-12-16; lanes "4*,1"): the sender leaves
- * the lanes out then (CLUSTER_WRONG_PICTURE). cluster_picture_test() shows all. */
-#define CLUSTER_WRONG_PICTURE 5
+ *   straight on and right:  3 right, 9 straight on
+ *   left and straight on:   4 left, 8 straight on
+ *   all three:              5 straight on, 6 right, 7 left (also for left and
+ *                           right only, which has no picture of its own)
+ *   0 none: all lanes go the same way, or none is marked to take */
 int cluster_lane_crossroad(const unsigned char lanes[CLUSTER_LANES], int event, int side);
 
 /* PICTO_BIFURCATION (PSA: 1 exit by right, 2 exit by left, 3 junction) for

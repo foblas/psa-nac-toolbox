@@ -719,21 +719,42 @@ to follow; `showJunctionView` then overrides it for exits (maneuver 5 → 2,
 | 7 / 8 / 9 | all three | straight / right / left |
 
 It fits the capture above: TomTom sent 3 before the right exit, then 2.
-nac-appserver does the same since then (`cluster_lane_crossroad`). With 0 it
-leaves the lanes out, so the pop-up keeps its arrow. Only 2 has been seen on
-the car's MATT so far.
+Releases up to 17 used this table. **The car's MATT doesn't follow it for 4-9**,
+see below. With 0 nac-appserver leaves the lanes out, so the pop-up keeps its
+arrow.
 
 **Picture 5 is wrong on the car's MATT (owner's photo, 2026-12-16).** At
 Kőbányai út the phone's lanes were `4*,1` (left to take, straight on), so the
 sender gave CARREFOUR 5, as NavigationApp would (read again in `encode`). The
 MATT drew a blue arrow **straight on**, with roads off to both sides. So the
-MATT's pictures don't follow NavigationApp's table, at least for 5, and the
-others are unknown but for 2. Until then the sender leaves the lanes out when
-it would be 5 (`CLUSTER_WRONG_PICTURE`), and the pop-up keeps its arrow.
+MATT's pictures don't follow NavigationApp's table. (Release 18 left the lanes
+out when it would be 5.)
 
-**`LANE_TEST=1`** (an experiment, off by default) finds out: switched on
-without a route, the sender shows pictures 1-9 for 5 s each, twice, each with
-its number in the texts. Off and on again repeats it.
+**`LANE_TEST=1`** (an experiment, off by default): switched on without a route,
+the sender shows pictures 1-9 for 5 s each, twice, each with its number in the
+texts. Off and on again repeats it.
+
+**What the car's MATT draws** (the owner's photos of that test, 2026-12-16):
+
+| CARREFOUR | Branches off the road straight on | Blue arrow | NavigationApp's meaning |
+|---|---|---|---|
+| 1 | left | left; exit sign by NOM_SORTIE | the same |
+| 2 | right | right; exit sign by NOM_SORTIE | the same |
+| 3 | right | right | the same |
+| 4 | left | **left** | straight (straight and right) |
+| 5 | left and right | **straight** | left of two |
+| 6 | left and right | **right** | straight (straight and left) |
+| 7 | left and right | **left** | straight of three |
+| 8 | left | **straight** | right of three |
+| 9 | right | **straight** | left of three |
+
+`cluster_lane_crossroad` picks by this table since then: the branches the lanes
+have and the way to follow. Left and right without straight on has no picture;
+6 and 7 stand in. The exit sign in 1 and 2 came with PICTO_BIFURCATION 2 and 1,
+so either may be what draws it.
+
+The picture is a fixed one: the photos show the same road for two lanes and for
+three, so this MATT doesn't draw the LANE_GUID lanes themselves.
 
 ### The lane message's texts: NOM_SORTIE and PANNEAU (2026-12-16, both are drawn)
 

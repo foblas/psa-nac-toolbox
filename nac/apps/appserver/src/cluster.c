@@ -256,8 +256,10 @@ int cluster_lane_crossroad(const unsigned char lanes[CLUSTER_LANES], int event, 
     if (!follow || ways == follow)
         return 0;
     if (ways == (LEFT | RIGHT | STRAIGHT))
-        return follow == LEFT ? 9 : follow == RIGHT ? 8 : 7;
-    return follow == LEFT ? 5 : follow == RIGHT ? 3 : ways & LEFT ? 6 : 4;
+        return follow == LEFT ? 7 : follow == RIGHT ? 6 : 5;
+    if (ways == (LEFT | RIGHT))  /* no picture without the road straight on */
+        return follow == LEFT ? 7 : 6;
+    return follow == LEFT ? 4 : follow == RIGHT ? 3 : ways & LEFT ? 8 : 9;
 }
 
 int cluster_lane_picto(int event, int side)
@@ -281,8 +283,6 @@ void cluster_state_from(const struct nav_state *nav, struct cluster_state *out)
         out->lane_count = cluster_lanes(nav->lanes, out->lanes);
         if (out->lane_count)
             out->lane_crossroad = (unsigned char)cluster_lane_crossroad(out->lanes, nav->event, nav->side);
-        if (out->lane_crossroad == CLUSTER_WRONG_PICTURE)
-            out->lane_crossroad = 0;
         if (out->lane_crossroad) {
             out->lane_picto = (unsigned char)cluster_lane_picto(nav->event, nav->side);
         } else {  /* no picture: the lanes would only take the pop-up's arrow away */
@@ -692,8 +692,8 @@ int cluster_lane_test(const char *conf_path)
 
 int cluster_picture_test(uint32_t elapsed, struct cluster_state *state)
 {
-    /* lanes that NavigationApp would pick each picture for */
-    static const char *const lanes[9] = {"4*,1,1", "1,1,5*", "1,5*", "1*,5", "4*,1", "4,1*", "4,1*,5", "4,1,5*", "4*,1,5"};
+    /* lanes that cluster_lane_crossroad() picks each picture for (1 and 2: exits) */
+    static const char *const lanes[9] = {"4*,1,1", "1,1,5*", "1,5*", "4*,1", "4,1*,5", "4,1,5*", "4*,1,5", "4,1*", "1*,5"};
     unsigned step = elapsed / CLUSTER_PICTURE_MS;
     char name[16];
     if (step >= 18)

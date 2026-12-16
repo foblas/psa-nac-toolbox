@@ -349,7 +349,7 @@ int main(void)
     struct nav_state ln_nav = {.active = 1, .event = 4, .side = 1, .meters = 100};
     strcpy(ln_nav.lanes, "4*,1");
     cluster_state_from(&ln_nav, &st);
-    CHECK(st.lane_count == 0 && st.lane_crossroad == 0, "left of two ways: the car's MATT draws it straight on, no lanes");
+    CHECK(st.lane_count == 2 && st.lane_crossroad == 4 && st.lanes[3] == 7, "left of two ways is CARREFOUR 4");
     strcpy(ln_nav.lanes, "1,5*");
     cluster_state_from(&ln_nav, &st);
     CHECK(st.lane_count == 2 && st.lanes[4] == 8, "the state carries the lanes");
@@ -365,9 +365,9 @@ int main(void)
     }
     CHECK(cluster_picture_test(18 * CLUSTER_PICTURE_MS, &st) == 0, "the picture test ends after two rounds");
     static const struct { const char *lanes; int event, side, crossroad; } pictures[] = {
-        {"4,4*,5", 4, 1, 5}, {"1,1,5*", 4, 2, 3}, {"4*+1,1", 4, 1, 5},  /* the car's log, 2026-12-16 */
-        {"1*,5", 14, 3, 4}, {"4,1*", 14, 3, 6}, {"4,1*,5", 14, 3, 7}, {"4,1,5*", 4, 2, 8}, {"4*,1,5", 4, 1, 9},
-        {"3*,1", 3, 2, 3}, {"8*,1", 6, 1, 5},
+        {"4,4*,5", 4, 1, 7}, {"1,1,5*", 4, 2, 3}, {"4*+1,1", 4, 1, 4},  /* the car's log, 2026-12-16 */
+        {"1*,5", 14, 3, 9}, {"4,1*", 14, 3, 8}, {"4,1*,5", 14, 3, 5}, {"4,1,5*", 4, 2, 6}, {"4*,1,5", 4, 1, 7},
+        {"4,5*", 4, 2, 6}, {"3*,1", 3, 2, 3}, {"8*,1", 6, 1, 4},
         {"1,1,5*", 8, 2, 2}, {"4*,1", 8, 1, 1}, {"5,5*", 4, 2, 0}, {"4,1,5", 4, 2, 0}, {"", 4, 2, 0},
     };
     for (size_t i = 0; i < sizeof pictures / sizeof *pictures; i++) {
