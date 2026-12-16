@@ -402,13 +402,17 @@ test('Toolbox accepts the opening ambience before settings load and later theme 
         theme: {fill: '#d31324', bright: '#ff5363', text: '#ffb0b0', dim: '#4a2a2f', chip: '#38242a'}}}));
     await until(() => t.$('.np-tiles'), 'home');
     assert.ok(css().includes('.np .np-accent{stroke:#ff5363;'), 'red icons on first open');
+    assert.ok(css().includes('linear-gradient(125deg,#2c2c2c,#1c1c1c)'), 'charcoal behind red');
+    assert.doesNotMatch(css(), /#0b141e|#192c3d|#101c28|#26394a|#304658/);
     t.w.dispatchEvent(new t.w.MessageEvent('message', {data: {type: 'nac-theme',
         theme: {fill: '#6f9600', bright: '#b5ec1a', text: '#efffb0', dim: '#394a2a', chip: '#303824'}}}));
     await tick();
     assert.ok(css().includes('.np .np-accent{stroke:#b5ec1a;'), 'green icons after a live change');
+    assert.ok(css().includes('linear-gradient(125deg,#2a2d20,#1b1d14)'), 'olive behind green');
     t.w.dispatchEvent(new t.w.MessageEvent('message', {data: {type: 'nac-theme', theme: {fill: 'javascript:'}}}));
     await tick();
     assert.ok(css().indexOf('#2f7fc4') !== -1, 'an invalid palette: the default');
+    assert.ok(css().includes('linear-gradient(125deg,#192c3d,#101c28)'), 'blue fallback');
     t.$('.st-back').click();
     assert.deepEqual(t.closed, [1]);
     t.stop();
@@ -424,6 +428,10 @@ test('Without a parent, Back posts nothing and reloads; in an iframe it posts na
     likeNac(frame);
     frame.eval(page);
     await until(() => frame.document.querySelector('.st-back'), 'the page in the iframe');
+    frame.dispatchEvent(new frame.MessageEvent('message', {source: dom.window,
+        data: {type: 'nac-ambience', brand: 0, id: 5}}));
+    await until(() => frame.document.querySelector('[data-theme="ap-5"]'), 'standalone yellow theme');
+    assert.match(frame.document.querySelector('style').textContent, /#b2b409/);
     frame.document.querySelector('.st-back').click();
     await tick();
     assert.deepEqual(posted, ['nac-close']);

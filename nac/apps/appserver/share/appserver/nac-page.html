@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NAC</title>
 </head>
-<body style="margin:0;background:#17212b;color:#fff;font:20px sans-serif">
+<body style="margin:0;background:#111;color:#fff;font:20px sans-serif">
 <script>
 // The NAC settings page (nac/webapp) on its own, without the bridge's web app:
 //   file:///Data/mnt-wt/custom/share/appserver/nac-page.html
@@ -27,8 +27,18 @@
         var doc = frame.contentDocument;
         doc.open();
         doc.write('<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">' +
-            '</head><body style="margin:0;background:#17212b"><script>' + page + '</scr' + 'ipt></body></html>');
+            '</head><body style="margin:0;background:#111"><script>' + page + '</scr' + 'ipt></body></html>');
         doc.close();
+        // Only the top-level page has Device and HMI. Let Toolbox map the IDs
+        // with its copy of the Bridge palette so this loader needs no colour table.
+        function sendAmbience() {
+            try {
+                frame.contentWindow.postMessage({type: 'nac-ambience',
+                    brand: window.Device.GetCarBrand(), id: window.Device.GetHMITheme()}, '*');
+            } catch (ignore) {}
+        }
+        sendAmbience();
+        try { window.HMI.Settings.addEventListener('themeSet', sendAmbience); } catch (ignore) {}
     }
     socket.onmessage = function (event) {
         if (!meta) {

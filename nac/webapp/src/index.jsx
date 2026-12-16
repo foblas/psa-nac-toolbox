@@ -3,7 +3,7 @@ import {useLayoutEffect, useState} from 'react';
 import App from './App';
 import css from './styles';
 import {createSocketBridge} from './shared/socketBridge';
-import {DEFAULT_THEME, themeCss} from './shared/theme';
+import {BRANDS, DEFAULT_THEME, themeCss, themeFor} from './shared/theme';
 import {readPalette} from './model';
 
 // nac-appserver on the NAC: the page talks to it only, never to the bridge.
@@ -22,6 +22,11 @@ function Themed({children}) {
     useLayoutEffect(() => {
         function message(event) {
             const data = event && event.data;
+            if (data && data.type === 'nac-ambience' && event.source === window.parent &&
+                typeof data.brand === 'number' && typeof data.id === 'number') {
+                setTheme(themeFor(BRANDS[data.brand], data.id));
+                return;
+            }
             if (!data || (data.type !== 'nac-open' && data.type !== 'nac-theme')) { return; }
             const palette = readPalette(data.theme);
             setTheme(palette ? {key: 'posted', palette} : DEFAULT_THEME);

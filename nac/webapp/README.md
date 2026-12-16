@@ -15,6 +15,10 @@ bridge's web app. The plan, and the contract with the bridge app, are in
 - **Opening and closing:** the script starts by itself where it is written into
   a page. The bridge app posts `{type: 'nac-open', theme}` and
   `{type: 'nac-theme', theme}` (`theme`: `{fill, bright, text, dim, chip}`).
+  The standalone launcher `nac-page.html` reads the brand and ambience from
+  Device and posts `{type: 'nac-ambience', brand, id}` at startup and on
+  `themeSet`. Both paths use the shared theme code to colour the backgrounds,
+  tiles and controls. The iframe makes no native calls.
   The top-left Back button steps out of pickers, subpages and app views.
   At home it posts `nac-close` to the parent, or reloads when there is none.
   The factory Exit button is outside the page and can close it without warning.

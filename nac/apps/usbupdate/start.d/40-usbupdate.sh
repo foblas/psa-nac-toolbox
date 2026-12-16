@@ -352,10 +352,10 @@ function text(id, value) { el(id).textContent = value; }
 // Bright accents from nac/webapp/src/shared/theme.js, indexed by Device brand and ambience.
 // The app service and its files may be replaced during this update.
 var colours = {
-    0: ['3fb4ff','c9a088','ff5363','b5ec1a','33c4e6',null,null,null,'ff5363','cdb5a0'],
+    0: ['3fb4ff','c9a088','ff5363','b5ec1a','33c4e6','b2b409',null,null,'ff5363','cdb5a0'],
     1: ['feb73f','e8394d','1fb3d4','a5795c','4fb0b0','e8394d','1fb3d4','a5795c'],
     2: ['f1d384','ff4d7e','ff4d7e','5fd0d9',null,null,null,null,'ff4d7e','b2abff'],
-    4: ['b0b0b0'], 5: ['b0b0b0']
+    4: ['ff5363','e8394d'], 5: ['ff5363','e8394d']
 };
 function applyTheme() {
     var accent = '4aa3f0', entries, id;
