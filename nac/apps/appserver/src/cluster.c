@@ -1,4 +1,5 @@
 #include "cluster.h"
+#include "navmute.h"
 #include "media.h"
 
 #include <ctype.h>
@@ -55,11 +56,16 @@ static int g_sig_offset = 0;
 #define PREVIEW_METERS 1000
 #define APPROACH_METERS 400
 #define PREVIEW_MS 4000u
-/* The open pop-up is sent again after this long without a change. Nothing else
- * repeats 0x229, and above 100 m the distance codes are 50 m apart: in the car,
- * in slow traffic, the pop-up came and went (ANDROID_AUTO.md, "The pop-up needs
- * repeating") */
-#define POPUP_REPEAT_MS 1000u
+/* While we guide, the NAC's own navigation is kept off the displays (navmute.h)
+ * and only changes are sent, as TomTom does. Where that can't be done (another
+ * firmware, QUIET_NAV=0), it writes the same signals as the car moves (ETAT_NAV
+ * 0 with a compass heading, and the current street or an empty one), which takes
+ * ours off the MATT until we send again (ANDROID_AUTO.md, "The NAC's own
+ * navigation writes over ours"): everything shown is then sent again this often.
+ * With the pop-up open that is every step of the sender (0.5 s). */
+#define QUIET_CHECK_MS 2000u  /* NavigationApp may have been restarted */
+#define POPUP_REPEAT_MS 400u
+#define GUIDANCE_REPEAT_MS 900u
 
 /* Android Auto's turn events (NavigationNextTurnEvent) and sides */
 enum { AA_LEFT = 1, AA_RIGHT = 2 };
@@ -145,23 +151,35 @@ size_t cluster_street(const char *road, unsigned char *out)
     return n + 1;
 }
 
-size_t cluster_lane_text(const char *street, unsigned char exit_name[CLUSTER_EXIT_TEXT],
+size_t cluster_lane_text(const char *street, const char *trip, unsigned char exit_name[CLUSTER_EXIT_TEXT],
                          unsigned char sign[CLUSTER_SIGN_TEXT])
 {
     memset(exit_name, 0, CLUSTER_EXIT_TEXT);
+    memcpy(exit_name, trip, strnlen(trip, CLUSTER_EXIT_TEXT - 1));
     sign[0] = 0;
-    if (!*street)
-        return 1;
-    size_t n = strlen(street), max = CLUSTER_EXIT_TEXT - 3;  /* "1:" and at least one 0 */
-    if (n > max) {
-        n = max;
-        while (n > 0 && ((unsigned char)street[n] & 0xc0) == 0x80)  /* don't cut a character */
-            n--;
+    return *street ? cluster_street(street, sign) : 1;
+}
+
+void cluster_trip_text(int meters, const char *eta, char out[CLUSTER_EXIT_TEXT])
+{
+    char left[24];
+    out[0] = 0;
+    if (meters < 0)
+        return;
+    if (meters < 995)
+        snprintf(left, sizeof left, "%d m", (meters + 5) / 10 * 10);
+    else if (meters < 9950)
+        snprintf(left, sizeof left, "%d.%d km", (meters + 50) / 1000, (meters + 50) / 100 % 10);
+    else
+        snprintf(left, sizeof left, "%d km", (meters + 500) / 1000);
+    size_t n = strlen(left), e = strlen(eta);
+    if (n >= CLUSTER_EXIT_TEXT)
+        return;
+    memcpy(out, left, n + 1);
+    if (e && n + 1 + e < CLUSTER_EXIT_TEXT) {
+        out[n] = ' ';
+        memcpy(out + n + 1, eta, e + 1);
     }
-    memcpy(exit_name, "1:", 2);
-    memcpy(exit_name + 2, street, n);
-    memcpy(sign, "2:", 2);
-    return 2 + cluster_street(street, sign + 2);
 }
 
 /* LANE_GUID codes for a lane's direction (LaneShape): the lane to take, other lanes */
@@ -263,6 +281,8 @@ void cluster_state_from(const struct nav_state *nav, struct cluster_state *out)
         out->lane_count = cluster_lanes(nav->lanes, out->lanes);
         if (out->lane_count)
             out->lane_crossroad = (unsigned char)cluster_lane_crossroad(out->lanes, nav->event, nav->side);
+        if (out->lane_crossroad == CLUSTER_WRONG_PICTURE)
+            out->lane_crossroad = 0;
         if (out->lane_crossroad) {
             out->lane_picto = (unsigned char)cluster_lane_picto(nav->event, nav->side);
         } else {  /* no picture: the lanes would only take the pop-up's arrow away */
@@ -542,7 +562,7 @@ static void put_lane(struct dbus_buffer *b, const struct cluster_state *s, int e
      * MATT showed only a blank picture (bench, 2026-12-10/11). */
     unsigned char exit_name[CLUSTER_EXIT_TEXT], sign[CLUSTER_SIGN_TEXT];
     size_t sign_len = cluster_lane_text(!end && s->lane_text && s->street_len ? (const char *)s->street : "",
-                                        exit_name, sign);
+                                        !end && s->lane_text ? s->trip : "", exit_name, sign);
     put_signal(b, SIG_LANE_NOM_SORTIE, exit_name, sizeof exit_name);
     put_signal(b, SIG_LANE_PANNEAU, sign, sign_len);
 }
@@ -637,11 +657,11 @@ static const char *setting_value(const char *line, const char *key, char *value,
 }
 
 /* KEY=0|1 (the last one wins; missing: 0) */
-static int read_switch(const char *conf_path, const char *key)
+static int read_switch(const char *conf_path, const char *key, int missing)
 {
     FILE *f = conf_path && *conf_path ? fopen(conf_path, "r") : NULL;
     char line[256], value[32];
-    int on = 0;
+    int on = missing;
     while (f && fgets(line, sizeof line, f))
         if (setting_value(line, key, value, sizeof value) && (value[0] == '0' || value[0] == '1'))
             on = value[0] == '1';
@@ -652,12 +672,44 @@ static int read_switch(const char *conf_path, const char *key)
 
 int cluster_logging(const char *conf_path)
 {
-    return read_switch(conf_path, "LOG");
+    return read_switch(conf_path, "LOG", 0);
 }
 
 int cluster_lane_texts(const char *conf_path)
 {
-    return read_switch(conf_path, "LANE_TEXT");
+    return read_switch(conf_path, "LANE_TEXT", 0);
+}
+
+int cluster_quiet_nav(const char *conf_path)
+{
+    return read_switch(conf_path, "QUIET_NAV", 1);
+}
+
+int cluster_lane_test(const char *conf_path)
+{
+    return read_switch(conf_path, "LANE_TEST", 0);
+}
+
+int cluster_picture_test(uint32_t elapsed, struct cluster_state *state)
+{
+    /* lanes that NavigationApp would pick each picture for */
+    static const char *const lanes[9] = {"4*,1,1", "1,1,5*", "1,5*", "1*,5", "4*,1", "4,1*", "4,1*,5", "4,1,5*", "4*,1,5"};
+    unsigned step = elapsed / CLUSTER_PICTURE_MS;
+    char name[16];
+    if (step >= 18)
+        return 0;
+    memset(state, 0, sizeof *state);
+    state->active = 1;
+    state->distance = cluster_distance_code(300);
+    state->lane_crossroad = (unsigned char)(step % 9 + 1);
+    state->lane_count = cluster_lanes(lanes[step % 9], state->lanes);
+    state->lane_picto = state->lane_crossroad == 1 ? 2 : state->lane_crossroad == 2 ? 1 : 0;
+    state->zoom = ~0u;  /* one pop-up for all, no maneuver's */
+    state->bar = 8;
+    snprintf(name, sizeof name, "Picture %u", step % 9 + 1);
+    state->street_len = cluster_street(name, state->street);
+    strcpy(state->trip, name);
+    return 1;
 }
 
 int cluster_offset(const char *conf_path)
@@ -900,6 +952,8 @@ int cluster_test_nav(int offset, int picto, int meters, const char *street, int 
     s.street_len = cluster_street(s.active ? street : "", s.street);
     s.lane_count = cluster_lanes(lanes, s.lanes);
     s.lane_text = g_test_lane_text;
+    if (g_test_lane_text)
+        cluster_trip_text(1500, "13:55", s.trip);
     s.lane_crossroad = (unsigned char)(g_test_crossroad & 15);
     s.lane_view = (unsigned char)(g_test_view & 15);
     s.lane_picto = (unsigned char)(g_test_picto & 3);
@@ -1029,19 +1083,42 @@ static void media_step(int enabled, int resend, uint32_t now)
     fails = 0;
 }
 
+/* navmute_set(); with the tests' sink only a line in it */
+static int quiet_nav(int on, const char **why)
+{
+    static int sink_state;
+    if (!sink_file)
+        return navmute_set(on, why);
+    *why = "";
+    if (sink_state == on)
+        return 1;
+    sink_state = on;
+    FILE *f = fopen(sink_file, "a");
+    if (f) {
+        fprintf(f, "navmute %d\n", on);
+        fclose(f);
+    }
+    return 2;
+}
+
 static void *sender_thread(void *arg)
 {
     (void)arg;
     struct cluster_state last_info = {0}, last_detail = {0}, last_lane = {0}, want;
     struct cluster_popup popup = {0};
     unsigned logged_zoom = 0;
-    int logging = 0, lane_text = 0;
+    int logging = 0, lane_text = 0, lane_test = 0, testing = 0;
     int info_valid = 0, detail_valid = 0, lane_shown = 0, enabled = -1, failing = 0;
-    uint32_t retry_at = 0, popup_at = 0;
+    uint32_t retry_at = 0, repeat_at = 0, test_at = 0, quiet_at = 0;
+    int quiet_wanted = 1, quiet = -1;  /* quiet: -1 not tried in this guidance, 0 it can't be done, 1 muted */
+    int confirm = 0;
+    const char *why = "";
     struct stat seen = {0};
+    if (!sink_file && navmute_set(0, NULL) == 2)
+        fprintf(stderr, "cluster: the NAC's own navigation was still muted, unmuted\n");
     for (;;) {
         /* faster while the bar counts down: at 50 km/h a segment is 0.45 s */
-        usleep(last_detail.zoom && last_detail.bar < 8 ? 150 * 1000 : 500 * 1000);
+        usleep(last_detail.zoom && (lane_shown ? last_lane.bar : last_detail.bar) < 8 ? 150 * 1000 : 500 * 1000);
         uint32_t now = now_ms();
 
         struct stat st;
@@ -1061,10 +1138,17 @@ static void *sender_thread(void *arg)
                 if (lane_shown)
                     last_lane.distance = ~0u;  /* the lanes too */
             }
+            int test = cluster_lane_test(conf_file);
+            if (test != lane_test) {
+                testing = test && enabled >= 0;  /* switched on now, not found on at the start */
+                test_at = now;
+                lane_test = test;
+            }
             enabled = on;
             cluster_read_map(conf_file, &map);
             logging = cluster_logging(conf_file);
             lane_text = cluster_lane_texts(conf_file);
+            quiet_wanted = cluster_quiet_nav(conf_file);
             seen = st;
         }
         media_step(enabled, resend, now);
@@ -1084,22 +1168,46 @@ static void *sender_thread(void *arg)
         if (want.active) {
             cluster_apply_map(&map, nav.road, road, sizeof road);
             want.street_len = cluster_street(road, want.street);
+            cluster_trip_text(nav.dest_meters, nav.eta, want.trip);
+            testing = 0;  /* real directions come first */
         }
-        if (!want.active && !last_info.active && !last_detail.active && !lane_shown)
+        if (testing && (!enabled || !cluster_picture_test(now - test_at, &want)))
+            testing = 0;
+        int over = !want.active && !last_info.active && !last_detail.active && !lane_shown;
+        if (quiet == 1 && (over || !quiet_wanted)) {
+            quiet_nav(0, &why);
+            fprintf(stderr, "cluster: the NAC's own navigation may write to the displays again\n");
+        }
+        if (over || !quiet_wanted)
+            quiet = -1;
+        if (over)
             continue;  /* not ours: leave the frames to the NAC's own navigation */
+        if (want.active && quiet_wanted && (quiet < 0 || now - quiet_at >= QUIET_CHECK_MS)) {
+            int got = quiet_nav(1, &why);
+            if (got == 2) {
+                fprintf(stderr, "cluster: the NAC's own navigation is kept off the displays\n");
+                confirm = 1;  /* it may have been sending just then: ours once more */
+                repeat_at = now;
+            } else if (!got && quiet) {
+                fprintf(stderr, "cluster: the NAC's own navigation can't be kept off the displays: %s\n", why);
+            }
+            quiet = got > 0;
+            quiet_at = now;
+        }
 
         /* The lanes (Android Auto 1.6) go with the pop-up, in a call of their
          * own. While they show, as TomTom: 0x169 without arrow and distance,
          * the bar only in the lanes (ANDROID_AUTO.md, "Lanes on the MATT") */
         int want_lane = CLUSTER_SEND_LANES && want.zoom && want.lane_count > 0;
         want.lane_takeover = (unsigned char)want_lane;
-        want.lane_text = lane_text;
+        want.lane_text = lane_text || testing;
         int lane = want_lane ? !lane_shown || memcmp(want.lanes, last_lane.lanes, sizeof want.lanes) ||
                                    want.distance != last_lane.distance || want.bar != last_lane.bar ||
                                    want.zoom != last_lane.zoom || want.lane_crossroad != last_lane.lane_crossroad ||
                                    want.lane_picto != last_lane.lane_picto ||
                                    want.lane_text != last_lane.lane_text ||
-                                   (want.lane_text && !same_street(&want, &last_lane))
+                                   (want.lane_text && (!same_street(&want, &last_lane) ||
+                                                       strcmp(want.trip, last_lane.trip)))
                              : lane_shown;
 
         int info = !info_valid || want.active != last_info.active || want.picto != last_info.picto ||
@@ -1110,10 +1218,14 @@ static void *sender_thread(void *arg)
                                     want.picto != last_detail.picto || want.segment != last_detail.segment ||
                                     want.bar != last_detail.bar ||
                                     want.lane_takeover != last_detail.lane_takeover));
-        /* With lanes only their frame: it is the one that shows, and the zoom
-         * before it could take their place for a moment */
-        if (want.zoom && !detail && !lane && now - popup_at >= POPUP_REPEAT_MS)
+        /* While the lanes show, only their frame, as TomTom: a zoom takes their
+         * place on the MATT until the next lane frame (Kobanyai ut, 2026-12-16) */
+        if (want_lane && lane_shown && detail_valid && want.zoom == last_detail.zoom)
+            detail = 0;
+        if (want.active && (quiet != 1 || confirm) && now - repeat_at >= (want.zoom ? POPUP_REPEAT_MS : GUIDANCE_REPEAT_MS)) {
+            info = 1;
             *(want_lane ? &lane : &detail) = 1;
+        }
         if ((!info && !detail && !lane) || (failing && (int32_t)(now - retry_at) < 0))
             continue;
 
@@ -1124,6 +1236,10 @@ static void *sender_thread(void *arg)
          * = 0 dismisses the detailed instruction before returning to NOMRUE
          * or showing a different maneuver. */
         int ok = 1, was_guiding = last_info.active;
+        if (info && (detail || lane)) {
+            confirm = confirm && now == repeat_at;
+            repeat_at = now;
+        }
         if (info) {
             if (send_body(&want, CLUSTER_INFO) < 0) {
                 ok = 0;
@@ -1146,7 +1262,6 @@ static void *sender_thread(void *arg)
             } else {
                 last_detail = want;
                 detail_valid = 1;
-                popup_at = now;
             }
         }
         if (lane && ok) {
@@ -1157,7 +1272,6 @@ static void *sender_thread(void *arg)
                     fprintf(stderr, "cluster: t=%u lanes %s\n", (unsigned)now, want_lane ? "shown" : "ended");
                 last_lane = want;
                 lane_shown = want_lane;
-                popup_at = now;
             }
         }
         if (!ok) {

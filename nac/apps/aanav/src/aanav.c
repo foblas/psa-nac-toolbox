@@ -610,6 +610,8 @@ static int my_setcallbacks(void *self, void *a1, void *table, void *c)
  *  - the endpoint's dispatch (a vtable slot) goes through ours, which logs
  *    every navigation message to RAW_LOG_PATH (with LOG=1), decodes 0x8006/0x8007 itself
  *    (Cinemo would drop them) and passes everything else on.
+ *  - the message router goes through ours: what Cinemo can't read no longer
+ *    ends the session (my_route, below).
  * Every address is checked against the expected bytes first: with any other
  * build of the library nothing is patched. */
 #define NME_AA_LIB "libNmeAndroidAuto.so"
@@ -726,7 +728,97 @@ static int my_dispatch(void *self, void *a1, unsigned type, void *msg)
         on_step_distance(payload, len);
         return 0;
     }
+    /* 1.6's "rerouting" (3) isn't in Cinemo's 1.5 enum: it logs "Failed to parse
+     * proto", and the connection broke about a second later, each of the 7 times
+     * in the car's logs of 2026-12-16 (ANDROID_AUTO.md, "Rerouting ended the
+     * session"). Nothing on the NAC needs it. */
+    if (type == 0x8003 && navpb_status(payload, len) > 2) {
+        emit("status", "\"msg\":\"navigation status %d kept from Cinemo\"", navpb_status(payload, len));
+        return 0;
+    }
     return g_real_dispatch(self, a1, type, msg);
+}
+
+/* ---- messages Cinemo can't read ------------------------------------------ */
+
+/* Cinemo's MessageRouter gives each message to its channel's endpoint. When that
+ * answers -253 (a type it doesn't know, or content its 1.5 definitions can't
+ * parse, such as a new value of an enum), the router tells the phone
+ * "unexpected message" (type 0xff), and the session is over: that is how the
+ * rerouting status ended it. We report 1.6, so any channel can bring something
+ * newer. So this function is the router's, with one difference: in a running
+ * session such a message is only logged and dropped, and the session goes on.
+ *
+ * Channel 0 before the phone's service discovery is left as it was: there the
+ * answer belongs to a start that went wrong, and the phone may need it. */
+#define ROUTE 0x6b908UL             /* MessageRouter::routeMessage(self, channel, msg) */
+#define SEND_UNEXPECTED 0x6b87cUL   /* MessageRouter::sendUnexpectedMessage(self, channel) */
+#define UNEXPECTED (-253)
+#define LDR_PC_NEXT 0xe51ff004U     /* ldr pc, [pc, #-4]: jump to the address in the next word */
+#define TYPE_VERSION_RESPONSE 2     /* channel 0: a new link starts */
+#define TYPE_DISCOVERY_REQUEST 5
+#define DROPPED_LOG_MAX 50          /* log lines per session */
+
+typedef int (*route_fn)(void *self, unsigned channel, void *msg);
+typedef void (*unexpected_fn)(void *self, unsigned channel);
+static unexpected_fn g_send_unexpected;
+
+static int my_route(void *self, unsigned channel, void *msg)
+{
+    static int running, dropped;
+    unsigned service = ((unsigned char *)self)[channel & 0xff];
+    if (service == 0xff)
+        return -5;
+    void *endpoint = ((void **)self)[0x40 + service];
+    if (!endpoint)
+        return -4;
+
+    const unsigned char *buf = *(const unsigned char **)((char *)msg + 4);
+    const unsigned char *data = *(const unsigned char **)buf + *(const int *)(buf + 8);
+    int len = *(const int *)(buf + 12) - *(const int *)(buf + 8);
+    void **vt = *(void ***)endpoint;
+    int raw = ((const unsigned char *)endpoint)[0x10];  /* it reads the type itself */
+    unsigned type = (unsigned)data[0] << 8 | data[1];
+    if (channel == 0 && !raw && type == TYPE_VERSION_RESPONSE)
+        running = dropped = 0;
+    int rc = raw ? ((route_fn)vt[6])(endpoint, channel, msg)
+                 : ((dispatch_fn)vt[5])(endpoint, (void *)(unsigned long)channel, type, msg);
+    if (channel == 0 && !raw && type == TYPE_DISCOVERY_REQUEST && rc != UNEXPECTED)
+        running = 1;
+    if (rc != UNEXPECTED)
+        return rc;
+    if (channel == 0 && !running) {
+        g_send_unexpected(self, channel);
+        return rc;
+    }
+    if (dropped++ < DROPPED_LOG_MAX)
+        emit("status", "\"msg\":\"message Cinemo can't read, dropped\",\"channel\":%u,\"service\":%u,"
+             "\"message\":%u,\"len\":%d", channel, service, type, len - 2);
+    return 0;
+}
+
+/* Our jump over the router's first two instructions; before any session, so
+ * nothing is running in it */
+static void route_patch(unsigned long base)
+{
+    unsigned *route = (unsigned *)(base + ROUTE), *unexpected = (unsigned *)(base + SEND_UNEXPECTED);
+    /* its start, the two compares with -253 and the calls of both kinds */
+    if (route[0] != 0xe92d4070U || route[1] != 0xe1a04000U || route[2] != 0xe7d00001U ||
+        route[0x64 / 4] != 0xe12fff36U || route[0x68 / 4] != 0xe37000fdU ||
+        route[0x84 / 4] != 0xe12fff33U || route[0x88 / 4] != 0xe37000fdU ||
+        unexpected[0] != 0xe92d4030U || unexpected[1] != 0xe24dd014U) {
+        emit("status", "\"msg\":\"router: unexpected library build, left as it is\"");
+        return;
+    }
+    g_send_unexpected = (unexpected_fn)unexpected;
+    if (make_writable((unsigned long)route, 1) != 0 || make_writable((unsigned long)(route + 1), 1) != 0) {
+        emit("status", "\"msg\":\"router: mprotect failed, left as it is\"");
+        return;
+    }
+    route[1] = (unsigned)(unsigned long)my_route;
+    route[0] = LDR_PC_NEXT;
+    __builtin___clear_cache((char *)route, (char *)(route + 2));
+    emit("status", "\"msg\":\"router: unreadable messages no longer end the session\"");
 }
 
 static int g_lanes_patched;
@@ -755,6 +847,7 @@ static void lanes_patch(void)
     g_real_dispatch = (dispatch_fn)*slot;
     *slot = (void *)my_dispatch;
     g_lanes_patched = 1;
+    route_patch(f.base);
     if (make_writable((unsigned long)mov1, 1) != 0 || make_writable((unsigned long)mov2, 1) != 0) {
         emit("status", "\"msg\":\"lanes: dispatch logged, version left at 1.5 (mprotect failed)\"");
         return;

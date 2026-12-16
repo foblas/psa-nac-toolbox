@@ -87,7 +87,11 @@ size_t cluster_street(const char *road, unsigned char *out);
  *   two directions:   3 right, 4 straight on (or right), 5 left,
  *                     6 straight on (or left)
  *   three directions: 7 straight on, 8 right, 9 left
- *   0 none: all lanes go the same way, or none is marked to take */
+ *   0 none: all lanes go the same way, or none is marked to take
+ * The car's MATT draws its own pictures for these numbers, and 5 was an arrow
+ * straight on (the owner's photo, 2026-12-16; lanes "4*,1"): the sender leaves
+ * the lanes out then (CLUSTER_WRONG_PICTURE). cluster_picture_test() shows all. */
+#define CLUSTER_WRONG_PICTURE 5
 int cluster_lane_crossroad(const unsigned char lanes[CLUSTER_LANES], int event, int side);
 
 /* PICTO_BIFURCATION (PSA: 1 exit by right, 2 exit by left, 3 junction) for
@@ -100,17 +104,21 @@ int cluster_lane_picto(int event, int side);
  * recommended ones), 0 for none (out all CLUSTER_LANE_NONE). */
 int cluster_lanes(const char *lanes, unsigned char out[CLUSTER_LANES]);
 
-/* The lane message's texts, with LANE_TEXT=1 in the settings file (an
- * experiment, off by default; TomTom sent both empty on 2026-12-11):
- *   NOM_SORTIE, the exit's name: 16 bytes filled with 0, so 15 of text
- *   PANNEAU, the road sign: its text and a 0, at most CLUSTER_SIGN_TEXT bytes
- * Which one a MATT draws isn't known, so both get the street (cut to fit, not
- * within a character) with a mark in front: "1:" in the first, "2:" in the
- * second. sign's length is returned, with its 0; 1 for no street. */
+/* The lane message's texts, with LANE_TEXT=1 in the settings file (off by
+ * default; TomTom sent both empty on 2026-12-11). The car's MATT draws both:
+ *   PANNEAU, the road sign, the large box on top: the street and a 0, at most
+ *   CLUSTER_SIGN_TEXT bytes
+ *   NOM_SORTIE, the exit's name, the narrow bar over the lanes: 16 bytes filled
+ *   with 0, so 15 of text: cluster_trip_text()
+ * sign's length is returned, with its 0; 1 for no street. */
 #define CLUSTER_EXIT_TEXT 16
-#define CLUSTER_SIGN_TEXT 74  /* the mark, a street (at most 71) and the 0; the NAC's limit is 100 */
-size_t cluster_lane_text(const char *street, unsigned char exit_name[CLUSTER_EXIT_TEXT],
+#define CLUSTER_SIGN_TEXT 72  /* a street (at most 71) and the 0; the NAC's limit is 100 */
+size_t cluster_lane_text(const char *street, const char *trip, unsigned char exit_name[CLUSTER_EXIT_TEXT],
                          unsigned char sign[CLUSTER_SIGN_TEXT]);
+
+/* What is left to the destination and the arrival time, "1.5 km 13:55"; the
+ * distance alone when eta is empty or doesn't fit; "" when it isn't known (-1) */
+void cluster_trip_text(int meters, const char *eta, char out[CLUSTER_EXIT_TEXT]);
 
 /* What the displays should show. Equal states send nothing. */
 struct cluster_state {
@@ -139,7 +147,8 @@ struct cluster_state {
      * 0x169 without its arrow and distance (63, 0x1FFF), and the bar only in
      * the lanes, the pop-up's SEG_DEC all 0 */
     unsigned char lane_takeover;
-    int lane_text;  /* the street in the lane message's two text fields: cluster_lane_text() */
+    int lane_text;  /* the lane message with its texts: cluster_lane_text() */
+    char trip[CLUSTER_EXIT_TEXT];  /* cluster_trip_text() */
 };
 
 /* The pop-up's countdown bar for the metres to the turn: all 8 segments lit
@@ -178,6 +187,18 @@ int cluster_logging(const char *conf_path);
 
 /* LANE_TEXT=1, read the same way */
 int cluster_lane_texts(const char *conf_path);
+
+/* QUIET_NAV=0, read the same way: let the NAC's own navigation write to the
+ * displays while Android Auto guides (navmute.h). Missing: 1. */
+int cluster_quiet_nav(const char *conf_path);
+
+/* LANE_TEST=1, read the same way: switched on while nothing guides, the sender
+ * shows the MATT's junction pictures 1-9 one after the other, twice, each with
+ * its number in the texts, to find out what the car's MATT draws for each.
+ * Fills state for elapsed ms after the start; 0 when the test is over. */
+#define CLUSTER_PICTURE_MS 5000u
+int cluster_lane_test(const char *conf_path);
+int cluster_picture_test(uint32_t elapsed, struct cluster_state *state);
 
 /* Why the pop-up that was open for maneuver before is gone in state (or gave
  * way to another one's), for the log */

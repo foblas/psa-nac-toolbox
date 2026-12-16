@@ -56,6 +56,8 @@ struct nav_state {
     uint32_t turn_age, distance_age;  /* ms since the last of each, for the log */
     int released;        /* the phone ended the guidance (focus mode 1) after the turn */
     char road[256];      /* the road of the next turn */
+    int dest_meters;     /* to the destination, and the arrival time as the phone writes it */
+    char eta[16];        /* ("13:55"); both only at Android Auto 1.6: -1 and "" */
     /* The turn's lanes, as the hook sends them at Android Auto 1.6
      * (aanav/navpb.h): left to right, ','-separated, each lane its
      * directions (LaneShape 0-9, '*' when recommended) '+'-separated, e.g.

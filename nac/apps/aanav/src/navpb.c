@@ -268,6 +268,17 @@ int navpb_distance(const unsigned char *p, int len, struct navpb_distance *out)
     return have;
 }
 
+int navpb_status(const unsigned char *p, int len)
+{
+    struct pb m = {p, p && len > 0 ? p + len : p}, s;
+    int field, type, status = -1;
+    unsigned long long v;
+    while (next(&m, &field, &type, &v, &s))
+        if (field == 1 && type == WT_VARINT)
+            status = v <= 1000 ? (int)v : 1000;
+    return status;
+}
+
 /* ---- 1.6 maneuver -> 1.5 event and side ------------------------------------ */
 
 enum { LEFT = 1, RIGHT = 2, UNSPECIFIED = 3 };

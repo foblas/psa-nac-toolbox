@@ -42,6 +42,10 @@ int navpb_notification(const unsigned char *p, int len, struct navpb_step *out);
 /* 1 when p held a step distance (out filled), else 0 */
 int navpb_distance(const unsigned char *p, int len, struct navpb_distance *out);
 
+/* The NavigationStatus (0x8003) value: 0 unavailable, 1 active, 2 inactive,
+ * 3 rerouting (1.6 only); -1 when p isn't one */
+int navpb_status(const unsigned char *p, int len);
+
 /* The 0x8004 NextTurn event and side (1 left, 2 right, 3 unspecified) the
  * service and nac-appserver already know, for a 1.6 ManeuverType */
 void navpb_old_event(int maneuver, int *event, int *side);

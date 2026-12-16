@@ -158,8 +158,19 @@ static void test_old_event(void)
     navpb_old_event(99, &e, &s); CHECK(e == 0 && s == 3);
 }
 
+static void test_status(void)
+{
+    CHECK(navpb_status((const unsigned char *)"\x08\x01", 2) == 1);
+    CHECK(navpb_status((const unsigned char *)"\x08\x03", 2) == 3);  /* rerouting (car log) */
+    CHECK(navpb_status((const unsigned char *)"\x08\x00", 2) == 0);
+    CHECK(navpb_status((const unsigned char *)"\x08", 1) == -1);     /* cut */
+    CHECK(navpb_status((const unsigned char *)"", 0) == -1);
+    CHECK(navpb_status(NULL, -1) == -1);
+}
+
 int main(void)
 {
+    test_status();
     test_notification();
     test_distance();
     test_old_event();

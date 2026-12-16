@@ -38,14 +38,16 @@ HELP = {
     "START": "1 = also ask the phone to start the feed (not needed with the phones tried)",
     "TURN_IMAGE": "1 = also get the phone's own turn pictures (nac-appserver: navturn.json; next phone connect)",
     "LANES": "experiment: 1 = report Android Auto 1.6 so the phone may send lane guidance (next phone connect)",
-    "LANE_TEXT": "experiment: 1 = also put the street name in the lane picture's two text fields, marked 1: and 2: (at once)",
+    "LANE_TEXT": "1 = also put texts in the lane picture: the street in the large box, the distance left and the arrival time in the narrow one (at once)",
+    "QUIET_NAV": "1 = keep the NAC's own navigation off the displays while Android Auto guides (at once); 0 = only write over it",
+    "LANE_TEST": "experiment: 1 = show the display's junction pictures 1-9, 5 s each, twice, while nothing guides (off and on again to repeat)",
     "LOG": "1 = log the directions, with the streets of the route, to /tmp/nac-aanav*.log and why the turn "
            "pop-up opened and closed, and the NAC's system log to /tmp/nac-syslog (at once, nothing restarts)",
     "CLUSTER": "1 = also show the turns on the car's displays (CAN 0x169, street name; nac-appserver)",
     "STREET_MAP": "1 = in street names for the displays, replace letters as the MAP lines say",
     "CLUSTER_OFFSET": "added to the displays' signal IDs from 900 up, per firmware: 0 for 42.x, 15 for 44.07",
 }
-SWITCHES = ("ENABLED", "START", "TURN_IMAGE", "CLUSTER", "STREET_MAP", "LANES", "LANE_TEXT", "LOG")
+SWITCHES = ("ENABLED", "START", "TURN_IMAGE", "CLUSTER", "STREET_MAP", "LANES", "LANE_TEXT", "QUIET_NAV", "LANE_TEST", "LOG")
 # CLUSTER_OFFSET's range: cluster.h's CLUSTER_OFFSET_MAX (docs/research/SENSOR_INJECT_44.md)
 OFFSET_MAX = 200
 
@@ -64,7 +66,9 @@ class AanavSettings:
     CLUSTER: int = 0
     STREET_MAP: int = 1
     LANES: int = 0     # experiment, off by default
-    LANE_TEXT: int = 0  # experiment, off by default
+    LANE_TEXT: int = 0
+    QUIET_NAV: int = 1
+    LANE_TEST: int = 0  # experiment, off by default
     LOG: int = 0       # the directions have the route in them: only when asked for
     CLUSTER_OFFSET: int = 0
     MAP: tuple[tuple[str, str], ...] = DEFAULT_MAP

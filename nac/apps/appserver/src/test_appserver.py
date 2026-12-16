@@ -920,7 +920,7 @@ def test_navigation():
 # --- the turns on the car's displays (cluster.c), through the -y sink ------------
 
 def sink_calls(path, repeats=False):
-    """The sender's calls; the open pop-up's repeats (the same frame again) only when asked for"""
+    """The sender's calls; its repeats (the same as the last of that message) only when asked for"""
     try:
         with open(path) as f:
             calls = [dict(item.split(":", 1) for item in line.split()[1:]) for line in f if line.startswith("setSignals")]
@@ -928,12 +928,12 @@ def sink_calls(path, repeats=False):
         return []
     if repeats:
         return calls
-    out, popup = [], None
+    out, last = [], {}
     for call in calls:
-        if "946" in call or "919" in call:
-            if call == popup:
-                continue
-            popup = call
+        kind = next((k for k in ("90", "943", "946", "919") if k in call), None)
+        if kind and last.get(kind) == call:
+            continue
+        last[kind] = call
         out.append(call)
     return out
 
@@ -1638,7 +1638,7 @@ def test_cluster_popup_sender():
     with tempfile.TemporaryDirectory() as www:
         sock, conf, sink = (os.path.join(www, n) for n in ("aanav.sock", "aanav.conf", "sink"))
         with open(conf, "w") as f:
-            f.write("CLUSTER=1\n")
+            f.write("CLUSTER=1\nQUIET_NAV=0\n")  # the NAC's own navigation writes too: ours is repeated
         p, _ = start(www, "-s", "", "-A", sock, "-K", conf, "-y", sink)
         try:
             check(wait_for(lambda: os.path.exists(sock)), "nav socket created")
@@ -1675,15 +1675,18 @@ def test_cluster_popup_sender():
             approach = (zooms() + [{}] * 3)[2]
             check(approach.get("947") == "01" and approach.get("948") == "10", f"approach zoom: {approach}")
 
-            # standing still: the phone's values stay the same, the pop-up is sent again every second
-            # (the car's MATT dropped it in slow traffic, 2026-12-16), and nothing else is
+            # standing still: the phone's values stay the same, but the NAC's own navigation may have
+            # cleared the MATT, so 0x169 and the pop-up are sent again all the time, in that order
             before, start_at = len(sink_calls(sink, repeats=True)), time.time()
             while time.time() - start_at < 6.5:
                 guidance(400)
                 time.sleep(0.5)
             again = sink_calls(sink, repeats=True)[before:]
-            check(4 <= len(again) <= 7 and all(call == approach for call in again),
-                  f"standing still: the same pop-up about once a second: {len(again)}")
+            if "946" in again[0]:
+                again = again[1:]
+            check(20 <= len(again) <= 28 and all(call.get("97") == "00,10" and call.get("90") == "01" for call in again[::2])
+                  and all(call == approach for call in again[1::2]),
+                  f"standing still: 0x169 and the same pop-up about twice a second: {len(again)}")
 
             guidance(20)
             check(wait_for(lambda: len(zooms()) == 4), "approach distance updated")
@@ -1695,7 +1698,36 @@ def test_cluster_popup_sender():
             check((zooms() + [{}] * 5)[4].get("947") == "00", "approach dismissal sent")
             before = len(sink_calls(sink, repeats=True))
             time.sleep(2.5)
-            check(not [c for c in sink_calls(sink, repeats=True)[before:] if "946" in c], "closed: not repeated")
+            again = sink_calls(sink, repeats=True)[before:]
+            check(not [c for c in again if "946" in c], "closed: not repeated")
+            check(2 <= len([c for c in again if "90" in c]) <= 4 and len([c for c in again if "943" in c]) >= 2,
+                  f"0x169 and the street repeated about once a second: {again}")
+            nav_send(sock, {"type": "focus", "mode": 1})
+            check(wait_for(lambda: sink_calls(sink)[-1].get("944") == "00"), "ended")
+            before = len(sink_calls(sink, repeats=True))
+            time.sleep(1.5)
+            check(len(sink_calls(sink, repeats=True)) == before, "after the end nothing is repeated")
+            mutes = lambda: [line.strip() for line in open(sink) if line.startswith("navmute")]
+            check(mutes() == [], "QUIET_NAV=0: the NAC's own navigation is left alone")
+
+            # by default it's kept off the displays while guiding: only changes are sent
+            with open(conf, "w") as f:
+                f.write("CLUSTER=1\n")
+            start_at = time.time()
+            while time.time() - start_at < 3:
+                guidance(400)
+                time.sleep(0.5)
+            check(mutes() == ["navmute 1"], f"muted: {mutes()}")
+            before, start_at = len(sink_calls(sink, repeats=True)), time.time()
+            while time.time() - start_at < 3:
+                guidance(400)
+                time.sleep(0.5)
+            check(len(sink_calls(sink, repeats=True)) == before, "muted: nothing is repeated")
+            nav_send(sock, {"type": "focus", "mode": 1})
+            check(wait_for(lambda: mutes() == ["navmute 1", "navmute 0"]), f"guidance over: unmuted: {mutes()}")
+            with open(sink) as f:
+                lines = f.read().splitlines()
+            check(lines[-1] == "navmute 0" and " 944:00" in lines[-2], f"after our own end: {lines[-2:]}")
         finally:
             p.terminate()
             p.wait(5)
@@ -1708,7 +1740,7 @@ def test_cluster_lane_sender():
     with tempfile.TemporaryDirectory() as www:
         sock, conf, sink = (os.path.join(www, n) for n in ("aanav.sock", "aanav.conf", "sink"))
         with open(conf, "w") as f:
-            f.write("CLUSTER=1\n")
+            f.write("CLUSTER=1\nQUIET_NAV=0\n")
         p, _ = start(www, "-s", "", "-A", sock, "-K", conf, "-y", sink)
         try:
             check(wait_for(lambda: os.path.exists(sock)), "nav socket created")
@@ -1734,8 +1766,19 @@ def test_cluster_lane_sender():
             before = len(sink_calls(sink, repeats=True))
             time.sleep(3.2)
             again = sink_calls(sink, repeats=True)[before:]
-            check(len(again) >= 2 and all(call == lane for call in again),
-                  f"lanes: their frame alone is repeated: {again}")
+            check(len(again) >= 8 and all(call == lane or call.get("92") == "3f" for call in again),
+                  f"lanes: their frame and 0x169 are repeated, no zoom: {again}")
+            zooms = len([c for c in sink_calls(sink, repeats=True) if "946" in c])
+            nav_send(sock, turn)
+            nav_send(sock, dict(dist, meters=100))
+            check(wait_for(lambda: lanes()[-1].get("938") == "0a"), f"closer: the lanes' distance {lanes()[-1]}")
+            check(len([c for c in sink_calls(sink, repeats=True) if "946" in c]) == zooms,
+                  "and no zoom, which would take their place on the MATT")
+            nav_send(sock, dict(turn, lanes=""))
+            check(wait_for(lambda: sink_calls(sink)[-1].get("940") == "00" and
+                           [c for c in sink_calls(sink) if "946" in c][-1].get("948") == "0a"),
+                  "the lanes gone: the zoom again, at its distance")
+            nav_send(sock, turn)
             text = lambda data: ",".join(f"{c:02x}" for c in data)
 
             def shown(exit_name, sign):
@@ -1748,10 +1791,23 @@ def test_cluster_lane_sender():
             check(lane.get("941") == text(bytes(16)) and lane.get("942") == "00", f"no texts by default: {lane}")
             with open(conf, "w") as f:
                 f.write("CLUSTER=1\nLANE_TEXT=1\n")
-            check(wait_for(lambda: shown(b"1:M0", b"2:M0")), f"LANE_TEXT=1: both texts: {lanes()[-1]}")
+            check(wait_for(lambda: shown(b"184 km 3:09", b"M0")), f"LANE_TEXT=1: both texts: {lanes()[-1]}")
             with open(conf, "w") as f:
                 f.write("CLUSTER=1\nLANE_TEXT=0\n\n")
             check(wait_for(lambda: shown(b"", b"")), "and off again")
+
+            # LANE_TEST: the MATT's pictures, once nothing guides
+            nav_send(sock, {"type": "focus", "mode": 1})
+            cleared = lambda: (([{}] + [c for c in sink_calls(sink) if "943" in c])[-1].get("944") == "00" and
+                               lanes()[-1].get("940") == "00")
+            check(wait_for(cleared), "guidance ended")
+            with open(conf, "w") as f:
+                f.write("CLUSTER=1\nLANE_TEST=1\n")
+            check(wait_for(lambda: lanes()[-1].get("928") == "02" and
+                           lanes()[-1].get("942") == text(b"Picture 2\0"), 12), f"picture 2: {lanes()[-1]}")
+            with open(conf, "w") as f:
+                f.write("CLUSTER=1\nLANE_TEST=0\n\n")
+            check(wait_for(cleared), "switched off: cleared")
         finally:
             p.terminate()
             p.wait(5)

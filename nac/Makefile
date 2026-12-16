@@ -26,8 +26,8 @@ LIVEVIEW_SRC := tools/liveview/liveview.c tools/liveview/deflate.c
 LIVEVIEW_HDR := tools/liveview/deflate.h
 BLUETOOTH_SRC := apps/appserver/src/elm327.c apps/appserver/src/elm327_api.c apps/appserver/src/elm327_diag.c apps/appserver/src/elm327_psa.c apps/appserver/src/elm327_link.c apps/appserver/src/bluetooth.c common/wire.c
 BLUETOOTH_HDR := apps/appserver/src/elm327.h apps/appserver/src/elm327_api.h apps/appserver/src/elm327_diag.h apps/appserver/src/elm327_psa.h apps/appserver/src/elm327_link.h apps/appserver/src/bluetooth.h common/wire.h
-APPSERVER_C   := apps/appserver/src/appserver.c apps/appserver/src/hash.c apps/appserver/src/fetch.c apps/appserver/src/spy.c apps/appserver/src/frames.c apps/appserver/src/nav.c apps/appserver/src/cluster.c apps/appserver/src/media.c apps/appserver/src/settings.c apps/appserver/src/logcopy.c apps/appserver/src/dltlog.c apps/appserver/src/child.c $(BLUETOOTH_SRC)
-APPSERVER_HDR := apps/appserver/src/hash.h apps/appserver/src/fetch.h apps/appserver/src/spy.h apps/appserver/src/frames.h apps/appserver/src/nav.h apps/appserver/src/cluster.h apps/appserver/src/media.h apps/appserver/src/settings.h apps/appserver/src/logcopy.h apps/appserver/src/dltlog.h apps/appserver/src/child.h $(BLUETOOTH_HDR)
+APPSERVER_C   := apps/appserver/src/appserver.c apps/appserver/src/hash.c apps/appserver/src/fetch.c apps/appserver/src/spy.c apps/appserver/src/frames.c apps/appserver/src/nav.c apps/appserver/src/cluster.c apps/appserver/src/navmute.c apps/appserver/src/media.c apps/appserver/src/settings.c apps/appserver/src/logcopy.c apps/appserver/src/dltlog.c apps/appserver/src/child.c $(BLUETOOTH_SRC)
+APPSERVER_HDR := apps/appserver/src/hash.h apps/appserver/src/fetch.h apps/appserver/src/spy.h apps/appserver/src/frames.h apps/appserver/src/nav.h apps/appserver/src/cluster.h apps/appserver/src/navmute.h apps/appserver/src/media.h apps/appserver/src/settings.h apps/appserver/src/logcopy.h apps/appserver/src/dltlog.h apps/appserver/src/child.h $(BLUETOOTH_HDR)
 APPSERVER_ARM_OBJ  := $(patsubst %,$(OUT)/arm/%.o,$(APPSERVER_C))
 APPSERVER_HOST_OBJ := $(patsubst %,$(OUT)/host/%.o,$(APPSERVER_C))
 URLPSA_SRC := apps/appserver/src/urlpsa/urlpsa.c apps/appserver/src/urlpsa/parse.c
@@ -75,7 +75,7 @@ $(OUT)/nac-appserver: $(APPSERVER_ARM_OBJ) | $(OUT)
 # nac-clustertest: a manual cluster-export test tool (SENSOR_INJECT_44.md). It
 # reuses the appserver's media frame (cluster.c) so what it sends matches the
 # Android Auto track; links the same files as the test_cluster unit test.
-CLUSTERTEST_SRC := tools/clustertest/clustertest.c apps/appserver/src/cluster.c apps/appserver/src/nav.c apps/appserver/src/media.c apps/appserver/src/hash.c common/wire.c
+CLUSTERTEST_SRC := tools/clustertest/clustertest.c apps/appserver/src/cluster.c apps/appserver/src/navmute.c apps/appserver/src/nav.c apps/appserver/src/media.c apps/appserver/src/hash.c common/wire.c
 $(OUT)/nac-clustertest: $(CLUSTERTEST_SRC) $(APPSERVER_HDR) | $(OUT)
 	$(CC) $(NAC_CFLAGS) -pthread -o $@ $(CLUSTERTEST_SRC)
 	$(STRIP) $@
@@ -170,20 +170,24 @@ $(OUT)/test_urlpsa: apps/appserver/src/urlpsa/test_urlpsa.c apps/appserver/src/u
 $(OUT)/test_elm327: apps/appserver/src/test_elm327.c $(BLUETOOTH_SRC) $(BLUETOOTH_HDR) | $(OUT)
 	$(HOSTCC) $(CFLAGS) -o $@ apps/appserver/src/test_elm327.c $(BLUETOOTH_SRC)
 
-$(OUT)/test_cluster: apps/appserver/src/test_cluster.c apps/appserver/src/cluster.c apps/appserver/src/nav.c apps/appserver/src/media.c apps/appserver/src/hash.c common/wire.c \
-                     apps/appserver/src/cluster.h apps/appserver/src/nav.h apps/appserver/src/media.h common/wire.h | $(OUT)
-	$(HOSTCC) $(CFLAGS) -pthread -o $@ apps/appserver/src/test_cluster.c apps/appserver/src/cluster.c apps/appserver/src/nav.c apps/appserver/src/media.c apps/appserver/src/hash.c common/wire.c
+$(OUT)/test_cluster: apps/appserver/src/test_cluster.c apps/appserver/src/cluster.c apps/appserver/src/navmute.c apps/appserver/src/nav.c apps/appserver/src/media.c apps/appserver/src/hash.c common/wire.c \
+                     apps/appserver/src/cluster.h apps/appserver/src/navmute.h apps/appserver/src/nav.h apps/appserver/src/media.h common/wire.h | $(OUT)
+	$(HOSTCC) $(CFLAGS) -pthread -o $@ apps/appserver/src/test_cluster.c apps/appserver/src/cluster.c apps/appserver/src/navmute.c apps/appserver/src/nav.c apps/appserver/src/media.c apps/appserver/src/hash.c common/wire.c
+
+$(OUT)/test_navmute: apps/appserver/src/test_navmute.c apps/appserver/src/navmute.c apps/appserver/src/navmute.h | $(OUT)
+	$(HOSTCC) $(CFLAGS) -pthread -o $@ apps/appserver/src/test_navmute.c apps/appserver/src/navmute.c
 
 $(OUT)/test_media: apps/appserver/src/test_media.c apps/appserver/src/media.c apps/appserver/src/hash.c common/wire.c apps/appserver/src/media.h common/wire.h | $(OUT)
 	$(HOSTCC) $(CFLAGS) -pthread -o $@ apps/appserver/src/test_media.c apps/appserver/src/media.c apps/appserver/src/hash.c common/wire.c
 
-test: $(OUT)/test_topswipe $(OUT)/test_deflate $(OUT)/liveview-host $(OUT)/appserver-host $(OUT)/vucspy-host $(OUT)/aanavmon-host $(OUT)/test_urlpsa $(OUT)/test_elm327 $(OUT)/test_cluster $(OUT)/test_media $(OUT)/test_navpb
+test: $(OUT)/test_topswipe $(OUT)/test_deflate $(OUT)/liveview-host $(OUT)/appserver-host $(OUT)/vucspy-host $(OUT)/aanavmon-host $(OUT)/test_urlpsa $(OUT)/test_elm327 $(OUT)/test_cluster $(OUT)/test_navmute $(OUT)/test_media $(OUT)/test_navpb
 	$(OUT)/test_topswipe
 	python3 tools/liveview/test_liveview.py $(OUT)
 	python3 apps/appserver/src/test_appserver.py $(OUT)
 	$(OUT)/test_urlpsa
 	$(OUT)/test_elm327
 	$(OUT)/test_cluster
+	$(OUT)/test_navmute
 	$(OUT)/test_media
 	$(OUT)/test_navpb
 

@@ -111,6 +111,7 @@
 
 #include "frames.h"
 #include "nav.h"
+#include "navmute.h"
 #include "media.h"
 #include "settings.h"
 #include "dltlog.h"
@@ -1655,6 +1656,7 @@ int main(int argc, char **argv)
     pthread_mutex_lock(&elm327_write_lock);
     pthread_mutex_unlock(&elm327_write_lock);
     dltlog_stop();
+    navmute_end();
     unlink(pidfile);
     return 0;
 }

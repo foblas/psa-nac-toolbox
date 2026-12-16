@@ -723,22 +723,38 @@ nac-appserver does the same since then (`cluster_lane_crossroad`). With 0 it
 leaves the lanes out, so the pop-up keeps its arrow. Only 2 has been seen on
 the car's MATT so far.
 
-### The lane message's texts: NOM_SORTIE and PANNEAU (2026-12-16, car test pending)
+**Picture 5 is wrong on the car's MATT (owner's photo, 2026-12-16).** At
+Kőbányai út the phone's lanes were `4*,1` (left to take, straight on), so the
+sender gave CARREFOUR 5, as NavigationApp would (read again in `encode`). The
+MATT drew a blue arrow **straight on**, with roads off to both sides. So the
+MATT's pictures don't follow NavigationApp's table, at least for 5, and the
+others are unknown but for 2. Until then the sender leaves the lanes out when
+it would be 5 (`CLUSTER_WRONG_PICTURE`), and the pop-up keeps its arrow.
+
+**`LANE_TEST=1`** (an experiment, off by default) finds out: switched on
+without a route, the sender shows pictures 1-9 for 5 s each, twice, each with
+its number in the texts. Off and on again repeats it.
+
+### The lane message's texts: NOM_SORTIE and PANNEAU (2026-12-16, both are drawn)
+
+**Car, 2026-12-16 (photo): the MATT draws both.** PANNEAU is the large blue
+panel on top, with room for more than one line; NOM_SORTIE is the narrow blue
+bar under it, just above the road. `1:Köbányai ú` was cut by our 13 bytes,
+not by the MATT. Since then PANNEAU gets the street and NOM_SORTIE what is left
+to the destination and the arrival time, `1.5 km 13:55` (`cluster_trip_text`,
+from 0x8007's destination), without marks.
 
 The lane message has two texts, both UTF-8: **NOM_SORTIE** (exit name, bytes
 9-24, 16 bytes filled with 0; `NavLaneMsg::setExitStreetName` refuses more than
 15) and **PANNEAU** (road sign, byte 25 on, ends with a 0;
 `setRoadPanelName` refuses more than 99). NavigationApp's `showJunctionView`
 fills them from the maneuver's `getExitName()` and `getSignPostText()`. TomTom
-sent both empty in the car capture of 2026-12-11, so it isn't known whether,
-or where, a MATT draws them. The bench MATT can't tell: it doesn't draw the
-motorway picture.
+sent both empty in the car capture of 2026-12-11. The bench MATT doesn't draw
+the motorway picture, so it shows neither.
 
-**`LANE_TEXT=1`** in `etc/aanav.conf` (an experiment, off by default, at once)
-puts the next road's name in both, with a mark: `1:` in NOM_SORTIE (then at
-most 13 bytes of the name), `2:` in PANNEAU. A name without a mark is the
-pop-up's own (ZOOM). Off, the message is TomTom's 25 bytes as before. Once the
-car shows which one is drawn, the mark and the other text can go.
+**`LANE_TEXT=1`** in `etc/aanav.conf` (off by default, at once) switches the
+texts on. In release 17 both had the next road's name, marked `1:` and `2:`, to
+find out where each is drawn. Off, the message is TomTom's 25 bytes as before.
 
 Bench, 2026-12-16 (`nac-clustertest --lane-text`, read on the bus): accepted,
 and sent whole with both texts, 36 bytes for a short street and 98 for the
@@ -750,8 +766,51 @@ times; no turns or distances followed until a new Android Auto session
 started 20-25 s later, or the log ended after 54 s. After 5 s without a turn
 nac-appserver clears the displays (`NAV_STALE_MS`). While guiding, also
 standing still for 20 s, the longest gap between turns was 2.3 s, so standing
-still doesn't clear them. Why the phone stayed in rerouting and why the
-sessions restarted isn't known.
+still doesn't clear them.
+
+### Rerouting ended the session (car logs, 2026-12-16)
+
+The afternoon's system log shows why the phone went quiet. Each time:
+
+```
+414.910  phone -> NAC   0x8003 08 03          status 3, rerouting
+414.912  GalReceiver    Failed to parse proto at .../NavigationStatusEndpoint.cpp:28
+416.163  kernel         usb 1-1: USB disconnect
+435.689  kernel         usb 1-1: new device, a new session
+```
+
+Status 3 exists only since 1.6, which the hook reports with `LANES=1`; Cinemo's
+1.5 code knows 0-2. All 7 times the phone sent it in the four logs of the day,
+nothing more came in that session. In the 3 with a system log the USB device (the
+owner's wireless adapter, "smartlinkBox") dropped off 0.9-1.3 s after the parse
+error. What exactly ends it, Cinemo's answer, the phone or the adapter, isn't
+in the log. In those two logs no session that had started guiding ended any other way
+before the owner's own unplugging.
+
+Since then the hook keeps every status above 2 from Cinemo (`my_dispatch`,
+`navpb_status`) and notes it in its log. To be confirmed in the car: after a
+wrong turn the hook logs "navigation status 3 kept from Cinemo" and the turns
+go on.
+
+**Any other message could do the same.** Every channel's messages go through
+Cinemo's `MessageRouter::routeMessage` (`0x6b908`). When the channel's endpoint
+answers -253, for a type it doesn't know and for content it can't parse alike,
+the router sends the phone "unexpected message" (`0x00ff`,
+`sendUnexpectedMessage`, `0x6b87c`). A phone that was told 1.6 may send such
+things on any channel: a new message, or a new value of an enum. In the two
+system logs rerouting was the only one in a running session.
+
+So with `LANES=1` the hook replaces `routeMessage` (a jump at its start, after
+checking its words) by one that does the same but, in a running session, only
+logs such a message ("message Cinemo can't read, dropped", with channel and
+type) and drops it. Before the phone's service discovery the answer on channel 0
+stays: in the second log it came at 76.4 s, at a start that had gone wrong after
+the service's restart. Not covered: a broken frame ("Framing error"), which isn't
+a matter of versions.
+
+Bench, 2026-12-16, in a separate process with the NAC's own library: patched, and
+Cinemo's own navigation code given `80 03 08 03` answers -253, with no reply
+sent. Not yet run with a phone.
 
 ## In nac-appserver: GET navigation.json
 
@@ -1061,7 +1120,7 @@ signals twice, while the bridge recorded the NAC's side of the bus:
 `appserver/cluster.c`. While Android Auto guides (`navigation.json`'s
 `active`), it gives SensorFramework the export signals, in its own peer
 connection (`dbus_open_peer` in `dbusmon/wire.c`), polling the turn state twice
-a second and sending only changes (and the open pop-up every second, see
+a second and sending changes at once (and everything shown again regularly, see
 "The pop-up needs repeating"):
 
 - **`0x169`** (90-99): ETAT_NAV 1, the pictogram from Android Auto's event and
@@ -1211,8 +1270,75 @@ else repeats 0x229 (a transfer goes out once per call).
 So the car's MATT most likely drops a pop-up that isn't refreshed for a few
 seconds; the next distance step brought it back. That is an inference: its
 timeout wasn't measured, and the bench MATT, another unit, kept a pop-up.
-Since then the open pop-up is sent again every second without a change
-(`POPUP_REPEAT_MS`); with lanes, only the lane frame.
+That inference was wrong, or not the whole cause: release 17 repeated the
+pop-up every second and it still came and went. See the next section.
+
+#### The NAC's own navigation writes over ours (car logs, 2026-12-16 afternoon)
+
+The system log (`NAVS SSNE`, "NavExportLib_TX") lists what NavigationApp itself
+sends. Without a TomTom route it still follows the car, and while Android Auto
+guides it keeps sending
+
+- `0x169` with **ETAT_NAV 0**, no distance and a compass heading (pictograms
+  8-23) each time the heading changes;
+- `0x229` NOMRUE with the **current** street, or an empty one.
+
+They are the same signals as ours and the last write wins. Our pop-up was open
+all the time, with the phone's data coming:
+
+| Place | Pop-up open | "No guidance" from the NAC | Our next 0x169 after |
+|---|---|---|---|
+| Gyöngyike óvoda (flag) | 57 s | 8 times | 0.3-6.9 s |
+| Martinovics tér | 24 s | 8 times | 0.2-3.9 s |
+| Kelemen u. | 51 s | 9 times | 1.8-9.2 s |
+| Kőbányai út, first log, with lanes | 98 s | never | - |
+
+The first three are where the owner saw it flicker. On the bench the car never
+moves, so it doesn't happen there.
+
+**Since then NavigationApp is muted while Android Auto guides** (`navmute.c`,
+`QUIET_NAV=1`, the default; with `CLUSTER=1` only). Each of its display messages
+goes out through a `send()` of its own in `libAfwNavExport.so`, with one call in
+it, at +0x28, to the common `EventMessage::send()`:
+
+| Function | Offset | Call | Message |
+|---|---|---|---|
+| `InfoNavMsg::send` | 0x16898 | `ebffbd24` | 0x169 |
+| `NavNomRueMsg::send` | 0xe6f0 | `ebffdd8e` | 0x229, street |
+| `NavZoomMsg::send` | 0xdb8c | `ebffe067` | 0x229, pop-up |
+| `NavLaneMsg::send` | 0x102b8 | `ebffd69c` | 0x229, lanes |
+
+nac-appserver (root) writes a NOP (`e320f000`) over the four calls through
+`/proc/<pid>/mem`, and the calls back when the guidance ends. `send()` then
+returns an error, which its caller (`NNavExportDisplayProxyPrivate::send`)
+ignores. BL <-> NOP is a change ARM allows while other cores run the code, one
+aligned word at a time. NavigationApp isn't restarted and nothing on the disk
+changes; its other messages (Nav2, compass rose, hybrid data) go on.
+
+- Every word around the calls is checked first: with another firmware nothing is
+  written.
+- Looked at again every 2 s, in case NavigationApp was restarted.
+- Unmuted when the guidance ends (also when a TomTom route takes over: the phone
+  loses the navigation focus), with `CLUSTER=0` or `QUIET_NAV=0`, when the
+  service ends, and at its next start if it was killed.
+- What NavigationApp meant to send while muted isn't sent later; its next change is.
+
+Bench, 2026-12-16: four calls out and back, also after SIGTERM and after SIGKILL
+and a new start; NavigationApp kept its pid and stayed active. The bench
+NAC doesn't move, so its own messages going quiet is still to be seen in the car:
+in the system log, no `NavExportLib_TX` while nac-appserver logs "kept off the
+displays".
+
+Muted, only changes are sent, as TomTom does. Where it can't be muted, everything
+shown is sent again: `0x169` and the pop-up (or the lanes) about twice a second,
+`0x169` and the street about once a second without a pop-up (`POPUP_REPEAT_MS`,
+`GUIDANCE_REPEAT_MS`); the NAC's write then shows for up to half a second.
+
+**Kőbányai út is another cause, ours:** the lanes and the turn arrow took turns
+there. Each new distance or bar step sent the zoom and then the lanes, and the
+zoom takes the lanes' place until the lane frame. TomTom sends no zoom while its
+junction view shows. Since then neither does nac-appserver; the zoom comes back
+when the lanes end.
 
 A side note from the tests: the peer address `getSockAddress` hands out
 sometimes refuses the next connection ("auth: REJECTED EXTERNAL ...") and the

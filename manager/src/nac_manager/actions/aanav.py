@@ -50,7 +50,8 @@ def load_settings_values(runner: Any) -> tuple[dict[str, Any] | None, str]:
         return None, f"{an.CONF} isn't on the NAC (turn-by-turn not installed?): showing the defaults"
     return ({"enabled": bool(s.ENABLED), "start": bool(s.START), "turn_image": bool(s.TURN_IMAGE),
              "cluster": bool(s.CLUSTER), "cluster_offset": s.CLUSTER_OFFSET,
-             "street_map": bool(s.STREET_MAP), "lanes": bool(s.LANES), "lane_text": bool(s.LANE_TEXT), "log": bool(s.LOG),
+             "street_map": bool(s.STREET_MAP), "lanes": bool(s.LANES), "lane_text": bool(s.LANE_TEXT),
+             "quiet_nav": bool(s.QUIET_NAV), "lane_test": bool(s.LANE_TEST), "log": bool(s.LOG),
              "map": an.map_to_text(s.MAP)},
             f"loaded from the NAC ({an.CONF})")
 
@@ -178,6 +179,8 @@ SETTING_PARAMS = [
     ActionParam("street_map", f"STREET_MAP: {an.HELP['STREET_MAP']}", type="bool", required=False, default=True),
     ActionParam("lanes", f"LANES: {an.HELP['LANES']}", type="bool", required=False, default=False),
     ActionParam("lane_text", f"LANE_TEXT: {an.HELP['LANE_TEXT']}", type="bool", required=False, default=False),
+    ActionParam("quiet_nav", f"QUIET_NAV: {an.HELP['QUIET_NAV']}", type="bool", required=False, default=True),
+    ActionParam("lane_test", f"LANE_TEST: {an.HELP['LANE_TEST']}", type="bool", required=False, default=False),
     ActionParam("log", f"LOG: {an.HELP['LOG']}", type="bool", required=False, default=False),
     ActionParam("map", "MAP: the replacements, from>to separated by spaces (UTF-8; empty = none)",
                 type="str", required=False, default=an.map_to_text(an.DEFAULT_MAP)),
@@ -242,7 +245,9 @@ class AanavSettingsAction(Action):
                              if settings.STREET_MAP else "sent as they are"),
             "lane experiment": ("on: the NAC reports Android Auto 1.6 from the phone's next connect")
                                if settings.LANES else "off",
-            "street in the lane picture": "on: marked 1: and 2:" if settings.LANE_TEXT else "off",
+            "texts in the lane picture": "on: street, distance left and arrival time" if settings.LANE_TEXT else "off",
+            "the NAC's own navigation": "kept off the displays while Android Auto guides" if settings.QUIET_NAV else "may write to the displays",
+            "junction picture test": "on" if settings.LANE_TEST else "off",
             "logging": "on: /tmp/nac-aanav*.log, with the streets of the route" if settings.LOG else "off",
         }
         if res.backup:

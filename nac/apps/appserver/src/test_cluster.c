@@ -349,8 +349,21 @@ int main(void)
     struct nav_state ln_nav = {.active = 1, .event = 4, .side = 1, .meters = 100};
     strcpy(ln_nav.lanes, "4*,1");
     cluster_state_from(&ln_nav, &st);
-    CHECK(st.lane_count == 2 && st.lanes[3] == 7, "the state carries the lanes");
-    CHECK(st.lane_crossroad == 5 && st.lane_picto == 0, "lanes: left of two ways is CARREFOUR 5, a turn no fork picture");
+    CHECK(st.lane_count == 0 && st.lane_crossroad == 0, "left of two ways: the car's MATT draws it straight on, no lanes");
+    strcpy(ln_nav.lanes, "1,5*");
+    cluster_state_from(&ln_nav, &st);
+    CHECK(st.lane_count == 2 && st.lanes[4] == 8, "the state carries the lanes");
+    CHECK(st.lane_crossroad == 3 && st.lane_picto == 0, "lanes: right of two ways is CARREFOUR 3, a turn no fork picture");
+    for (unsigned i = 0; i < 18; i++) {
+        struct cluster_state t;
+        char want_name[16];
+        snprintf(want_name, sizeof want_name, "Picture %u", i % 9 + 1);
+        CHECK(cluster_picture_test(i * CLUSTER_PICTURE_MS, &t) == 1 && t.active && t.zoom && t.lane_count &&
+                  t.lane_crossroad == i % 9 + 1 && !strcmp((char *)t.street, want_name), "picture test, step %u", i);
+        if (i % 9 >= 2)
+            CHECK(cluster_lane_crossroad(t.lanes, 4, 1) == t.lane_crossroad, "its lanes belong to picture %u", i % 9 + 1);
+    }
+    CHECK(cluster_picture_test(18 * CLUSTER_PICTURE_MS, &st) == 0, "the picture test ends after two rounds");
     static const struct { const char *lanes; int event, side, crossroad; } pictures[] = {
         {"4,4*,5", 4, 1, 5}, {"1,1,5*", 4, 2, 3}, {"4*+1,1", 4, 1, 5},  /* the car's log, 2026-12-16 */
         {"1*,5", 14, 3, 4}, {"4,1*", 14, 3, 6}, {"4,1*,5", 14, 3, 7}, {"4,1,5*", 4, 2, 8}, {"4*,1,5", 4, 1, 9},
@@ -392,8 +405,8 @@ int main(void)
     cluster_body(&st, CLUSTER_LANE, &body);
     hex(&body, got);
     {
-        /* 919 type 3, 920-927 lanes, 928 CARREFOUR 5, 929 0, 930-937 bar, 938 distance, 939 0, 940 FIN_CONSIGNE 1 */
-        unsigned char want_lane[22] = {3, 1, 1, 1, 7, 11, 1, 1, 1, 5, 0, 0, 0, 1, 1, 1, 1, 1, 1, 10, 0, 1};
+        /* 919 type 3, 920-927 lanes, 928 CARREFOUR 3, 929 0, 930-937 bar, 938 distance, 939 0, 940 FIN_CONSIGNE 1 */
+        unsigned char want_lane[22] = {3, 1, 1, 1, 11, 8, 1, 1, 1, 3, 0, 0, 0, 1, 1, 1, 1, 1, 1, 10, 0, 1};
         for (int i = 0; i < 22; i++) {
             char sig[40];
             sprintf(sig, "%02x%02x00000000000001000000%02x", (919 + i) & 0xff, (919 + i) >> 8, want_lane[i]);
@@ -405,31 +418,39 @@ int main(void)
         CHECK(!strstr(got, "b2030000") && !strstr(got, "5a000000"), "the lanes alone");
     }
     {
-        /* LANE_TEXT: the street in NOM_SORTIE (16 bytes) and PANNEAU, marked 1: and 2: */
+        /* LANE_TEXT: the street in PANNEAU, the rest of the way in NOM_SORTIE (16 bytes) */
         unsigned char exit_name[CLUSTER_EXIT_TEXT], sign[CLUSTER_SIGN_TEXT];
-        size_t n = cluster_lane_text("Petőfi u.", exit_name, sign);
-        CHECK(!memcmp(exit_name, "1:Petőfi u.\0\0\0\0", 16) && n == 13 && !memcmp(sign, "2:Petőfi u.", 13),
-              "a short street in both: %s, %s", exit_name, sign);
-        n = cluster_lane_text("Kossuth Lajoő utca", exit_name, sign);
-        CHECK(!strcmp((char *)exit_name, "1:Kossuth Lajo") && exit_name[15] == 0 &&
-                  !strcmp((char *)sign, "2:Kossuth Lajoő utca"), "the exit's cut before a character: %s", exit_name);
+        size_t n = cluster_lane_text("Petőfi u.", "1.5 km 13:55", exit_name, sign);
+        CHECK(!memcmp(exit_name, "1.5 km 13:55\0\0\0\0", 16) && n == 11 && !memcmp(sign, "Petőfi u.", 11),
+              "street and way: %s, %s", exit_name, sign);
         char longest[200];
         memset(longest, 'x', sizeof longest - 1);
         longest[sizeof longest - 1] = 0;
-        CHECK(cluster_lane_text(longest, exit_name, sign) == CLUSTER_SIGN_TEXT && sign[CLUSTER_SIGN_TEXT - 1] == 0,
-              "the sign's longest");
-        CHECK(cluster_lane_text("", exit_name, sign) == 1 && !exit_name[0] && !sign[0], "no street: no mark either");
+        CHECK(cluster_lane_text(longest, longest, exit_name, sign) == CLUSTER_SIGN_TEXT &&
+                  sign[CLUSTER_SIGN_TEXT - 1] == 0 && exit_name[14] == 'x' && exit_name[15] == 0, "the longest");
+        CHECK(cluster_lane_text("", "", exit_name, sign) == 1 && !exit_name[0] && !sign[0], "nothing known");
+        static const struct { int meters; const char *eta, *text; } trips[] = {
+            {1500, "13:55", "1.5 km 13:55"}, {184497, "3:09", "184 km 3:09"}, {0, "13:55", "0 m 13:55"},
+            {847, "13:55", "850 m 13:55"}, {994, "", "990 m"}, {995, "", "1.0 km"}, {9949, "", "9.9 km"},
+            {9950, "", "10 km"}, {1234567, "11:09 PM", "1235 km"}, {123456, "1:09 PM", "123 km 1:09 PM"}, {-1, "13:55", ""},
+        };
+        for (size_t i = 0; i < sizeof trips / sizeof *trips; i++) {
+            char trip[CLUSTER_EXIT_TEXT];
+            cluster_trip_text(trips[i].meters, trips[i].eta, trip);
+            CHECK(!strcmp(trip, trips[i].text), "%d m, %s: %s", trips[i].meters, trips[i].eta, trip);
+        }
 
         struct cluster_state text = st;
         text.lane_text = 1;
+        strcpy(text.trip, "5 m");
         text.street_len = cluster_street("M0", text.street);
         cluster_body(&text, CLUSTER_LANE, &body);
         hex(&body, got);
-        CHECK(strstr(got, "ad03000000000000" "10000000" "313a4d30000000000000000000000000") &&
-                  strstr(got, "ae03000000000000" "05000000" "323a4d3000"), "the texts in the message: %s", got);
+        CHECK(strstr(got, "ad03000000000000" "10000000" "35206d00000000000000000000000000") &&
+                  strstr(got, "ae03000000000000" "03000000" "4d3000"), "the texts in the message: %s", got);
         cluster_body(&text, CLUSTER_LANE_END, &body);
         hex(&body, got);
-        CHECK(!strstr(got, "313a4d30") && !strstr(got, "323a4d30"), "no texts at the lanes' end");
+        CHECK(!strstr(got, "35206d00") && !strstr(got, "4d3000"), "no texts at the lanes' end");
     }
     cluster_body(&st, CLUSTER_LANE_END, &body);
     hex(&body, got);
