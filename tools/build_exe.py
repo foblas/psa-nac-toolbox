@@ -1,13 +1,16 @@
 """Build the manager as a Windows program that needs no Python.
 
-    python tools/build_exe.py
+    python tools/build_exe.py [RELEASE]
 
-Writes dist/nac-manager-<version>/ and the same as a .zip to hand out:
+Writes dist/nac-manager-<RELEASE>/ and the same as a .zip to hand out; without a
+release number the version is the one in nac_manager/__init__.py. A whole release
+is made by tools/make_release.py, which uses this.
 
     nac-manager.exe       the program, with Python in it
     payload/              the files for the NAC, as they are installed there
     config.example.toml   copy it to config.toml to change the settings
     LICENSE
+    THIRD_PARTY.txt       the licenses of Python and the packages in the .exe
 
 The .exe has none of the NAC's files in it; it reads them from payload/ beside it
 (manager/src/nac_manager/bundle.py). The programs in there are the ones
@@ -20,6 +23,7 @@ the manager's packages in it. Delete that folder to get newer versions of them.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -79,11 +83,30 @@ def build_python() -> str:
     return str(python)
 
 
-def build_program(out: Path) -> None:
-    command = [build_python(), "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--console",
+def licenses() -> str:
+    """The license texts of what is in the .exe, from the build environment"""
+    not_in_it = ("pip", "setuptools", "pefile", "altgraph", "pywin32_ctypes", "pyinstaller_hooks_contrib")
+    texts = [("Python", Path(sys.base_prefix) / "LICENSE.txt")]
+    for info in sorted((ENV / "Lib" / "site-packages").glob("*.dist-info"), key=lambda p: p.name.lower()):
+        name = info.name.split("-")[0]
+        if name.lower() not in not_in_it:
+            found = [p for p in sorted(info.rglob("*"))
+                     if p.is_file() and re.match(r"licen[sc]e|copying", p.name, re.I)]
+            texts += [(name, p) for p in found or [info / "METADATA"]]
+    return "\n".join(f"{'=' * 70}\n{name}\n{'=' * 70}\n{p.read_text(encoding='utf-8', errors='replace')}"
+                     for name, p in texts)
+
+
+def build_program(out: Path, release: str) -> None:
+    python = build_python()
+    generated = WORK / "generated"
+    generated.mkdir(parents=True, exist_ok=True)
+    (generated / "_nac_release.py").write_text(f"RELEASE = {release!r}\n", encoding="utf-8")
+    command = [python, "-m", "PyInstaller", "--noconfirm", "--onefile", "--console",
                "--name", NAME, "--distpath", str(out), "--workpath", str(WORK), "--specpath", str(WORK),
                "--log-level", "WARN", "--noupx",
                "--paths", str(MANAGER / "src"),  # this source, not an installed copy
+               "--paths", str(generated), "--hidden-import", "_nac_release",
                "--collect-submodules", "nac_manager",
                "--collect-all", "textual", "--collect-submodules", "rich",  # both load parts by name
                "--exclude-module", "nac_payload", "--exclude-module", "tkinter",
@@ -95,23 +118,32 @@ def build_program(out: Path) -> None:
         raise SystemExit("PyInstaller failed")
 
 
-def main() -> int:
-    out = DIST / f"{NAME}-{version()}"
+def build(release: str = "", dist: Path = DIST) -> Path:
+    """Returns the .zip"""
+    out = dist / f"{NAME}-{release or version()}"
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    build_program(out)
+    build_program(out, release)
     count = write_payload(out / "payload")
     shutil.copy2(MANAGER / "config.example.toml", out)
     shutil.copy2(ROOT / "LICENSE", out)
+    (out / "THIRD_PARTY.txt").write_text(licenses(), encoding="utf-8")
     package = out.with_name(out.name + ".zip")
     with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(out.rglob("*")):
             if p.is_file():
-                z.write(p, p.relative_to(DIST))
+                z.write(p, p.relative_to(dist))
     exe = out / f"{NAME}.exe"
     print(f"{exe} ({exe.stat().st_size / 1e6:.1f} MB), {count} files for the NAC in payload/")
     print(f"{package} ({package.stat().st_size / 1e6:.1f} MB)")
+    return package
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("release", nargs="?", default="", help="the release number")
+    build(ap.parse_args(argv).release)
     return 0
 
 

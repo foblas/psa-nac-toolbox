@@ -163,6 +163,8 @@ python tools/make_usb_update.py --list
 `dist/nac-manager-<version>.zip`, with `nac-manager.exe` and the files for the NAC in the
 `payload` folder next to it. Unpack the whole zip and start the .exe. The folder must stay next
 to it, and the manager keeps its backups, screenshots and `config.toml` there too.
+`python tools/make_release.py <number>` makes that and the apps as one release; see
+[RELEASES.md](docs/development/RELEASES.md).
 
 The manager and [USB builder](docs/guides/USB_UPDATES.md) assemble `payload/`
 automatically. It mirrors the NAC filesystem and is safe to regenerate. Edit

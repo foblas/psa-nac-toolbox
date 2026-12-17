@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from nac_manager import RELEASE, __version__
 from nac_manager.config import load_config
 
 
@@ -19,6 +20,8 @@ def main() -> None:
         prog="nac-manager",
         description="NAC UART Manager — manage a Peugeot/Citroën NAC head unit via UART",
     )
+    parser.add_argument("--version", action="version",
+                        version=f"nac-manager {'release ' + RELEASE if RELEASE else __version__}")
     parser.add_argument(
         "-c", "--config",
         type=Path,

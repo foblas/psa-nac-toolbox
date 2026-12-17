@@ -1,0 +1,69 @@
+# Makes a draft release from a pushed tag v<number>. Nothing is public until someone
+# presses Publish on GitHub. See docs/development/RELEASES.md.
+#
+# Started by hand (Actions > Release > Run workflow) it only tries the build: the files
+# are then attached to the run, and no release is made.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Release number to try (no release is made)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      NUMBER: ${{ inputs.number || github.ref_name }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the text compares with the release before
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e "./manager[dev]"
+      - run: python -m pytest  # not -n auto: some tests measure time
+        working-directory: manager
+      - name: Make the release
+        run: python tools/make_release.py "${NUMBER#v}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist/release-*/
+          if-no-files-found: error
+
+  draft:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # only this job, which runs nothing from the repo
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: files
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          shopt -s globstar
+          notes=$(ls files/**/NOTES.md)
+          folder=$(dirname "$notes")
+          gh release create "$TAG" --draft --verify-tag --title "Release ${TAG#v}" --notes-file "$notes" \
+            "$folder"/nac-manager-*.zip "$folder"/nac-release-*.tar.gz "$folder"/SHA256SUMS.txt

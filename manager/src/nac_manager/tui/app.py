@@ -11,6 +11,7 @@ from textual.widgets import Footer, Header, TabbedContent, TabPane
 from textual.worker import Worker
 from serial import SerialException
 
+from nac_manager import RELEASE
 from nac_manager.app import NACManager
 from nac_manager.config import AppConfig
 from nac_manager.tui.dashboard import DashboardScreen
@@ -30,7 +31,7 @@ from nac_manager.tui.elm327 import Elm327Screen
 class NACManagerApp(App):
     """NAC UART Manager TUI."""
 
-    TITLE = "NAC UART Manager"
+    TITLE = f"NAC UART Manager {RELEASE}".strip()
     CSS = """
     Screen {
         background: $surface;
