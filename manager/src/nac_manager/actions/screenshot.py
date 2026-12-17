@@ -11,12 +11,13 @@ from typing import Any
 
 from nac_manager.actions.base import Action, ActionParam, ActionPlan
 from nac_manager.actions.registry import register
+from nac_manager.bundle import home
 from nac_manager.models import ActionStatus, DangerLevel, JournalEntry, Reversibility
 from nac_manager.nac_ssh import DEFAULT_PORT, NacSsh, SshError
 from nac_manager.screenshot import capture
 from nac_manager.shell.quoting import validate_ip
 
-DEFAULT_SCREENSHOT_DIR = Path(__file__).resolve().parents[3] / "screenshots"
+DEFAULT_SCREENSHOT_DIR = home() / "screenshots"
 
 
 def open_file(path: Path) -> None:

@@ -14,9 +14,10 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, OptionList, Static
 from textual.widgets.option_list import Option
 
+from nac_manager.bundle import home
 from nac_manager.usbupdate import MAP_NAME, PACKAGE_NAME, RELEASE_NAME, select_packages
 
-PACKAGE_BUILD_DIR = Path(__file__).resolve().parents[4] / "dist"
+PACKAGE_BUILD_DIR = home(up=1) / "dist"
 
 
 def _starting_directory(source: str) -> Path:

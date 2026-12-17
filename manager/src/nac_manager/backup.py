@@ -39,9 +39,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from nac_manager.bundle import home
 from nac_manager.nac_ssh import DEFAULT_HOST, DEFAULT_PORT, NacSsh, SshError
 
-DEFAULT_BACKUP_DIR = Path(__file__).resolve().parents[2] / "backups"
+DEFAULT_BACKUP_DIR = home() / "backups"
 DEFAULT_GROUPS = ("nand", "ubi", "emmc-boot")
 GROUP_LABELS = {
     "nand": "Raw NAND partitions (mtd)",
