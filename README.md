@@ -29,7 +29,7 @@ It has two parts:
 |---|---|---|
 | **Wireless Android Auto** | Android Auto without the cable, over the NAC's own Wi-Fi hotspot ([notes](docs/research/AA_WIRELESS.md)) | 42.01.72.32, 44.07.05.22 |
 | **Android Auto full screen** | Uses the whole 1920x720 screen instead of a window in the middle ([notes](docs/research/AA_FULLSCREEN.md)) | 42.01.72.32 only |
-| **Android Auto turns** | Receives the next turn from Android Auto and can show it on the car's displays ([notes](docs/research/ANDROID_AUTO.md)) | 42.01.72.32; 44.07.05.22 needs a display offset setting |
+| **Android Auto turns** | Receives the next turn from Android Auto and can show it on the car's displays ([notes](docs/research/ANDROID_AUTO.md)) | 42.01.72.32; 44.07.05.22 (the turns on the displays not tried there since the signal numbers were corrected) |
 | **Swipe volume** | Drag along the top bar of the screen to change the volume | 42.01.72.32 |
 | **Speed limits** | Sends the speed limit from OpenStreetMap instead of the old TomTom map; you make and renew the map yourself ([guide](docs/guides/SPEED_LIMITS.md)) | 42.01.72.32 |
 | **App service** | Serves the web app of a separate VAN/CAN bridge project, and the NAC settings page, from the NAC itself ([notes](docs/development/WEBAPP_ROADMAP.md)) | 42.01.72.32 |
@@ -115,6 +115,8 @@ If the manager can't be used, SSH can also be [set up by hand](docs/manual-ssh/R
 | [`docs/manual-ssh/`](docs/manual-ssh/README.md) | Setting up SSH without the manager |
 
 [CAN.md](docs/research/CAN.md) describes how CAN messages reach the NAC's own programs.
+[FIRMWARE_FILES.md](docs/research/FIRMWARE_FILES.md) lists the firmware files the apps patch, for
+supporting other firmware versions.
 
 ## Building and testing
 

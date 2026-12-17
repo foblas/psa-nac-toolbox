@@ -27,11 +27,11 @@
  * For trying what the MATT shows, e.g. a far turn. Don't use it while Android Auto guides (the sender would
  * overwrite it at the next change).
  *
- * offset: added to the media base (1069) and the text ID (1078). 0 for the
- * 42.x firmware family, 15 for 44.07.05.22. When the cluster stops showing the
- * track after a firmware update, try offsets here until the text appears, then
- * set it as CLUSTER_OFFSET in etc/aanav.conf (see SENSOR_INJECT_44.md,
- * "Deriving the offset for a NEW firmware").
+ * offset: added to the media base (1069) and the text ID (1078), and above 0
+ * the turn's IDs move by 1. Without --offset, the numbers nac-appserver uses on
+ * this firmware (sigmap.h). For a firmware sigmap.c doesn't have,
+ * tools/signal_numbers.py reads them from its files; without the files, try
+ * offsets here until the text appears and set it as CLUSTER_OFFSET.
  * text, artist: sent as "Title - Artist", fitted to what the MATT shows.
  *
  * Prints the resulting IDs and text and whether setSignals accepted the frame,
@@ -41,6 +41,7 @@
  * what you are testing by eye. Exit 0 on accepted, 1 on failed, 2 on bad
  * usage. */
 #include "../../apps/appserver/src/cluster.h"
+#include "../../apps/appserver/src/sigmap.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,8 +49,8 @@
 
 static void usage(const char *prog)
 {
-    fprintf(stderr, "usage: %s --offset N --text \"title\" [--artist \"artist\"]\n"
-                    "       %s --offset N --picto P --meters M [--street \"name\"] [--bar 0-8]\n"
+    fprintf(stderr, "usage: %s [--offset N] --text \"title\" [--artist \"artist\"]\n"
+                    "       %s [--offset N] --picto P --meters M [--street \"name\"] [--bar 0-8]\n"
                     "                 [--junction 1-15] [--lanes \"4*,1\"]   (P -1: guidance ended)\n"
                     "                 [--view V] [--crossroad C] [--jpicto J] [--takeover] [--lane-text]\n"
                     "       %s --sig ID=HEX[,ID=HEX...]   (raw signals, decimal IDs, no offset)\n",
@@ -58,7 +59,7 @@ static void usage(const char *prog)
 
 int main(int argc, char **argv)
 {
-    int offset = 0, picto = -2, meters = -1, bar = -1, junction = 0, view = 0, crossroad = 0, jpicto = 0, takeover = 0;
+    int offset = -1, picto = -2, meters = -1, bar = -1, junction = 0, view = 0, crossroad = 0, jpicto = 0, takeover = 0;
     const char *text = NULL, *artist = "", *street = "", *lanes = "", *sig = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--offset") && i + 1 < argc)
@@ -96,6 +97,8 @@ int main(int argc, char **argv)
             return 2;
         }
     }
+    if (offset < 0)
+        cluster_signals("/Data/mnt-wt/custom/etc/aanav.conf", SIGMAP_OS_RELEASE);  /* prints them */
     if (sig) {
         int rc = cluster_test_raw(sig);
         printf("nac-clustertest: signals %s -> setSignals %s%s%s\n", sig, rc == 0 ? "ACCEPTED" : "FAILED",
@@ -138,8 +141,10 @@ int main(int argc, char **argv)
     unsigned char shown[CLUSTER_MEDIA_TEXT];
     size_t len = cluster_media_text(text, artist, shown);
     int rc = cluster_test_inject(offset, text, artist);
-    printf("nac-clustertest: offset %+d (media base %d, text ID %d), text \"%.*s\" -> setSignals %s%s%s\n",
-           offset, 1069 + offset, 1078 + offset, (int)len, (const char *)shown,
+    char at[64] = "this firmware's numbers";
+    if (offset >= 0)
+        snprintf(at, sizeof at, "offset %+d (media base %d, text ID %d)", offset, 1069 + offset, 1078 + offset);
+    printf("nac-clustertest: %s, text \"%.*s\" -> setSignals %s%s%s\n", at, (int)len, (const char *)shown,
            rc == 0 ? "ACCEPTED" : "FAILED", rc == 0 ? "" : ": ", rc == 0 ? "" : cluster_last_error());
     return rc == 0 ? 0 : 1;
 }

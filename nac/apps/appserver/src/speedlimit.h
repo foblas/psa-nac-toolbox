@@ -19,7 +19,7 @@
 #define SPEEDLIMIT_CONF "etc/speedlimit.conf"   /* under settings_dir() */
 #define SPEEDLIMIT_MAPS "speedmap"
 #define SPEEDLIMIT_LOG "/tmp/nac-speedlimit.log"
-#define SPEEDLIMIT_SIGNAL 154                   /* VITESSE_CONSEIL */
+#define SPEEDLIMIT_SIGNAL 154                   /* VITESSE_CONSEIL on 42.01.72.32 (sigmap.h) */
 #define SPEEDLIMIT_NONE 0xff
 
 #define SPEEDLIMIT_MOVING 1.5f          /* m/s: below, the heading says nothing */

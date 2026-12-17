@@ -15,4 +15,4 @@ LANE_TEXT    bool  -      0        "Street, distance left and arrival time on th
 QUIET_NAV    bool  -      1        "Keep the NAC's own navigation off the displays while Android Auto guides"
 LANE_TEST    bool  -      0        "Experiment: show the display's 9 junction pictures (only while parked, without a route)"
 LOG          bool  -      0        "Log the directions and the NAC's system log (to find problems)"
-CLUSTER_OFFSET int 0..200 0        "Cluster signal ID offset (0: 42.x, 15: 44.07)"
+CLUSTER_OFFSET int 0..200 0        "Cluster signal ID offset, only for a firmware the app does not know"

@@ -45,7 +45,7 @@ HELP = {
            "pop-up opened and closed, and the NAC's system log to /tmp/nac-syslog (at once, nothing restarts)",
     "CLUSTER": "1 = also show the turns on the car's displays (CAN 0x169, street name; nac-appserver)",
     "STREET_MAP": "1 = in street names for the displays, replace letters as the MAP lines say",
-    "CLUSTER_OFFSET": "added to the displays' signal IDs from 900 up, per firmware: 0 for 42.x, 15 for 44.07",
+    "CLUSTER_OFFSET": "only for a firmware the App service doesn't know: added to the displays' signal IDs from 900 up (docs/research/SENSOR_INJECT_44.md)",
 }
 SWITCHES = ("ENABLED", "START", "TURN_IMAGE", "CLUSTER", "STREET_MAP", "LANES", "LANE_TEXT", "QUIET_NAV", "LANE_TEST", "LOG")
 # CLUSTER_OFFSET's range: cluster.h's CLUSTER_OFFSET_MAX (docs/research/SENSOR_INJECT_44.md)

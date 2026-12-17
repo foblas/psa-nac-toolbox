@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "cluster.h"
+#include "sigmap.h"
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
@@ -32,6 +33,68 @@ static const char *media_body =
     "01000000000000003204000000000000010000000000000033040000000000000100000000000000"
     "340400000000000002000000ffff0000350400000000000002000000ffff00003604000000000000"
     "0a00000057616b65204d65205570";
+
+static void write_file(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "w");
+    fputs(text, f);
+    fclose(f);
+}
+
+/* Every signal number in a setSignals body, as text */
+static const char *ids(const struct dbus_buffer *b)
+{
+    static char out[512];
+    size_t i = 8, n = 0;
+    out[0] = 0;
+    while (i + 12 <= b->size) {
+        uint32_t id, len;
+        memcpy(&id, b->data + i, 4);
+        memcpy(&len, b->data + i + 8, 4);
+        n += (size_t)snprintf(out + n, sizeof out - n, "%s%u", n ? " " : "", (unsigned)id);
+        i = (i + 12 + len + 7) & ~(size_t)7;
+    }
+    return out;
+}
+
+/* The signal numbers of each firmware (sigmap.h) */
+static void signal_number_tests(const char *conf)
+{
+    const char *os = "test_cluster.os-release";
+    char fw[32];
+    write_file(os, "NAME=\"NAC\nWAVE_W4_NAC Linux\"\nVERSION=\"NAC\nWAVE_W4_NAC NAC_SOC_SYS_44.07.05.22_NAC\"\n"
+                   "VERSION_ID=\"NAC_SOC_SYS_44.07.05.22_NAC\"\n");
+    CHECK(sigmap_firmware(os, fw, sizeof fw) && !strcmp(fw, "44.07.05.22"), "firmware: %s", fw);
+    CHECK(!sigmap_firmware("/nonexistent", fw, sizeof fw) && !*fw, "no os-release: no firmware");
+    CHECK(!sigmap_find("") && !sigmap_find("44.07") && !sigmap_find("99.01.02.03"), "only whole versions");
+
+    struct cluster_state st;
+    struct dbus_buffer body;
+    memset(&st, 0, sizeof st);
+    write_file(conf, "CLUSTER_OFFSET=3\n");  /* a known firmware doesn't need it */
+    CHECK(cluster_signals(conf, os) == 1 && cluster_signals(conf, os) == 0, "44.07: changed once");
+    cluster_body(&st, CLUSTER_INFO, &body);
+    CHECK(!strcmp(ids(&body), "91 92 93 94 95 96 97 98 99 100"), "44.07 turn: %s", ids(&body));
+    cluster_body(&st, CLUSTER_STREET, &body);
+    CHECK(!strcmp(ids(&body), "958 959 960"), "44.07 street: %s", ids(&body));
+    cluster_media_body((const unsigned char *)"x", 1, &body);
+    CHECK(!strcmp(ids(&body), "1084 1085 1086 1087 1088 1089 1090 1091 1092 1093"), "44.07 media: %s", ids(&body));
+    CHECK(sigmap_id(sigmap_find("44.07.33.32"), 154) == 155 && sigmap_id(sigmap_find("44.02.13.12"), 154) == 155 &&
+          sigmap_id(sigmap_find("44.02.16.52"), 154) == 154 && sigmap_id(sigmap_find("42.01.72.32"), 154) == 154,
+          "the speed limit's number");
+    CHECK(sigmap_id(sigmap_find("44.02.13.12"), 943) == 957, "44.02.13.12 street");
+
+    write_file(os, "VERSION_ID=\"NAC_SOC_SYS_99.01.02.03_NAC\"\n");
+    cluster_signals(conf, os);
+    cluster_body(&st, CLUSTER_INFO | CLUSTER_STREET, &body);
+    CHECK(!strcmp(ids(&body), "91 92 93 94 95 96 97 98 99 100 946 947 948"), "unknown firmware, +3: %s", ids(&body));
+    write_file(conf, "CLUSTER_OFFSET=0\n");
+    CHECK(cluster_signals(conf, os) == 1, "unknown firmware: the setting changed it");
+    cluster_body(&st, CLUSTER_INFO | CLUSTER_STREET, &body);
+    CHECK(!strcmp(ids(&body), "90 91 92 93 94 95 96 97 98 99 943 944 945"), "unknown firmware, 0: %s", ids(&body));
+    remove(os);
+    remove(conf);
+}
 
 static void media_tests(void)
 {
@@ -520,6 +583,7 @@ int main(void)
     fclose(f);
     CHECK(cluster_offset(conf) == 0, "no CLUSTER_OFFSET line: 0");
     remove(conf);
+    signal_number_tests(conf);
 
     if (failures) {
         printf("%d cluster test(s) failed\n", failures);

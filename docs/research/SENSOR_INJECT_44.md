@@ -1,5 +1,15 @@
 # SensorFramework signal injection across firmware versions
 
+> **Corrected 2026-12-17.** The low signal IDs move too: on 44.07 and 44.02.13.12 the
+> turn (90-99) and the speed limit's frame (153-159) are one higher, because a new frame
+> 0x0DB got ID 21. "Verified live" below only meant that `SensorFramework` accepted the old
+> IDs, which are other valid signals there. 44.02.13.12 moves the IDs from 900 up by 14, not
+> 15, and 44.02.16.52 and 44.06.44.22 move nothing. `nac-appserver` now has the numbers of
+> each firmware in a table (`nac/apps/appserver/src/sigmap.c`), which
+> `tools/signal_numbers.py` reads from a firmware's files; `CLUSTER_OFFSET` is only for a
+> firmware that isn't in it. See [FIRMWARE_FILES.md](FIRMWARE_FILES.md#display-signal-numbers).
+> What follows is the story of how the first offset was found.
+
 How the cluster / media-on-MATT export (`nac-appserver`, `cluster.c`) is made to
 work on firmware `NAC_SOC_SYS_44.07.05.22`, why it broke, and the procedure to
 re-derive it for any future firmware. Companion to ANDROID_AUTO.md

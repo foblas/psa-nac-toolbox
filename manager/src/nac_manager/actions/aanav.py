@@ -174,7 +174,7 @@ SETTING_PARAMS = [
                 default=True),
     ActionParam("cluster", f"CLUSTER: {an.HELP['CLUSTER']}", type="bool", required=False, default=False),
     ActionParam("cluster_offset", f"CLUSTER_OFFSET: {an.HELP['CLUSTER_OFFSET']} (0 to {an.OFFSET_MAX}; "
-                "find a new firmware's with 'Send a test track to the cluster')",
+                "a known firmware ignores it)",
                 type="int", required=False, default=0),
     ActionParam("street_map", f"STREET_MAP: {an.HELP['STREET_MAP']}", type="bool", required=False, default=True),
     ActionParam("lanes", f"LANES: {an.HELP['LANES']}", type="bool", required=False, default=False),
@@ -240,7 +240,7 @@ class AanavSettingsAction(Action):
                               "connect; nac-appserver: navturn.json)") if settings.TURN_IMAGE else "off",
             "car's displays": ("on: nac-appserver sends Android Auto's turns while it guides "
                                "(needs the App service with this feature)") if settings.CLUSTER else "off",
-            "signal ID offset": f"+{settings.CLUSTER_OFFSET} (nac-appserver uses it at once)",
+            "signal ID offset": f"+{settings.CLUSTER_OFFSET} (used only on a firmware nac-appserver doesn't know)",
             "street names": (f"replaced: {an.map_to_text(settings.MAP) or '(no replacements)'}"
                              if settings.STREET_MAP else "sent as they are"),
             "lane experiment": ("on: the NAC reports Android Auto 1.6 from the phone's next connect")

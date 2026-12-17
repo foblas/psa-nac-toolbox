@@ -1,6 +1,7 @@
 #include "cluster.h"
 #include "navmute.h"
 #include "sensor.h"
+#include "sigmap.h"
 #include "media.h"
 
 #include <ctype.h>
@@ -32,17 +33,9 @@ enum {
     SIG_AUDIO_MEDIA_TYPE_SOURCE = 1069, SIG_AUDIO_MEDIA_TYPE, SIG_AUDIO_MEDIA_MUTE, SIG_AUDIO_MEDIA_TEXT = 1078,
 };
 
-/* Firmware CAN-catalogue shift (SENSOR_INJECT_44.md). The IDs above are the
- * NAC's own export signal IDs on firmware 42.01.72.32. A later catalogue can
- * insert IDs below the street/zoom/media blocks, moving every signal at or
- * above CLUSTER_SIG_SHIFT_MIN up by a fixed amount, while the low nav block
- * (0x169, IDs 90-99) stays put. Confirmed: 44.07.05.22 shifts them by +15
- * (e.g. the media text 1078 -> 1093, the zoom type 946 -> 961). The offset is
- * the CLUSTER_OFFSET setting (cluster_offset()), read again whenever the
- * settings file changes; a wrong one makes media back off, so nav is never
- * affected. How to find a new firmware's offset: SENSOR_INJECT_44.md. */
-#define CLUSTER_SIG_SHIFT_MIN 900
-static int g_sig_offset = 0;
+/* The IDs above are those of firmware 42.01.72.32; put_signal() turns them
+ * into this NAC's (sigmap.h) */
+static struct sigmap g_signals;
 
 #define AUDIO_TYPE_MEDIA 2
 #define TYPE_INFONAV_ZOOM 0x01    /* "export Z2 combine" */
@@ -426,14 +419,17 @@ static void log_popup(const struct cluster_popup *popup, const struct nav_state 
                 nav->meters, nav->event, nav->side, nav->road, nav->lanes);
 }
 
-static void put_signal(struct dbus_buffer *b, int id, const unsigned char *value, size_t count)
+static void put_raw(struct dbus_buffer *b, int id, const unsigned char *value, size_t count)
 {
-    if (id >= CLUSTER_SIG_SHIFT_MIN)  /* street/zoom/media move with the catalogue */
-        id += g_sig_offset;
     dbus_pad(b, 8);  /* a struct */
     dbus_put_u32(b, (uint32_t)id);
     dbus_put_u32(b, 0);
     dbus_put_bytes(b, value, count);
+}
+
+static void put_signal(struct dbus_buffer *b, int id, const unsigned char *value, size_t count)
+{
+    put_raw(b, sigmap_id(&g_signals, id), value, count);
 }
 
 static void put1(struct dbus_buffer *b, int id, unsigned value)
@@ -731,6 +727,23 @@ int cluster_offset(const char *conf_path)
     return offset;
 }
 
+int cluster_signals(const char *conf_path, const char *os_release)
+{
+    static int known;
+    char firmware[32];
+    sigmap_firmware(os_release, firmware, sizeof firmware);
+    const struct sigmap *found = sigmap_find(firmware);
+    struct sigmap now = found ? *found : sigmap_guess(cluster_offset(conf_path));
+    if (known && now.info == g_signals.info && now.limit == g_signals.limit && now.high == g_signals.high)
+        return 0;
+    known = 1;
+    g_signals = now;
+    fprintf(stderr, "cluster: signal numbers for firmware %s%s: turn +%d, speed limit +%d, from 900 up +%d\n",
+            *firmware ? firmware : "(unknown)", found ? "" : ", which isn't in sigmap.c, from CLUSTER_OFFSET",
+            now.info, now.limit, now.high);
+    return 1;
+}
+
 void cluster_read_map(const char *conf_path, struct cluster_map *map)
 {
     static const struct { const char *from, *to; } defaults[] = CLUSTER_DEFAULT_MAP;
@@ -870,11 +883,8 @@ int cluster_send_signal(int id, unsigned char value)
     return body.bad ? -1 : send_signals(&body);
 }
 
-/* Testing (nac-clustertest): one media frame at the offset given (not the
- * CLUSTER_OFFSET setting), with the title and artist given. */
 int cluster_test_raw(const char *spec)
 {
-    g_sig_offset = 0;
     struct dbus_buffer body;
     memset(&body, 0, sizeof body);
     dbus_put_u32(&body, 0);
@@ -900,7 +910,7 @@ int cluster_test_raw(const char *spec)
             snprintf(last_error, sizeof last_error, "bad value in --sig \"%s\"", spec);
             return -1;
         }
-        put_signal(&body, (int)id, v, n);
+        put_raw(&body, (int)id, v, n);
         if (*p == ',')
             p++;
     }
@@ -914,7 +924,8 @@ int cluster_test_raw(const char *spec)
 
 int cluster_test_inject(int offset, const char *song, const char *artist)
 {
-    g_sig_offset = offset;
+    if (offset >= 0)
+        g_signals = sigmap_guess(offset);
     unsigned char text[CLUSTER_MEDIA_TEXT];
     size_t len = cluster_media_text(song, artist, text);
     struct dbus_buffer body;
@@ -944,7 +955,8 @@ void cluster_test_lane_view(int crossroad, int view, int picto, int takeover)
 int cluster_test_nav(int offset, int picto, int meters, const char *street, int bar, int junction,
                      const char *lanes)
 {
-    g_sig_offset = offset;
+    if (offset >= 0)
+        g_signals = sigmap_guess(offset);
     struct cluster_state s;
     memset(&s, 0, sizeof s);
     s.active = picto >= 0;
@@ -1130,10 +1142,7 @@ static void *sender_thread(void *arg)
             int on = cluster_enabled(conf_file);
             if (on != enabled)
                 fprintf(stderr, "cluster: %s (%s)\n", on ? "on" : "off", conf_file);
-            int offset = cluster_offset(conf_file);
-            if (enabled < 0 || offset != g_sig_offset) {
-                fprintf(stderr, "cluster: signal ID offset +%d (CLUSTER_OFFSET)\n", offset);
-                g_sig_offset = offset;
+            if (cluster_signals(conf_file, SIGMAP_OS_RELEASE)) {
                 resend = enabled >= 0;
                 info_valid = detail_valid = failing = 0;  /* the frames again, at the new IDs */
                 if (lane_shown)

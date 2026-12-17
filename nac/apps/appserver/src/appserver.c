@@ -120,6 +120,7 @@
 #include "dltlog.h"
 #include "logcopy.h"
 #include "cluster.h"
+#include "sigmap.h"
 #include "elm327_api.h"
 #include "elm327_psa.h"
 #include "elm327_link.h"
@@ -1596,6 +1597,7 @@ int main(int argc, char **argv)
     nav_start(nav_socket);
     if (!media_off)
         media_start();
+    cluster_signals(cluster_conf, SIGMAP_OS_RELEASE);  /* the speed limit needs them too */
     if (nav_socket && *nav_socket)
         cluster_start(cluster_conf, cluster_sink);
     speedlimit_start();

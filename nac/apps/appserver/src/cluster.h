@@ -4,6 +4,8 @@
  * (ISensorServer.setSignals over a peer-to-peer D-Bus connection), and the NAC
  * builds the CAN frames and the VUC repeats them:
  *
+ * (signal IDs of firmware 42.01.72.32; on others sigmap.h says)
+ *
  *   0x169 ID_INFO_NAV        signals 90-99: guidance active, pictogram,
  *                            distance to the turn (the rest invalid)
  *   0x229 ID_EXPORT_NAV_NOMRUE   943-945: the street name (UTF-8, at most 72
@@ -214,12 +216,17 @@ void cluster_body(const struct cluster_state *s, int parts, struct dbus_buffer *
 /* CLUSTER=0|1 from a settings file (the last one wins; missing: 0) */
 int cluster_enabled(const char *conf_path);
 
-/* CLUSTER_OFFSET=N from the settings file: added to every signal ID from 900
- * up (street, zoom, media), as the firmware's CAN catalogue shifts them; the
- * nav block (90-99) never moves. 0 for 42.x, 15 for 44.07 (SENSOR_INJECT_44.md).
+/* CLUSTER_OFFSET=N from the settings file, only for a firmware that isn't in
+ * sigmap.c: added to every signal ID from 900 up (street, zoom, media).
  * The last valid one wins; missing or outside 0..CLUSTER_OFFSET_MAX: 0. */
 #define CLUSTER_OFFSET_MAX 200
 int cluster_offset(const char *conf_path);
+
+/* Chooses the signal numbers for this NAC (sigmap.h), by the firmware that
+ * os_release names, else by CLUSTER_OFFSET. Called before the threads start
+ * and by the sender when the settings change. 1 when they are other than
+ * before (or the first), which is also logged. */
+int cluster_signals(const char *conf_path, const char *os_release);
 
 /* The street name replacements, for letters a display can't draw (the bench
  * MATT shows "ő" as "_"). From the settings file:
@@ -268,7 +275,7 @@ void cluster_media_body(const unsigned char *text, size_t len, struct dbus_buffe
 
 /* Testing (nac-clustertest): send one 0x328 media frame at a chosen signal-ID
  * offset (the media base 1069 + offset, the text at 1078 + offset),
- * regardless of CLUSTER_OFFSET, with the text cluster_media_text builds from
+ * (negative: the numbers cluster_signals chose), with the text cluster_media_text builds from
  * song and artist ("" for none). Lets a new firmware's offset be found by
  * trial without a rebuild. Returns 0 when setSignals accepted the frame. See
  * SENSOR_INJECT_44.md. */
@@ -300,8 +307,8 @@ int cluster_test_raw(const char *spec);
  * and message); "" after a success. */
 const char *cluster_last_error(void);
 
-/* One setSignals call with one signal of one byte, its ID as it is (no
- * CLUSTER_OFFSET); from any thread. 0 when it was accepted. */
+/* One setSignals call with one signal of one byte, by its 42.01.72.32 ID
+ * (sigmap.h); from any thread. 0 when it was accepted. */
 int cluster_send_signal(int id, unsigned char value);
 
 /* Starts the sender thread. sink_path: write each setSignals as a text line

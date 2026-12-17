@@ -13,13 +13,18 @@ from nac_manager.nac_ssh import DEFAULT_PORT, NacSsh, SshError
 from nac_manager.shell.quoting import validate_ip
 
 
+def _offset(kwargs: dict[str, Any]) -> int | None:
+    value = kwargs.get("offset")
+    return None if value in (None, "") else int(value)
+
+
 @register
 class ClusterTest(Action):
     id = "cluster_test"
     name = "Send a test track to the cluster"
     description = ("Show a custom title on the instrument cluster (MATT) by injecting one 0x328 "
-                   "media frame at a signal-ID offset you choose - to test the cluster export on a "
-                   "firmware, or find its offset by trial (needs SSH)")
+                   "media frame - to test the cluster export on a firmware, or find the signal-ID "
+                   "offset of one the app server doesn't know by trial (needs SSH)")
     category = "diagnostics"
     danger = DangerLevel.LOW  # one media frame on the car's bus; shows text, nothing persistent
     reversibility = Reversibility.READ_ONLY
@@ -30,8 +35,8 @@ class ClusterTest(Action):
         ActionParam("text", "Title to show on the cluster", type="str", required=False,
                     default="Claude test"),
         ActionParam("artist", "Artist (empty: none)", type="str", required=False, default="Claude"),
-        ActionParam("offset", "Signal-ID offset (0 for 42.x, 15 for 44.07.05.22)", type="int",
-                    required=False, default=0),
+        ActionParam("offset", "Signal-ID offset (empty: the one for the NAC's firmware)", type="int",
+                    required=False, default=None),
     ]
 
     def check(self, **kwargs: Any) -> list[str]:
@@ -45,15 +50,16 @@ class ClusterTest(Action):
         return issues
 
     def plan(self, **kwargs: Any) -> ActionPlan:
-        offset = int(kwargs.get("offset", 0))
+        offset = _offset(kwargs)
         text = str(kwargs.get("text", ""))
         artist = str(kwargs.get("artist", ""))
         return ActionPlan(
             nac_commands=[
-                f"nac-clustertest --offset {offset} --text {text!r} --artist {artist!r} "
+                f"nac-clustertest {'' if offset is None else f'--offset {offset} '}--text {text!r} --artist {artist!r} "
                 f"(copied to {cluster_test.BIN} if missing or changed)",
                 f"-> one setSignals of the 0x328 media frame "
-                f"(base {1069 + offset}, text ID {1078 + offset})",
+                + ("with the numbers for the NAC's firmware" if offset is None else
+                   f"(base {1069 + offset}, text ID {1078 + offset})"),
             ],
             host_commands=[
                 f"ssh -p {int(kwargs.get('ssh_port', DEFAULT_PORT))} root@{kwargs.get('nac_ip', '?')}",
@@ -70,9 +76,9 @@ class ClusterTest(Action):
     def apply(self, journal: JournalEntry, **kwargs: Any) -> JournalEntry:
         start = time.time()
         journal.status = ActionStatus.RUNNING
-        offset = int(kwargs.get("offset", 0))
         text = str(kwargs.get("text", ""))
         try:
+            offset = _offset(kwargs)
             ssh = NacSsh(validate_ip(kwargs["nac_ip"]), int(kwargs.get("ssh_port", DEFAULT_PORT)))
             out = cluster_test.inject(ssh, offset, text, str(kwargs.get("artist", "")))
             journal.after_state = {"result": out}

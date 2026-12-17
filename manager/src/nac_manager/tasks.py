@@ -230,11 +230,10 @@ TASKS: list[Task] = [
         category="Diagnostics",
         description=(
             "Show a custom title on the instrument cluster (MATT) by injecting one media frame "
-            "(0x328) at a signal-ID offset you choose. Use it to test the cluster export on a "
-            "firmware, or to find a new firmware's offset by trial: step the offset until the "
-            "text appears on the cluster (0 for the 42.x firmware, 15 for 44.07.05.22), then set "
-            "it as CLUSTER_OFFSET (Android Auto turn-by-turn: settings, or the NAC settings "
-            "page). It sends "
+            "(0x328). Without an offset it uses the signal numbers the app server has for the "
+            "NAC's firmware, to test the cluster export. On a firmware it doesn't know, find the "
+            "offset by trial: step it until the text appears on the cluster, then set it as "
+            "CLUSTER_OFFSET (Android Auto turn-by-turn: settings, or the NAC settings page). It sends "
             "the same frame the Android Auto track uses, so a text that shows here shows from the "
             "app server too. Play something through Android Auto first: the cluster shows the "
             "text only while Android Auto is the audio source (with the radio it ignores it, "
@@ -447,9 +446,8 @@ TASKS: list[Task] = [
             "distance, street name) on the car's displays: nac-appserver sends it on the CAN bus "
             "(0x169, 0x229, 0x0A9) through the NAC's own sensor service while Android Auto guides, "
             "and ends it when guidance ends; it needs the App service with this feature and takes "
-            "effect without a restart. CLUSTER_OFFSET follows the firmware's CAN catalogue, which "
-            "moves the street, zoom and media signal IDs: 0 for 42.x, 15 for 44.07 (find a new "
-            "firmware's with 'Send a test track to the cluster'). STREET_MAP replaces letters a display can't draw in the "
+            "effect without a restart. CLUSTER_OFFSET is only for a "
+            "firmware nac-appserver doesn't know: it has the signal numbers of the known ones itself. STREET_MAP replaces letters a display can't draw in the "
             "street names, as MAP says (from>to, e.g. ő>ö: the bench MATT shows ő as _); off, "
             "names go as they are. The form is filled from the NAC's settings."
         ),
