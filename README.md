@@ -29,11 +29,18 @@ It has two parts:
 |---|---|
 | **Wireless Android Auto** | Android Auto without the cable, over the NAC's own Wi-Fi hotspot ([notes](docs/research/AA_WIRELESS.md)) |
 | **Android Auto full screen** | Uses the whole 1920x720 screen instead of a window in the middle ([notes](docs/research/AA_FULLSCREEN.md)) |
-| **Android Auto turns** | Receives the next turn from Android Auto and can show it on the car's displays ([notes](docs/research/ANDROID_AUTO.md)) |
+| **Android Auto turns** | Receives the next turn from Android Auto and can show it on the display in the instrument cluster, if that supports it ([notes](docs/research/ANDROID_AUTO.md)) |
 | **Swipe volume** | Drag along the top bar of the screen to change the volume |
 | **Speed limits** | Sends the speed limit from OpenStreetMap instead of the old TomTom map; you make and renew the map yourself ([guide](docs/guides/SPEED_LIMITS.md)) |
 | **App service** | Serves the web app of a separate VAN/CAN bridge project, and the NAC settings page, from the NAC itself ([notes](docs/development/WEBAPP_ROADMAP.md)) |
 | **USB updater** | Installs, updates and removes the apps from a FAT32 USB stick ([guide](docs/guides/USB_UPDATES.md)) |
+
+![The next turn from Google Maps on the instrument cluster: the lane to take, the distance to the turn, the distance left and the arrival time, next to Android Auto on the NAC's screen](docs/images/android-auto-turns.jpg)
+
+*Android Auto turns in the car.*
+
+The turns show on the **MATT**, the display in the instrument cluster, and the car's MATT has to
+support them. What it draws depends on the type: one MATT we tried shows the turns but no lanes.
 
 ### Which firmware they work on
 
@@ -151,6 +158,11 @@ python -m pytest
 python nac/nac_payload.py
 python tools/make_usb_update.py --list
 ```
+
+`python tools/build_exe.py` makes the manager for Windows without Python:
+`dist/nac-manager-<version>.zip`, with `nac-manager.exe` and the files for the NAC in the
+`payload` folder next to it. Unpack the whole zip and start the .exe. The folder must stay next
+to it, and the manager keeps its backups, screenshots and `config.toml` there too.
 
 The manager and [USB builder](docs/guides/USB_UPDATES.md) assemble `payload/`
 automatically. It mirrors the NAC filesystem and is safe to regenerate. Edit
