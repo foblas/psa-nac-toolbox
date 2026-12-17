@@ -25,18 +25,41 @@ It has two parts:
 
 ## Apps for the NAC
 
-| App | What it does | Firmware |
-|---|---|---|
-| **Wireless Android Auto** | Android Auto without the cable, over the NAC's own Wi-Fi hotspot ([notes](docs/research/AA_WIRELESS.md)) | 42.01.72.32, 44.07.05.22 |
-| **Android Auto full screen** | Uses the whole 1920x720 screen instead of a window in the middle ([notes](docs/research/AA_FULLSCREEN.md)) | 42.01.72.32 only |
-| **Android Auto turns** | Receives the next turn from Android Auto and can show it on the car's displays ([notes](docs/research/ANDROID_AUTO.md)) | 42.01.72.32; 44.07.05.22 (the turns on the displays not tried there since the signal numbers were corrected) |
-| **Swipe volume** | Drag along the top bar of the screen to change the volume | 42.01.72.32 |
-| **Speed limits** | Sends the speed limit from OpenStreetMap instead of the old TomTom map; you make and renew the map yourself ([guide](docs/guides/SPEED_LIMITS.md)) | 42.01.72.32 |
-| **App service** | Serves the web app of a separate VAN/CAN bridge project, and the NAC settings page, from the NAC itself ([notes](docs/development/WEBAPP_ROADMAP.md)) | 42.01.72.32 |
-| **USB updater** | Installs, updates and removes the apps from a FAT32 USB stick ([guide](docs/guides/USB_UPDATES.md)) | 42.01.72.32 |
+| App | What it does |
+|---|---|
+| **Wireless Android Auto** | Android Auto without the cable, over the NAC's own Wi-Fi hotspot ([notes](docs/research/AA_WIRELESS.md)) |
+| **Android Auto full screen** | Uses the whole 1920x720 screen instead of a window in the middle ([notes](docs/research/AA_FULLSCREEN.md)) |
+| **Android Auto turns** | Receives the next turn from Android Auto and can show it on the car's displays ([notes](docs/research/ANDROID_AUTO.md)) |
+| **Swipe volume** | Drag along the top bar of the screen to change the volume |
+| **Speed limits** | Sends the speed limit from OpenStreetMap instead of the old TomTom map; you make and renew the map yourself ([guide](docs/guides/SPEED_LIMITS.md)) |
+| **App service** | Serves the web app of a separate VAN/CAN bridge project, and the NAC settings page, from the NAC itself ([notes](docs/development/WEBAPP_ROADMAP.md)) |
+| **USB updater** | Installs, updates and removes the apps from a FAT32 USB stick ([guide](docs/guides/USB_UPDATES.md)) |
 
-The firmware column shows what each app was made for or tried on, on a bench NAC. On
-other versions, expect that something may not work.
+### Which firmware they work on
+
+| App | 42.01.<br>72.32 | 42.03.<br>31.32 | 42.03.<br>33.42 | 44.02.<br>13.12 | 44.02.<br>16.52 | 44.06.<br>44.22 | 44.07.<br>05.22 | 44.07.<br>33.32 |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| Wireless Android Auto | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ✅ | 🟡 |
+| Android Auto full screen | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Android Auto turns | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡¹ | 🟡 |
+| Swipe volume | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| Speed limits | 🟡² | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| App service | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| USB updater | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+
+✅ tried on a NAC · 🟡 should work, not tried · ❌ doesn't work yet, stays off
+
+¹ Receiving the turns was tried; showing them on the car's displays, and the lanes, were not.<br>
+² Not tried with real GPS yet.
+
+🟡 means that nothing in that firmware's files speaks against it, but nobody has run the app
+there. This is least certain for Swipe volume: the touch and button drivers it uses differ
+between firmwares, and only their presence was checked. 🟡 needs release 21 or newer: older ones lack the changes for the
+other firmwares. An app that changes the NAC's own programs in memory checks them first, and
+leaves them alone when they differ. Your NAC's version is on the manager's Dashboard. If you
+try an app on a 🟡 firmware, please open an issue and say how it went.
+
+Details, and what a firmware that isn't listed needs: [FIRMWARE_FILES.md](docs/research/FIRMWARE_FILES.md).
 
 You can switch the apps on and change their settings on the car's screen, on the **NAC Toolbox**
 page. The App service provides it, and it opens from the bridge's web app.
