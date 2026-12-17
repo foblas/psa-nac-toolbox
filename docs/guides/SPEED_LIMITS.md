@@ -45,8 +45,9 @@ page also shows the installed maps and the limit it sends now.
 
 The limit goes out as `VITESSE_CONSEIL` (advised speed) in CAN message `0x1E9`,
 where TomTom's was. Speed camera warnings in the same message stay. Replacing
-TomTom's limit for good works on firmware 42.01.72.32. On others, both send
-theirs and the limit may jump between the two.
+TomTom's limit for good was made for the firmwares 42.01 to 44.07 listed in
+[FIRMWARE_FILES.md](../research/FIRMWARE_FILES.md), but has only been tried on
+42.01.72.32. On any other, both send theirs and the limit may jump between the two.
 
 The limits are only as good as the map. In Hungary most main roads have one, many
 small streets don't. If one is wrong or missing, you can correct it on

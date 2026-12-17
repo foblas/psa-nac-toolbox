@@ -9,6 +9,33 @@ Checked 2026-12-17 against the eight unpacked firmwares in
 44.02.16.52, 44.06.44.22, 44.07.05.22 and 44.07.33.32. The check was on the files only;
 what ran on a NAC is said where it did.
 
+## A new firmware
+
+Unpack it (the files listed below are enough) and run
+
+```sh
+python tools/firmware_tables.py <folder of the unpacked firmware>
+```
+
+The places that differ between firmwares are in four tables, one line per version of the
+file. The script finds them in the firmware's files, says for each table whether it has
+them already, and prints the line to add:
+
+| Table | For | The line is chosen by |
+|---|---|---|
+| `nac/apps/appserver/src/sigmap.c` | display signal numbers | the version in `/etc/os-release` |
+| `nac/apps/appserver/src/navmute.c` (`navmute_libs`) | quieting TomTom, its speed limit | the code at those places |
+| `nac/apps/aanav/src/nmelib.c` | lanes | the code at those places |
+| `nac/apps/aawifi/src/aawifi.c` (`spp_libs`) | Wireless: the Bluetooth library | the file's SHA-256 |
+
+When one is chosen by the code or the file, a firmware with the same one works without a new
+line. With a line added to `navmute_libs`, raise `NAVMUTE_LIBS` in `navmute.h`; `test_nmelib.c`
+has the numbers of `nmelib.c` again. Then run the tests and rebuild.
+
+When the script says that something can't be found, the code itself changed there, and the
+patch has to be worked out again. Until a line is there, that feature stays off on the
+firmware. Full screen isn't in this (see [What is left to fix](#what-is-left-to-fix)).
+
 ## The files to collect
 
 From every firmware to be supported, with their full paths:
@@ -59,8 +86,8 @@ cd / && tar chf /tmp/firmware-files.tar etc/os-release \
 
 ## What works on which firmware
 
-"Same": the words our code checks are at the same place, so it will patch. "Moved": the
-same code at another address, so only numbers have to be added. "Different": the code
+"Same": the words our code checks are at the same place, so it will patch. "In the table":
+the same code at another address, which our tables have. "Different": the code
 itself differs, so the patch has to be worked out again.
 
 | Patch | 42.01.72.32 | 42.03.31.32, 42.03.33.42 | 44.02.13.12 | 44.02.16.52 | 44.06.44.22 | 44.07.05.22, 44.07.33.32 |
@@ -70,10 +97,10 @@ itself differs, so the patch has to be worked out again.
 | Full screen: 720p crop and touches | made for it | different | different | different | different | different |
 | Full screen: side columns (QML) | made for it | same files | same files | same files | same files | same files |
 | Turns: the hook itself | made for it | same names | same names | same names | same names | same names; ran on 44.07.05.22 |
-| Turns: lanes, "unexpected message" fix | made for it | moved | moved | moved | moved | moved |
-| Turns: quieting TomTom | made for it | same | moved | same | same | same |
-| Speed limits: TomTom's value replaced | made for it | same | moved | same | same | same |
-| Wireless: Bluetooth library | made for it | supported | supported | supported | **new file** | supported |
+| Turns: lanes, "unexpected message" fix | made for it | in the table | in the table | in the table | in the table | in the table |
+| Turns: quieting TomTom | made for it | same | in the table | same | same | same |
+| Speed limits: TomTom's value replaced | made for it | same | in the table | same | same | same |
+| Wireless: Bluetooth library | made for it | supported | supported | supported | supported | supported |
 | Wireless: the hook | made for it | same names | same names | same names | same names | same names; ran on 44.07.05.22 |
 | Display signal numbers | made for it | same | in the table | same | same | in the table |
 
@@ -81,8 +108,27 @@ The letters mark the versions of a function: the same letter in a row is the sam
 (addresses aside), so it has to be worked out once. "Supported" is the library file we
 already have a patch for.
 
-So full screen is the big job; lanes need a table of addresses; the rest is mostly
-testing. Every patch checks the original words first and does nothing when they differ.
+So full screen is the big job; the rest is testing. Every patch checks the original words
+first and does nothing when they differ.
+
+## What is left to fix
+
+As of 2026-12-17 only full screen, on all but 42.01.72.32. Until then the whole app stays off
+there; nothing is patched wrongly.
+
+| What | Work |
+|---|---|
+| Visible area | 3 versions of the function (A, B, C above) |
+| 720p/480p fallback sizes | 4 versions (A-D) |
+| 720p crop and touches | the two functions have to be found first |
+
+Nothing to change, only to try on a NAC: the turns and the speed limit with the new
+[signal numbers](#display-signal-numbers) (44.02.13.12, both 44.07), and Wireless, the turns with lanes,
+quieting TomTom and the speed limit on every firmware they haven't run on. The Cinemo
+function tables that the turns hook uses have no names to compare; they were right on
+42.01.72.32 and 44.07.05.22. `bluetooth.service` differs between the firmwares, which matters
+for Wireless because it restarts it. Swipe volume, the App service and the USB updater patch
+nothing, but have only run on 42.01.72.32.
 
 ## Each patch
 
@@ -118,26 +164,22 @@ name. These don't have a name to find them by, and are **not checked** when it r
   the pool's `SetValue` +0x3c;
 - the service's callback table: focus 0x14, discovery 0x18, next turn 0x64, distance 0x68.
 
-The service's code range, `SERVICE_TEXT_START`/`END`, is 0x8000-0x987dc. The end needs a
-value for each firmware:
+The service's code range, `SERVICE_TEXT_START`/`END` (0x8000-0x987dc), is right for all
+eight: its code (`.text`) ends between 0x7acf8 and 0x7b678.
 
-| 42.01.72.32 | 42.03.31.32, 42.03.33.42 | 44.02.13.12 | 44.02.16.52 | 44.06.44.22 | 44.07.05.22, 44.07.33.32 |
-|---|---|---|---|---|---|
-| 0x987dc | 0x99644 | 0x99564 | 0x9954c | 0x992ac | 0x99564 |
+For the lanes, addresses in `libNmeAndroidAuto.so`, in the table in `nmelib.c`:
 
-For the lanes, addresses in `libNmeAndroidAuto.so`:
-
-| Constant | 42.01.72.32 | both 42.03 | all five 44.x |
+| | 42.01.72.32 | both 42.03 | all five 44.x |
 |---|---|---|---|
-| `VERSION_MOV_1` | 0x61754 | 0x617c8 | 0x61b74 |
-| `VERSION_MOV_2` | 0x6180c | 0x61880 | 0x61c2c |
-| `SEND_UNEXPECTED` | 0x6b87c | 0x6b8f0 | 0x6bc9c |
-| `ROUTE` | 0x6b908 | 0x6b97c | 0x6bd28 |
-| `NAV_DISPATCH` | 0x6c48c | 0x6c500 | 0x6c8ac |
-| `NAV_DISPATCH_SLOT` | 0x17919c | 0x17921c | 0x171a54 |
+| `version1` | 0x61754 | 0x617c8 | 0x61b74 |
+| `version2` | 0x6180c | 0x61880 | 0x61c2c |
+| `dispatch` | 0x6c48c | 0x6c500 | 0x6c8ac |
+| `slot` | 0x17919c | 0x17921c | 0x171a54 |
+| `unexpected` | 0x6b87c | 0x6b8f0 | 0x6bc9c |
+| `route` | 0x6b908 | 0x6b97c | 0x6bd28 |
 
-Found by the same code words, not run yet. `VERSION_MOV_*` is a common instruction: the
-two were taken by their distance from the others, so look at them again before use.
+The whole functions are the same in all eight, apart from the addresses inside them. Run on a
+NAC only with 42.01.72.32.
 
 ### Quieting TomTom, and the speed limit
 
@@ -155,11 +197,10 @@ In `libAfwNavExport.so.1.0.0`, offsets from where the library is loaded:
 | `InfoNav2Msg::setAdvisedSpeed` (0x1E9) | 0x17028 | 0x17040 |
 
 All five, and every word checked around them, are the same in seven of the eight firmwares,
-although the files differ. Both features should therefore patch there without a change; not
-tried on a NAC.
+although the files differ. Run on a NAC only with 42.01.72.32.
 
 **44.02.13.12** has the same functions a little lower, and the call's word differs because
-its distance changed. With today's numbers the check fails there and nothing is patched:
+its distance changed. It has its own line in `navmute_libs`:
 
 | Function | Offset | The word at + 0x28 |
 |---|---|---|
@@ -175,7 +216,8 @@ Source: `nac/apps/aawifi/src/hook.c`, `run_patch_spp()` in `aawifi.c`,
 `nac/apps/aawifi/start.d/66-aawifi.sh`. Notes: [AA_WIRELESS.md](AA_WIRELESS.md).
 
 - `NmeUSBLibAOAP::LaunchAOA` is replaced by name. The USB library object's function table,
-  slots 0x3c-0xa0 (bulk transfer 0x70, read 0x74, close 0x3c), has no name and isn't checked.
+  slots 0x3c-0xa0 (bulk transfer 0x70, read 0x74, close 0x3c), has no name and isn't
+  checked when it runs. The whole table is the same in all eight firmwares.
 - `libbt-spp.so.1.0`, offsets in the file:
 
 | | 42.01.72.32 | 44.06.44.22 | the other six |
@@ -184,15 +226,14 @@ Source: `nac/apps/aawifi/src/hook.c`, `run_patch_spp()` in `aawifi.c`,
 | Service UUID (16 bytes) | 0x19efe | 0x19f1e | 0x19f1e |
 | Port name `PSA` | 0x1d3a8 | 0x1d3c8 | 0x1d3c8 |
 | Connect gate | none | 0xe440 | 0xe440 |
-| In `patch-spp` and `patched_sha()` | yes | **no** | yes |
 
-44.06.44.22 has the size of the first and the places of the second, so it needs its own row
-in `run_patch_spp()`. Its SHA-256 is
-`0b92d3d2dd55d50c474553a18b9d24e7595c296ad53164390ff8b5519a072ece`, and with the same
-three changes `f3b9df95eebeb8c93b16daefeea78640153b6acfc9b3d4c6c1cc3e75ecbe5c72` (worked
-out on the PC, not run). Until then Wireless stays off there by itself.
+`nac-aawifi patch-spp` has these in its table `spp_libs`, with the file's SHA-256 before and
+after the patch. It only writes the copy when both are right, and the script goes by its
+answer. 44.06.44.22's file has not been run on a NAC.
 
-`patched_sha()` in the script needs the SHA-256 before and after for each new file.
+The connect gate is the one place the script can't judge in a new file: 42.01.72.32 has none.
+When it finds none, look at the file's `CSR_BT_SPP_CONNECT_IND` handler (the notes in
+`aawifi.c`) before adding a line with 0.
 
 ### Display signal numbers
 
@@ -212,14 +253,8 @@ every later signal moved up by one. More were added further on, which makes 14 a
 
 The App service has these in one table, `nac/apps/appserver/src/sigmap.c`, and picks the
 line by the version in `/etc/os-release`. `cluster.c` and `speedlimit.h` name the signals by
-their 42.01.72.32 numbers. **For a new firmware**, unpack it and run
-
-```sh
-python tools/signal_numbers.py <folder of the unpacked firmware>
-```
-
-It reads the numbers from `SensorFramework` and prints the line to add to the table, or
-says that it is already right. It stops with an error when the frames look different from
+their 42.01.72.32 numbers. `tools/firmware_tables.py` gets the numbers from
+`tools/signal_numbers.py`, which stops with an error when the frames look different from
 the ones our apps know. A firmware without a line uses `CLUSTER_OFFSET` from
 `etc/aanav.conf` (0 unless set) for the signals from 900 up, and one more for the lower ones
 when that is above 0.

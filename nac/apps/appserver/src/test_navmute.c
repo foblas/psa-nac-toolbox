@@ -19,19 +19,21 @@ static int failures;
 
 #define SIZE 0x18000
 static unsigned words[SIZE / 4];
+static const struct navmute_lib *build;  /* the one the child looks like */
 static char dir[] = "/tmp/test_navmuteXXXXXX", lib[64];
 
 static void fill(void)
 {
     memset(words, 0, sizeof words);
     for (int i = 0; i < NAVMUTE_SITES; i++) {
-        unsigned *fn = words + navmute_sites[i].start / 4;
+        unsigned *fn = words + build->sites[i].start / 4;
         fn[0] = 0xe92d41f0; fn[1] = 0xe24dde82; fn[9] = 0xe58d1824;
-        fn[10] = navmute_sites[i].call; fn[11] = 0xe2506000; fn[12] = 0x0a00001e;
+        fn[10] = build->sites[i].call; fn[11] = 0xe2506000; fn[12] = 0x0a00001e;
     }
-    words[0x1702c / 4] = 0xe92d43f0; words[0x17030 / 4] = 0xe1a04000; words[0x1703c / 4] = 0xe594200c;
-    words[0x17044 / 4] = 0xe24dd00c; words[0x17048 / 4] = 0xe7936000; words[0x17108 / 4] = 0xe7c87103;
-    words[NAVSPEED_AT / 4] = NAVSPEED_OWN;
+    unsigned *limit = words + build->speed / 4;
+    limit[1] = 0xe92d43f0; limit[2] = 0xe1a04000; limit[5] = 0xe594200c;
+    limit[7] = 0xe24dd00c; limit[8] = 0xe7936000; limit[0xe0 / 4] = 0xe7c87103;
+    limit[NAVSPEED_AT / 4] = NAVSPEED_OWN;
 }
 
 /* The child: answers each byte on its pipe with its four call words, then the limit's */
@@ -53,8 +55,8 @@ static pid_t start(const char *name, int *ask, int *answer)
         while (read(in[0], &c, 1) == 1) {
             unsigned now[NAVMUTE_SITES + 1];
             for (int i = 0; i < NAVMUTE_SITES; i++)
-                now[i] = p[(navmute_sites[i].start + NAVMUTE_CALL) / 4];
-            now[NAVMUTE_SITES] = p[NAVSPEED_AT / 4];
+                now[i] = p[(build->sites[i].start + NAVMUTE_CALL) / 4];
+            now[NAVMUTE_SITES] = p[(build->speed + NAVSPEED_AT) / 4];
             if (write(out[1], now, sizeof now) != sizeof now)
                 break;
         }
@@ -79,7 +81,7 @@ static int muted(int ask, int answer)  /* 1 all, 0 none, -1 mixed or other words
     speed = now[NAVMUTE_SITES];
     for (int i = 0; i < NAVMUTE_SITES; i++) {
         nops += now[i] == NAVMUTE_NOP;
-        calls += now[i] == navmute_sites[i].call;
+        calls += now[i] == build->sites[i].call;
     }
     return nops == NAVMUTE_SITES ? 1 : calls == NAVMUTE_SITES ? 0 : -1;
 }
@@ -90,6 +92,23 @@ static void stop(pid_t pid)
     waitpid(pid, NULL, 0);
 }
 
+/* A second build: found by its own words, and put back with its own calls */
+static void other_build_tests(void)
+{
+    const char *why = "";
+    int ask, answer;
+    for (int i = 1; i < NAVMUTE_LIBS; i++) {
+        build = &navmute_libs[i];
+        fill();
+        pid_t pid = start(NAVMUTE_PROCESS, &ask, &answer);
+        CHECK(navmute_set(1, &why) == 2 && muted(ask, answer) == 1, "build %d: muted: %s", i, why);
+        CHECK(navspeed_set(50, &why) == 2 && muted(ask, answer) == 1 && speed == 0xe3a07032, "build %d: %s", i, why);
+        CHECK(navmute_set(0, &why) == 2 && navspeed_set(-1, &why) == 2 && muted(ask, answer) == 0 &&
+                  speed == NAVSPEED_OWN, "build %d: as it was", i);
+        stop(pid);
+    }
+}
+
 int main(void)
 {
     const char *why = "";
@@ -97,6 +116,8 @@ int main(void)
     if (!mkdtemp(dir))
         return 2;
     snprintf(lib, sizeof lib, "%s" NAVMUTE_LIBRARY ".1.0.0", dir);
+    other_build_tests();
+    build = &navmute_libs[0];
     fill();
 
     CHECK(navmute_set(1, &why) == 0 && strstr(why, "running"), "nothing to mute: %s", why);
@@ -131,8 +152,8 @@ int main(void)
     CHECK(navmute_set(1, &why) == 0 && muted(ask, answer) == 0, "and stays so");
     stop(pid);
 
-    words[0x17108 / 4]++;
-    words[navmute_sites[3].start / 4 + 11]++;  /* the last one differs: none is touched */
+    words[(build->speed + 0xe0) / 4]++;
+    words[build->sites[3].start / 4 + 11]++;  /* the last one differs: none is touched */
     pid = start(NAVMUTE_PROCESS, &ask, &answer);
     CHECK(navmute_set(0, &why) == 0 && strstr(why, "firmware") && muted(ask, answer) == 0, "another build: %s", why);
     CHECK(navspeed_set(-1, &why) == 0 && strstr(why, "firmware"), "another build, the limit: %s", why);

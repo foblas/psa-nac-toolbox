@@ -55,6 +55,7 @@
 #include <unistd.h>
 
 #include "navpb.h"
+#include "nmelib.h"
 
 #ifndef VERSION
 #define VERSION "dev"
@@ -612,15 +613,11 @@ static int my_setcallbacks(void *self, void *a1, void *table, void *c)
  *    (Cinemo would drop them) and passes everything else on.
  *  - the message router goes through ours: what Cinemo can't read no longer
  *    ends the session (my_route, below).
- * Every address is checked against the expected bytes first: with any other
- * build of the library nothing is patched. */
+ * The addresses are in nmelib.c's table, per build of the library, and checked
+ * against the expected bytes first: with a build that isn't in it nothing is
+ * patched. */
 #define NME_AA_LIB "libNmeAndroidAuto.so"
 #define LANES_MINOR 6
-#define VERSION_MOV_1 0x61754UL       /* e3a02005: mov r2, #5 */
-#define VERSION_MOV_2 0x6180cUL
-#define VERSION_MOV_INSN 0xe3a02005U
-#define NAV_DISPATCH 0x6c48cUL        /* starts with ldr r3, [r3, #4]; movw r1, #0x8004 */
-#define NAV_DISPATCH_SLOT 0x17919cUL  /* in .data.rel.ro (file offset 0x17119c) */
 #define RAW_LOG_PATH "/tmp/nac-aanav-raw.log"
 #define RAW_LOG_MAX (2 * 1024 * 1024)  /* then RAW_LOG_PATH.1, as LOG_MAX */
 #define RAW_HEX_MAX 1500              /* bytes of a payload logged as hex */
@@ -751,8 +748,6 @@ static int my_dispatch(void *self, void *a1, unsigned type, void *msg)
  *
  * Channel 0 before the phone's service discovery is left as it was: there the
  * answer belongs to a start that went wrong, and the phone may need it. */
-#define ROUTE 0x6b908UL             /* MessageRouter::routeMessage(self, channel, msg) */
-#define SEND_UNEXPECTED 0x6b87cUL   /* MessageRouter::sendUnexpectedMessage(self, channel) */
 #define UNEXPECTED (-253)
 #define LDR_PC_NEXT 0xe51ff004U     /* ldr pc, [pc, #-4]: jump to the address in the next word */
 #define TYPE_VERSION_RESPONSE 2     /* channel 0: a new link starts */
@@ -799,17 +794,9 @@ static int my_route(void *self, unsigned channel, void *msg)
 
 /* Our jump over the router's first two instructions; before any session, so
  * nothing is running in it */
-static void route_patch(unsigned long base)
+static void route_patch(unsigned long base, const struct nmelib *lib)
 {
-    unsigned *route = (unsigned *)(base + ROUTE), *unexpected = (unsigned *)(base + SEND_UNEXPECTED);
-    /* its start, the two compares with -253 and the calls of both kinds */
-    if (route[0] != 0xe92d4070U || route[1] != 0xe1a04000U || route[2] != 0xe7d00001U ||
-        route[0x64 / 4] != 0xe12fff36U || route[0x68 / 4] != 0xe37000fdU ||
-        route[0x84 / 4] != 0xe12fff33U || route[0x88 / 4] != 0xe37000fdU ||
-        unexpected[0] != 0xe92d4030U || unexpected[1] != 0xe24dd014U) {
-        emit("status", "\"msg\":\"router: unexpected library build, left as it is\"");
-        return;
-    }
+    unsigned *route = (unsigned *)(base + lib->route), *unexpected = (unsigned *)(base + lib->unexpected);
     g_send_unexpected = (unexpected_fn)unexpected;
     if (make_writable((unsigned long)route, 1) != 0 || make_writable((unsigned long)(route + 1), 1) != 0) {
         emit("status", "\"msg\":\"router: mprotect failed, left as it is\"");
@@ -832,14 +819,13 @@ static void lanes_patch(void)
         emit("status", "\"msg\":\"lanes: %s not loaded, nothing patched\"", NME_AA_LIB);
         return;
     }
-    unsigned *mov1 = (unsigned *)(f.base + VERSION_MOV_1), *mov2 = (unsigned *)(f.base + VERSION_MOV_2);
-    unsigned *disp = (unsigned *)(f.base + NAV_DISPATCH);
-    void **slot = (void **)(f.base + NAV_DISPATCH_SLOT);
-    if (*mov1 != VERSION_MOV_INSN || *mov2 != VERSION_MOV_INSN || disp[0] != 0xe5933004U ||
-        disp[1] != 0xe3081004U || *slot != (void *)disp) {
+    const struct nmelib *lib = nmelib_find((const unsigned char *)f.base);
+    if (!lib) {
         emit("status", "\"msg\":\"lanes: unexpected library build, nothing patched\"");
         return;
     }
+    unsigned *mov1 = (unsigned *)(f.base + lib->version1), *mov2 = (unsigned *)(f.base + lib->version2);
+    void **slot = (void **)(f.base + lib->slot);
     if (make_writable((unsigned long)slot, 0) != 0) {
         emit("status", "\"msg\":\"lanes: mprotect failed, nothing patched\"");
         return;
@@ -847,13 +833,13 @@ static void lanes_patch(void)
     g_real_dispatch = (dispatch_fn)*slot;
     *slot = (void *)my_dispatch;
     g_lanes_patched = 1;
-    route_patch(f.base);
+    route_patch(f.base, lib);
     if (make_writable((unsigned long)mov1, 1) != 0 || make_writable((unsigned long)mov2, 1) != 0) {
         emit("status", "\"msg\":\"lanes: dispatch logged, version left at 1.5 (mprotect failed)\"");
         return;
     }
-    *mov1 = (VERSION_MOV_INSN & ~0xffU) | LANES_MINOR;
-    *mov2 = (VERSION_MOV_INSN & ~0xffU) | LANES_MINOR;
+    *mov1 = (NMELIB_VERSION_INSN & ~0xffU) | LANES_MINOR;
+    *mov2 = (NMELIB_VERSION_INSN & ~0xffU) | LANES_MINOR;
     __builtin___clear_cache((char *)mov1, (char *)(mov1 + 1));
     __builtin___clear_cache((char *)mov2, (char *)(mov2 + 1));
     emit("status", "\"msg\":\"lanes: version 1.%d\"", LANES_MINOR);

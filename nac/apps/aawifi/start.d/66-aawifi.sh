@@ -10,10 +10,9 @@
 #   - Bluetooth: a patched copy of the NAC's own /usr/lib/libbt-spp.so.1.0 is
 #     made in /run (tmpfs) and bind-mounted over it, and Bluetooth restarted:
 #     the stack then serves Android Auto's wireless UUID on serial port "MIP"
-#     (instead of the unused "PSA"). Only for the libraries this was made for
-#     (firmware 42.01.72.32 and 44.07.05.22; the SHA-256 is checked before
-#     and after the patch). If Bluetooth doesn't
-#     come back with the MIP port, the mount is undone, Bluetooth restarted
+#     (instead of the unused "PSA"). Only for the libraries in the table in
+#     aawifi.c (the SHA-256 is checked before and after the patch). If
+#     Bluetooth doesn't come back with the MIP port, the mount is undone, Bluetooth restarted
 #     without it, and FAILED keeps it from being tried again (until it's
 #     deleted, or the settings change).
 #   - firewall: TCP PORT and DHCP opened on unifi1 (the hotspot) only.
@@ -41,15 +40,6 @@ R=/run/nac-aawifi
 STATE=/tmp/nac-aawifi.state
 LOG=/tmp/nac-aawifi.log
 SPP=/usr/lib/libbt-spp.so.1.0
-# The libraries the patch is for, and what each becomes (the patched SHA-256)
-patched_sha() {
-    case "$1" in
-        0a18694f26a4e3e40b36da3cb907cbc424de9bfb2f1927b75f9e23199773a8e7)   # 42.01.72.32
-            echo 405630aee9d47b8c4ae0294cb63518e7b09d3626d8fd7696aca14798060f7865 ;;
-        8003855095e3a8af117b721b7515dfb31b770ec8f5bacc4f36d2dcb4ca17768a)   # 44.07.05.22
-            echo f6a3e739b539f749b99570c94cdc6655f65780f3accbc6ee7041e25334beb662 ;;
-    esac
-}
 BT="dbus-send --system --print-reply --dest=com.contiautomotive.Bluetooth.MgrService"
 
 state() { echo "$*" > "$STATE"; echo "$*"; sh "$BIN/aawifi-helper.sh" event "66-aawifi.sh: $*"; }
@@ -143,24 +133,19 @@ if [ "$WIRELESS" != 1 ]; then
 fi
 
 # --- the Bluetooth patch ---
-sum=$(sha256sum "$SPP" | cut -d' ' -f1)
 conf_sum=$(sha256sum "$C" 2>/dev/null | cut -d' ' -f1)
 if ! spp_mounted; then
-    PATCHED_SHA=$(patched_sha "$sum")
-    if [ -z "$PATCHED_SHA" ]; then
-        state "off: $SPP isn't the library the patch was made for (sha256 $sum)"
-        exit 1
-    fi
     if [ -f "$FAILED" ] && [ "$(cat "$FAILED")" = "$conf_sum" ]; then
         state "off: Bluetooth didn't come back with the patch (see $FAILED)"
         exit 1
     fi
+    # the libraries it is for, and the check of the copy: spp_libs in aawifi.c
     "$BIN/nac-aawifi" patch-spp "$SPP" "$R/libbt-spp.so.1.0"
-    if [ "$(sha256sum "$R/libbt-spp.so.1.0" | cut -d' ' -f1)" != "$PATCHED_SHA" ]; then
-        rm -f "$R/libbt-spp.so.1.0"
-        state "error: the patched library came out wrong"
-        exit 1
-    fi
+    case $? in
+        0) ;;
+        1) state "off: $SPP isn't a library the patch was made for (sha256 $(sha256sum "$SPP" | cut -d' ' -f1))"; exit 1 ;;
+        *) rm -f "$R/libbt-spp.so.1.0"; state "error: patching the Bluetooth library went wrong"; exit 1 ;;
+    esac
     mount --bind "$R/libbt-spp.so.1.0" "$SPP" || { state "error: mounting the patched library failed"; exit 1; }
     systemctl restart bluetooth.service
     i=0

@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* One line per firmware, as tools/signal_numbers.py prints it */
+/* One line per firmware, as tools/firmware_tables.py prints it */
 static const struct sigmap table[] = {
     /* firmware      info limit high */
     {"42.01.72.32",  0,   0,    0},

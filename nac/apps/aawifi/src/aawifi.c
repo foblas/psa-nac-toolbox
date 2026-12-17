@@ -63,6 +63,7 @@
 #include <unistd.h>
 
 #include "../../../common/wire.h"
+#include "../../appserver/src/hash.h"
 
 enum { WIFI_START_REQUEST = 1, WIFI_INFO_REQUEST, WIFI_INFO_RESPONSE, WIFI_VERSION_REQUEST,
        WIFI_VERSION_RESPONSE, WIFI_CONNECT_STATUS, WIFI_START_RESPONSE };
@@ -1054,62 +1055,84 @@ static int run_daemon(int argc, char **argv)
 /* patch-spp IN OUT: a copy of libbt-spp.so.1.0 that serves Android Auto's
  * wireless UUID: the fixed SDP record of the (unused) "MIP" port gets the
  * UUID 4de17a00-52cb-11e6-bdf4-0800200c9a66, and port "PSA" becomes "MIP".
- * Only for the libraries it was made for (size known, the bytes it replaces
- * checked); 66-aawifi.sh checks the SHA-256 of both files too.
- *   42.01.72.32: 127044 bytes, record 0x19efe, name 0x1d3a8, no gate
- *   44.07.05.22: 127140 bytes, record 0x19f1e, name 0x1d3c8 (same bytes
- *                around both, 0x20 later), plus the connect gate below.
+ * Only for the libraries in the table below, known by their SHA-256; the copy
+ * is only written when its own SHA-256 is right. Another library needs one
+ * line more: tools/firmware_tables.py prints it from the firmware's files.
  *
- * The connect gate (44.07 only): its CSR_BT_SPP_CONNECT_IND handler rejects
+ * The connect gate (not in 42.01): its CSR_BT_SPP_CONNECT_IND handler rejects
  * a port that isn't in spell_selected_ports ("SPP .. is not associated with
  * PCB or SCB, rejecting"), and MIP never is, so the phone's RFCOMM link is
- * refused and no session starts. At 0xe440 the handler branches to the accept
- * path only when the flag is set (bne, e3 04 00 1a); forcing that branch
- * (b, ... ea) accepts MIP too. The stock ports keep their old behaviour (the
- * flag is set when they connect, so they take the branch either way). 42.01's
- * handler has no such gate. */
+ * refused and no session starts. The handler branches to the accept path only
+ * when the flag is set (bne, .. .. .. 1a); forcing that branch (b, ... ea)
+ * accepts MIP too. The stock ports keep their old behaviour (the flag is set
+ * when they connect, so they take the branch either way). */
+struct spp_lib {
+    const char *sha256;                  /* the library */
+    unsigned uuid_at, name_at, gate_at;  /* places in the file; gate 0: it has none */
+    const char *patched;                 /* the copy's SHA-256 */
+};
+static const struct spp_lib spp_libs[] = {
+    /* 42.01.72.32 */
+    {"0a18694f26a4e3e40b36da3cb907cbc424de9bfb2f1927b75f9e23199773a8e7", 0x19efe, 0x1d3a8, 0,
+     "405630aee9d47b8c4ae0294cb63518e7b09d3626d8fd7696aca14798060f7865"},
+    /* 42.03.31.32, 42.03.33.42, 44.02.13.12, 44.02.16.52, 44.07.05.22, 44.07.33.32 */
+    {"8003855095e3a8af117b721b7515dfb31b770ec8f5bacc4f36d2dcb4ca17768a", 0x19f1e, 0x1d3c8, 0xe440,
+     "f6a3e739b539f749b99570c94cdc6655f65780f3accbc6ee7041e25334beb662"},
+    /* 44.06.44.22 */
+    {"0b92d3d2dd55d50c474553a18b9d24e7595c296ad53164390ff8b5519a072ece", 0x19f1e, 0x1d3c8, 0xe440,
+     "f3b9df95eebeb8c93b16daefeea78640153b6acfc9b3d4c6c1cc3e75ecbe5c72"},
+};
+
+static void sha256_text(const unsigned char *d, size_t n, char out[65])
+{
+    unsigned char digest[32];
+    sha256(d, n, digest);
+    hex(digest, sizeof digest, out);
+}
+
+/* 0; 1: not a library in the table; 3: it went wrong */
 static int run_patch_spp(int argc, char **argv)
 {
     static const unsigned char old_uuid[16] = {0x3d, 0x92, 0xd6, 0x40, 0xad, 0x7f, 0x11, 0xe0,
                                                0xb7, 0x80, 0x00, 0x02, 0xa5, 0xd5, 0xc5, 0x1b};
     static const unsigned char aa_uuid[16] = {0x4d, 0xe1, 0x7a, 0x00, 0x52, 0xcb, 0x11, 0xe6,
                                               0xbd, 0xf4, 0x08, 0x00, 0x20, 0x0c, 0x9a, 0x66};
-    /* gate_at 0 means the library needs no connect-gate fixup */
-    static const struct {
-        size_t size, uuid_at, name_at, gate_at;
-        unsigned char gate_old[4], gate_new[4];
-    } known[] = {
-        {127044, 0x19efe, 0x1d3a8, 0, {0}, {0}},                                    /* 42.01.72.32 */
-        {127140, 0x19f1e, 0x1d3c8, 0xe440, {0x03, 0x04, 0x00, 0x1a}, {0x03, 0x04, 0x00, 0xea}}, /* 44.07.05.22 */
-    };
-    enum { MAX_SIZE = 127140 };
+    enum { MAX_SIZE = 512 * 1024, BNE = 0x1a, B = 0xea };
+    static unsigned char d[MAX_SIZE];
+    char sum[65];
     if (argc < 4) {
         fprintf(stderr, "usage: nac-aawifi patch-spp IN OUT\n");
         return 2;
     }
-    static unsigned char d[MAX_SIZE + 1];
     FILE *f = fopen(argv[2], "rb");
     size_t n = f ? fread(d, 1, sizeof d, f) : 0;
     if (f)
         fclose(f);
-    size_t i;
-    for (i = 0; i < sizeof known / sizeof known[0]; i++)
-        if (n == known[i].size && !memcmp(d + known[i].uuid_at, old_uuid, 16) &&
-            !memcmp(d + known[i].name_at, "PSA", 4) &&
-            (known[i].gate_at == 0 || !memcmp(d + known[i].gate_at, known[i].gate_old, 4)))
-            break;
-    if (i == sizeof known / sizeof known[0]) {
-        fprintf(stderr, "patch-spp: %s isn't a library this patch is for\n", argv[2]);
+    sha256_text(d, n, sum);
+    const struct spp_lib *lib = spp_libs, *end = spp_libs + sizeof spp_libs / sizeof spp_libs[0];
+    while (lib < end && strcmp(lib->sha256, sum))
+        lib++;
+    if (lib == end) {
+        fprintf(stderr, "patch-spp: %s isn't a library this patch is for (sha256 %s)\n", argv[2], sum);
         return 1;
     }
-    memcpy(d + known[i].uuid_at, aa_uuid, 16);
-    memcpy(d + known[i].name_at, "MIP", 4);
-    if (known[i].gate_at)
-        memcpy(d + known[i].gate_at, known[i].gate_new, 4);
+    if (lib->uuid_at + 16 <= n && lib->name_at + 4 <= n && lib->gate_at + 4 <= n &&
+        !memcmp(d + lib->uuid_at, old_uuid, 16) && !memcmp(d + lib->name_at, "PSA", 4) &&
+        (!lib->gate_at || d[lib->gate_at + 3] == BNE)) {
+        memcpy(d + lib->uuid_at, aa_uuid, 16);
+        memcpy(d + lib->name_at, "MIP", 4);
+        if (lib->gate_at)
+            d[lib->gate_at + 3] = B;
+    }
+    sha256_text(d, n, sum);
+    if (strcmp(lib->patched, sum)) {
+        fprintf(stderr, "patch-spp: the patched copy of %s came out wrong\n", argv[2]);
+        return 3;
+    }
     f = fopen(argv[3], "wb");
     if (!f || fwrite(d, 1, n, f) != n || fclose(f) != 0) {
         fprintf(stderr, "patch-spp: can't write %s\n", argv[3]);
-        return 1;
+        return 3;
     }
     return 0;
 }

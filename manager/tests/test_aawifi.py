@@ -139,21 +139,13 @@ def test_settings_description():
             assert (key in aw.AawifiSettings(**{key: v}).errors()) is not ok
 
 
-def test_patch_constants_agree():
-    """66-aawifi.sh's hashes and nac-aawifi patch-spp's bytes describe the same patch."""
+def test_bluetooth_patch_is_checked_in_one_place():
+    """The libraries and their hashes are in aawifi.c's table only (test_firmware_tables.py);
+    the script goes by nac-aawifi patch-spp's answer."""
     script = rf.read(aw.START).decode()
-    c = (Path(__file__).resolve().parents[2] / "nac" / "apps" / "aawifi" / "src" / "aawifi.c").read_text(encoding="utf-8")
-    pairs = re.findall(r"([0-9a-f]{64})\)\s*#[^\n]*\n\s*echo ([0-9a-f]{64})", script)
-    assert pairs == [
-        ("0a18694f26a4e3e40b36da3cb907cbc424de9bfb2f1927b75f9e23199773a8e7",
-         "405630aee9d47b8c4ae0294cb63518e7b09d3626d8fd7696aca14798060f7865"),
-        ("8003855095e3a8af117b721b7515dfb31b770ec8f5bacc4f36d2dcb4ca17768a",
-         "f6a3e739b539f749b99570c94cdc6655f65780f3accbc6ee7041e25334beb662"),
-    ]
-    assert "patch-spp" in script
-    assert "0x4d, 0xe1, 0x7a, 0x00, 0x52, 0xcb, 0x11, 0xe6" in c  # 4de17a00-52cb-11e6-...
-    assert "{127044, 0x19efe, 0x1d3a8, 0," in c
-    assert "{127140, 0x19f1e, 0x1d3c8, 0xe440," in c
+    assert not re.search(r"[0-9a-f]{64}", script)
+    call = script.index('patch-spp "$SPP"')
+    assert call < script.index("case $? in") < script.index('mount --bind "$R/libbt-spp.so.1.0"')
 
 
 @needs_sh

@@ -12,11 +12,14 @@
 
 #include "navmute.h"
 
-const struct navmute_site navmute_sites[NAVMUTE_SITES] = {
-    {0x16898, 0xebffbd24},  /* InfoNavMsg::send: 0x169 */
-    {0x0e6f0, 0xebffdd8e},  /* NavNomRueMsg::send: the street, 0x229 */
-    {0x0db8c, 0xebffe067},  /* NavZoomMsg::send: the pop-up */
-    {0x102b8, 0xebffd69c},  /* NavLaneMsg::send: the lanes */
+/* One line per build, as tools/firmware_tables.py prints it: the send() of
+ * InfoNavMsg (0x169), NavNomRueMsg (the street, 0x229), NavZoomMsg (the pop-up)
+ * and NavLaneMsg (the lanes), then InfoNav2Msg::setAdvisedSpeed (0x1E9) */
+const struct navmute_lib navmute_libs[NAVMUTE_LIBS] = {
+    /* 42.01.72.32, 42.03.31.32, 42.03.33.42, 44.02.16.52, 44.06.44.22, 44.07.05.22, 44.07.33.32 */
+    {{{0x16898, 0xebffbd24}, {0x0e6f0, 0xebffdd8e}, {0x0db8c, 0xebffe067}, {0x102b8, 0xebffd69c}}, 0x17028},
+    /* 44.02.13.12 */
+    {{{0x1688c, 0xebffbd27}, {0x0e6e8, 0xebffdd90}, {0x0db88, 0xebffe068}, {0x102b0, 0xebffd69e}}, 0x1701c},
 };
 
 /* around the call, the same in all four */
@@ -28,18 +31,19 @@ static const struct { unsigned offset, word; } around[] = {
     {0x30, 0x0a00001e},  /* beq: sent */
 };
 
-/* around NAVSPEED_AT in InfoNav2Msg::setAdvisedSpeed */
-static const struct { unsigned at, word; } speed_around[] = {
-    {0x1702c, 0xe92d43f0},  /* push {r4-r9, lr} */
-    {0x17030, 0xe1a04000},  /* mov r4, r0 */
-    {0x1703c, 0xe594200c},  /* ldr r2, [r4, #12] */
-    {0x17044, 0xe24dd00c},  /* sub sp, sp, #12 */
-    {0x17048, 0xe7936000},  /* ldr r6, [r3, r0] */
-    {0x17108, 0xe7c87103},  /* strb r7, [r8, r3, lsl #2] */
+/* in InfoNav2Msg::setAdvisedSpeed, around NAVSPEED_AT */
+static const struct { unsigned offset, word; } speed_around[] = {
+    {0x04, 0xe92d43f0},  /* push {r4-r9, lr} */
+    {0x08, 0xe1a04000},  /* mov r4, r0 */
+    {0x14, 0xe594200c},  /* ldr r2, [r4, #12] */
+    {0x1c, 0xe24dd00c},  /* sub sp, sp, #12 */
+    {0x20, 0xe7936000},  /* ldr r6, [r3, r0] */
+    {0xe0, 0xe7c87103},  /* strb r7, [r8, r3, lsl #2] */
 };
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static int ended;
+#define UNKNOWN "this firmware isn't in navmute.c's table"
 
 static int is_navigation(const char *pid)
 {
@@ -93,24 +97,50 @@ static int open_memory(const char *pid, uint64_t *base, const char **why)
     return mem;
 }
 
+/* Every word checked is as this build has it, or as we left it: the calls now
+ * in calls, the limit's instruction in *speed */
+static int speed_is(int mem, uint64_t base, const struct navmute_lib *lib, unsigned *speed)
+{
+    unsigned word;
+    for (size_t k = 0; k < sizeof speed_around / sizeof *speed_around; k++)
+        if (!get_word(mem, base + lib->speed + speed_around[k].offset, &word) || word != speed_around[k].word)
+            return 0;
+    return get_word(mem, base + lib->speed + NAVSPEED_AT, speed) &&
+           (*speed == NAVSPEED_OWN || (*speed & ~255u) == NAVSPEED_OURS);
+}
+
+static int calls_are(int mem, uint64_t base, const struct navmute_lib *lib, unsigned *calls)
+{
+    unsigned word;
+    for (int i = 0; i < NAVMUTE_SITES; i++) {
+        uint64_t start = base + lib->sites[i].start;
+        for (size_t k = 0; k < sizeof around / sizeof *around; k++)
+            if (!get_word(mem, start + around[k].offset, &word) || word != around[k].word)
+                return 0;
+        if (!get_word(mem, start + NAVMUTE_CALL, &calls[i]) ||
+            (calls[i] != lib->sites[i].call && calls[i] != NAVMUTE_NOP))
+            return 0;
+    }
+    return 1;
+}
+
 static int set_speed(const char *pid, int value, const char **why)
 {
     uint64_t base;
     int mem = open_memory(pid, &base, why);
     if (mem < 0)
         return 0;
-    unsigned now, word, want = value < 0 ? NAVSPEED_OWN : NAVSPEED_OURS | (unsigned)(value & 255);
+    unsigned now, want = value < 0 ? NAVSPEED_OWN : NAVSPEED_OURS | (unsigned)(value & 255);
+    const struct navmute_lib *lib = navmute_libs, *end = navmute_libs + NAVMUTE_LIBS;
+    while (lib < end && !speed_is(mem, base, lib, &now))
+        lib++;
     int result = 1;
-    for (size_t k = 0; k < sizeof speed_around / sizeof *speed_around; k++)
-        if (!get_word(mem, base + speed_around[k].at, &word) || word != speed_around[k].word)
-            result = 0;
-    if (!get_word(mem, base + NAVSPEED_AT, &now) || (now != NAVSPEED_OWN && (now & ~255u) != NAVSPEED_OURS))
+    if (lib == end) {
+        *why = UNKNOWN;
         result = 0;
-    if (!result) {
-        *why = "not the firmware this was made for";
     } else if (now != want) {
         result = 2;
-        if (pwrite64(mem, &want, sizeof want, (off64_t)(base + NAVSPEED_AT)) != (ssize_t)sizeof want) {
+        if (pwrite64(mem, &want, sizeof want, (off64_t)(base + lib->speed + NAVSPEED_AT)) != (ssize_t)sizeof want) {
             *why = "writing its memory failed";
             result = 0;
         }
@@ -126,22 +156,16 @@ static int set_process(const char *pid, int on, const char **why)
     if (mem < 0)
         return 0;
     /* everything checked before anything is written */
-    unsigned now[NAVMUTE_SITES], word;
-    int result = 1;
-    for (int i = 0; i < NAVMUTE_SITES && result; i++) {
-        uint64_t start = base + navmute_sites[i].start;
-        for (size_t k = 0; k < sizeof around / sizeof *around; k++)
-            if (!get_word(mem, start + around[k].offset, &word) || word != around[k].word)
-                result = 0;
-        if (!get_word(mem, start + NAVMUTE_CALL, &now[i]) ||
-            (now[i] != navmute_sites[i].call && now[i] != NAVMUTE_NOP))
-            result = 0;
-    }
+    unsigned now[NAVMUTE_SITES];
+    const struct navmute_lib *lib = navmute_libs, *end = navmute_libs + NAVMUTE_LIBS;
+    while (lib < end && !calls_are(mem, base, lib, now))
+        lib++;
+    int result = lib < end;
     if (!result)
-        *why = "not the firmware this was made for";
+        *why = UNKNOWN;
     for (int i = 0; i < NAVMUTE_SITES && result; i++) {
-        unsigned want = on ? NAVMUTE_NOP : navmute_sites[i].call;
-        uint64_t at = base + navmute_sites[i].start + NAVMUTE_CALL;
+        unsigned want = on ? NAVMUTE_NOP : lib->sites[i].call;
+        uint64_t at = base + lib->sites[i].start + NAVMUTE_CALL;
         if (now[i] == want)
             continue;
         if (pwrite64(mem, &want, sizeof want, (off64_t)at) != (ssize_t)sizeof want) {

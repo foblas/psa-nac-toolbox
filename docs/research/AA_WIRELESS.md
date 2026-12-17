@@ -166,7 +166,8 @@ undoes it).
 
 **Firmware 44.07.05.22** has a different `libbt-spp.so.1.0` (127140 bytes,
 sha256 `8003855095e3a8af...`) with the same SDP record and port-name table,
-0x20 later: UUID at 0x19f1e, `PSA` at 0x1d3c8. `patch-spp` knows both.
+0x20 later: UUID at 0x19f1e, `PSA` at 0x1d3c8. `patch-spp` knows both, and 44.06.44.22's
+(see [FIRMWARE_FILES.md](FIRMWARE_FILES.md#wireless-android-auto)).
 
 44.07 also needs a second change the 42.01 library doesn't. Its
 `CSR_BT_SPP_CONNECT_IND` handler rejects any port that isn't in

@@ -4,10 +4,10 @@
  * (cluster.c, speedlimit.h). Some other firmwares have more signals, which
  * moves the ones after them up. The table in sigmap.c says by how much.
  *
- * A new firmware needs one line in that table. tools/signal_numbers.py reads
+ * A new firmware needs one line in that table. tools/firmware_tables.py reads
  * it from the firmware's files:
  *
- *   python tools/signal_numbers.py <folder of the unpacked firmware>
+ *   python tools/firmware_tables.py <folder of the unpacked firmware>
  *
  * See docs/research/FIRMWARE_FILES.md, "Display signal numbers". */
 #ifndef APPSERVER_SIGMAP_H

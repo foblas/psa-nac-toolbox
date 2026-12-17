@@ -11,7 +11,9 @@
  * allows under a running program. Nothing on the disk changes and NavigationApp
  * isn't restarted; a restart or a reboot brings its own code back.
  *
- * Only done when every word checked is what firmware 42.01.72.32 has there. */
+ * Only done when every word checked is what one line of the table in navmute.c
+ * expects there. A build of the library with other addresses needs one line
+ * more: tools/firmware_tables.py prints it from the firmware's files. */
 #ifndef APPSERVER_NAVMUTE_H
 #define APPSERVER_NAVMUTE_H
 
@@ -19,9 +21,12 @@
 #define NAVMUTE_LIBRARY "/libAfwNavExport.so"
 #define NAVMUTE_SITES 4
 
-/* where each send() starts in the library, and the call in it (at NAVMUTE_CALL) */
+/* One build of the library: where each send() starts and the call in it (at
+ * NAVMUTE_CALL), and where InfoNav2Msg::setAdvisedSpeed() starts */
 struct navmute_site { unsigned start, call; };
-extern const struct navmute_site navmute_sites[NAVMUTE_SITES];
+struct navmute_lib { struct navmute_site sites[NAVMUTE_SITES]; unsigned speed; };
+#define NAVMUTE_LIBS 2
+extern const struct navmute_lib navmute_libs[NAVMUTE_LIBS];
 #define NAVMUTE_CALL 0x28
 #define NAVMUTE_NOP 0xe320f000u
 
@@ -37,7 +42,7 @@ int navmute_set(int on, const char **why);
  * "mov r7, #value": from then on it sends ours, and the message's other parts
  * (speed cameras) as before. Negative: its own limit again. Same checks, same
  * results as navmute_set. */
-#define NAVSPEED_AT 0x17040
+#define NAVSPEED_AT 0x18                /* in setAdvisedSpeed() */
 #define NAVSPEED_OWN 0xe1a07001u
 #define NAVSPEED_OURS 0xe3a07000u       /* | the value */
 int navspeed_set(int value, const char **why);
