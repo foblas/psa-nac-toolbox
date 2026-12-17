@@ -208,3 +208,16 @@ def test_session_script_keeps_tmp_ssh_on_path_for_shell_sessions(tmp_path):
     out = subprocess.run([sh, "-c", body, "session"], input='echo "shell:$PATH"\n',
                          capture_output=True, text=True, env=env).stdout
     assert out.strip() == "shell:/tmp/ssh:/bin:/usr/bin"
+
+
+def test_cluster_test_uses_the_firmwares_own_numbers():
+    """An empty offset (the default) reaches the action as None: nac-clustertest then
+    picks the numbers by the NAC's firmware. 0 is a chosen offset, not "none"."""
+    from nac_manager.actions.cluster_test import _offset
+
+    task = get_task("cluster_test")
+    for typed, want in ((None, None), ("", None), ("0", 0), ("14", 14)):
+        raw = {"nac_ip": "192.0.2.1"} | ({} if typed is None else {"offset": typed})
+        values, errors = coerce_values(task, raw)
+        assert not errors
+        assert _offset(task.steps[0].params(values)) == want
