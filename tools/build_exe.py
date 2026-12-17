@@ -10,7 +10,7 @@ is made by tools/make_release.py, which uses this.
     payload/              the files for the NAC, as they are installed there
     config.example.toml   copy it to config.toml to change the settings
     LICENSE
-    THIRD_PARTY.txt       the licenses of Python and the packages in the .exe
+    THIRD_PARTY.txt       the licenses of Dropbear, and of Python and the packages in the .exe
 
 The .exe has none of the NAC's files in it; it reads them from payload/ beside it
 (manager/src/nac_manager/bundle.py). The programs in there are the ones
@@ -41,6 +41,7 @@ DIST = ROOT / "dist"
 WORK = MANAGER / "build" / "exe"
 ENV = MANAGER / "build" / "exe-env"
 NAME = "nac-manager"
+DROPBEAR_LICENSE = ROOT / "nac" / "system" / "ssh" / "LICENSE.dropbear"
 
 sys.path.insert(0, str(ROOT / "nac"))
 import nac_payload  # noqa: E402
@@ -84,9 +85,11 @@ def build_python() -> str:
 
 
 def licenses() -> str:
-    """The license texts of what is in the .exe, from the build environment"""
+    """The license texts of the SSH server in payload/ and of what is in the .exe,
+    the latter from the build environment"""
     not_in_it = ("pip", "setuptools", "pefile", "altgraph", "pywin32_ctypes", "pyinstaller_hooks_contrib")
-    texts = [("Python", Path(sys.base_prefix) / "LICENSE.txt")]
+    texts = [("Dropbear, the SSH server (payload/tmp/ssh/dropbearmulti)", DROPBEAR_LICENSE),
+             ("Python", Path(sys.base_prefix) / "LICENSE.txt")]
     for info in sorted((ENV / "Lib" / "site-packages").glob("*.dist-info"), key=lambda p: p.name.lower()):
         name = info.name.split("-")[0]
         if name.lower() not in not_in_it:

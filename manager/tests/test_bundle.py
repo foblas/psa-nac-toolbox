@@ -41,6 +41,9 @@ def test_the_exe_reads_the_payload_beside_it(tmp_path):
     files = [p for p in (tmp_path / "payload").rglob("*") if p.is_file()]
     assert len(files) == count + 1 and (tmp_path / "payload/apps.json") in files
 
+    # Dropbear's license asks to be handed out with it
+    assert "Matt Johnston" in build_exe.DROPBEAR_LICENSE.read_text(encoding="utf-8")
+
     code = ("import sys; sys.frozen = True; sys.executable = sys.argv[1]; from nac_manager import bundle; "
             "print(bundle.payload_root(), len(bundle.CATALOG), 'nac_payload' in sys.modules)")
 
