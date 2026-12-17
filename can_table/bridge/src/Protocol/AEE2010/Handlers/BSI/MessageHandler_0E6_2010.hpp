@@ -74,9 +74,11 @@ class MessageHandler_0E6_2010 : public IMessageHandler<MessageHandler_0E6_2010>
 
             if (leftWheelLeftByte == 0xFF && leftWheelRightByte == 0xFF && rightWheelLeftByte == 0xFF && rightWheelRightByte == 0xFF)
             {
-                leftWheelLeftByte   = carState->DistanceForCMB.data.leftByte;
+                // The counters are 15 bits: bit 15 is the counter fault flag, which the 16-bit
+                // distance would set for every other 3.3 km.
+                leftWheelLeftByte   = carState->DistanceForCMB.data.leftByte & 0x7F;
                 leftWheelRightByte  = carState->DistanceForCMB.data.rightByte;
-                rightWheelLeftByte  = carState->DistanceForCMB.data.leftByte;
+                rightWheelLeftByte  = carState->DistanceForCMB.data.leftByte & 0x7F;
                 rightWheelRightByte = carState->DistanceForCMB.data.rightByte;
             }
 

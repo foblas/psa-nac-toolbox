@@ -55,17 +55,13 @@ union CAN_276_2010_Byte5Struct{
 
 union CAN_276_2010_BytesStruct {
     struct {
-        // BYTE 1: bits 1.0 to 1.7
-        // "urea_remaining" takes bits 1.0 through 1.7 (8 bits)
-        uint8_t urea_low        : 8;
+        // Byte 6 of the frame: the upper 6 bits of the urea range and the display request
+        uint8_t urea_high       : 6; // bit 0-5
+        uint8_t unused          : 1; // bit 6
+        uint8_t request_display : 1; // bit 7
 
-        // BYTE 2: bits 2.0 to 2.7
-        // "urea_remaining" takes bits 2.0 through 2.5 (6 bits)
-        // "unused" is at 2.6
-        // "request_urea_display" is at 2.7
-        uint8_t urea_high       : 6; // bits 2.0 - 2.5
-        uint8_t unused          : 1; // bit 2.6
-        uint8_t request_display : 1; // bit 2.7
+        // Byte 7 of the frame: the lower 8 bits of the urea range
+        uint8_t urea_low        : 8;
     } field;
 
     uint8_t  asBytes[2];

@@ -63,7 +63,7 @@ d.feedHex('1A1', '0100000000000000', 0);
 assert.equal(d.values().DoorStatus, 0b11000000);
 
 // 0x276: Year = 2000 + 7 bits, urea a 14-bit value over bytes 5-6, the clock format isn't shown
-d.feedHex('276', '9A0B170D2A3492C0', 0);
+d.feedHex('276', '9A0B170D2A9234C0', 0);
 v = d.values();
 assert.equal(v.Year, 2026);
 assert.equal(v.Month, 11);
