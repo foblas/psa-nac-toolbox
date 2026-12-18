@@ -222,7 +222,7 @@ export default function App({bridge, onClose, phone, http}) {
     const update = (key === 'usbupdate' || key === '#result') && updateInfo(loaded.log);
     const logs = key === '#log';
     const side = current && (logs || (current.apps && current.apps.length)) && !leave && !open && !busy ?
-        <Preview item={current} values={values} update={update} /> : null;
+        <Preview item={current} values={values} update={update} remote={!!phone} /> : null;
     const context = logs ? (drives ? 'Choose a drive' : 'Export and history') :
         update ? 'Updater ' + versionText(current.apps[0].version) :
         current && current.apps && current.apps.length ?
@@ -258,10 +258,14 @@ export default function App({bridge, onClose, phone, http}) {
             choices={drives} setChoices={setDrives} />;
     } else if (update) {
         body = <div>
-            <UsbDetails bridge={bridge} item={current} update={update} enter={enter}/>
             {phone && http && key === 'usbupdate' ? <PhoneUpdate base={phone} http={http} apps={apps} onDone={load}
                 state={upload} setState={setUpload} /> :
                 null}
+            {phone && <div className="np-usb-summary">
+                <Icon name="usbupdate"/><strong>{update.title}</strong>
+                <div>Last USB update · {update.date}</div>
+            </div>}
+            <UsbDetails bridge={bridge} item={current} update={update} enter={enter}/>
             {current.apps[0].problem && <Notice title="USB updates">{current.apps[0].problem}</Notice>}
             {rows.map(renderRow)}
         </div>;
@@ -289,7 +293,7 @@ export default function App({bridge, onClose, phone, http}) {
         <Button primary disabled={!!invalid.length} onClick={apply}>Apply</Button> :
         <span><RefreshButton onClick={load} /><Button onClick={() => current ? go([]) : enter('#settings')}>
             <Icon name={current ? 'home' : 'settings'} />{current ? 'Home' : 'Settings'}</Button></span>;
-    return <Frame wide={!!side} mods={logs ? 'np np-logs' : 'np'} label="NAC apps and settings" title={title} status={status}
+    return <Frame wide={!!side} mods={logs || update ? 'np np-files' : 'np'} label="NAC apps and settings" title={title} status={status}
         kind={error || invalid.length ? 'error' : ''} statusId="np-status" onBack={back} backDisabled={!!progress}
         nav={side} resetKey={key + '|' + picker + '|' + !!leave + '|' + !!drives} actions={actions}>{body}</Frame>;
 }

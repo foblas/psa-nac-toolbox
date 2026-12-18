@@ -86,13 +86,13 @@ export default function Logs({bridge, log, logging, choices, setChoices, logsUrl
     }
     // An attachment: the browser saves it and the page stays.
     function download() { window.location.href = logsUrl; }
-    return <div className="np-exports">
+    return <div className="np-transfers">
         <div className="np-retention">Save logs before restarting the NAC. Most logs will be cleared.</div>
-        {logsUrl ? <div className="np-export" data-testid="np-download">
+        {logsUrl ? <div className="np-transfer" data-testid="np-download">
             <div><h2>This device</h2>Save all logs in one ZIP file.</div>
             <div className="np-btns"><Button primary onClick={download}>Download logs</Button></div>
         </div> : null}
-        <div className="np-export">
+        <div className="np-transfer">
             <div><h2>USB drive</h2>Use a FAT32 drive on the NAC.</div>
             <div className="np-btns"><Button primary={!logsUrl} disabled={busy || copying} onClick={tap}>Copy logs to USB</Button></div>
         </div>

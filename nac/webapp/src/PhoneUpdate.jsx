@@ -84,17 +84,22 @@ export default function PhoneUpdate({base, http, apps, onDone, state, setState})
     }
 
     const busy = !!state && !!state.busy;
-    return <div className="np-note" data-testid="np-upload">
-        <div className="np-note-title">Install an update from this phone</div>
-        <div>A NAC release, an app update or a speed limit map, as you would put it on a USB stick. The NAC
-            installs it at once; an app being updated stops for a moment.</div>
+    return <div className="np-transfers" data-testid="np-upload">
         <input ref={input} type="file" accept=".gz,.dat" style={{display: 'none'}} onChange={chosen}
             data-testid="np-upload-file" />
-        {ask ? <div role="alertdialog" data-testid="np-upload-ask"><div>{ask.text} Install it anyway?</div>
-            <div className="np-btns"><Button onClick={() => setAsk(null)}>Cancel</Button>
+        {ask ? <div className="np-downgrade" role="alertdialog" aria-label="Install older version" data-testid="np-upload-ask">
+            <h2>Install an older version?</h2>
+            <div>{ask.text} Installation will briefly stop affected apps.</div>
+            <div className="np-btns np-confirm"><Button onClick={() => setAsk(null)}>Cancel</Button>
                 <Button primary onClick={() => upload(ask.file)}>Install</Button></div></div> :
-            <div className="np-btns"><Button primary disabled={busy} onClick={() => input.current.click()}>
-                Choose file</Button></div>}
+            <div className="np-transfer">
+                <div><h2>Install from this device</h2>
+                    Choose a NAC release, app update or speed limit map.
+                    <strong className="np-install-warning">Installation starts immediately and briefly stops affected apps.</strong>
+                </div>
+                <div className="np-btns"><Button primary disabled={busy} onClick={() => input.current.click()}>
+                    Choose file</Button></div>
+            </div>}
         {state ? <div className={'np-copy' + (state.bad ? ' st-bad' : '')} role="status"
             data-testid="np-upload-status">{state.text}</div> : null}
         {state && state.lines ? <pre className="np-log">{state.lines.join('\n')}</pre> : null}

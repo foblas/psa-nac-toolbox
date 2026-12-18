@@ -107,37 +107,52 @@ const toolbox = `
   .np .np-detail .st-isum{font-size:20px;line-height:26px;}
   .np .np-amount{font-size:22px;width:112px;}
 }
-.np .np-exports{color:#bfd0df;font-size:15px;line-height:1.35;}
-.np .np-exports h2{color:#eef3f7;font-size:18px;margin:0 0 5px;}
-.np .np-export,.np .np-recording{border-bottom:1px solid #304658;margin-bottom:12px;padding:6px 0 14px;}
-.np .np-export{display:table;width:100%;table-layout:fixed;}
-.np .np-export>div{display:table-cell;vertical-align:middle;}
-.np .np-export .np-btns{width:190px;text-align:right;}
-.np .np-export button{width:180px;padding:0 6px;margin:0;font-weight:bold;}
-.np .np-exports .np-copy{margin:0 0 14px;font-weight:bold;}
+.np .np-transfers{color:#bfd0df;font-size:15px;line-height:1.35;}
+.np .np-transfers h2{color:#eef3f7;font-size:18px;margin:0 0 5px;}
+.np .np-transfer,.np .np-recording,.np .np-downgrade{border-bottom:1px solid #304658;margin-bottom:12px;padding:6px 0 14px;}
+.np .np-transfer{display:table;width:100%;table-layout:fixed;}
+.np .np-transfer>div{display:table-cell;vertical-align:middle;}
+.np .np-transfer .np-btns{width:190px;text-align:right;}
+.np .np-transfer button{width:180px;padding:0 6px;margin:0;font-weight:bold;}
+.np .np-transfers .np-copy{margin:0 0 14px;font-weight:bold;}
 .np .np-recording h2 span{float:right;color:#9fd0ff;}
-.np .np-retention{display:none;}
+.np .np-retention,.np .np-usb-summary{display:none;}
+.np .np-install-warning{display:block;color:#eef3f7;margin-top:6px;font-weight:normal;}
+.np .np-confirm button{min-width:0;width:48%;max-width:216px;margin:0;}
+.np .np-confirm button+button{margin-left:4%;}
 @media screen and (min-width:900px){
-  .np .np-exports{font-size:19px;line-height:1.4;}
-  .np .np-exports h2{font-size:23px;margin-bottom:8px;}
-  .np .np-export,.np .np-recording{padding:12px 0 22px;margin-bottom:20px;}
-  .np .np-export .np-btns{width:230px;}
-  .np .np-export button{width:216px;height:60px;font-size:19px;}
+  .np .np-transfers{font-size:19px;line-height:1.4;}
+  .np .np-transfers h2{font-size:23px;margin-bottom:8px;}
+  .np .np-transfer,.np .np-recording,.np .np-downgrade{padding:12px 0 22px;margin-bottom:20px;}
+  .np .np-transfer .np-btns{width:230px;}
+  .np .np-transfer button{width:216px;height:60px;font-size:19px;}
 }
 /* The HTTP launcher has no factory controls covering the bottom of the display. */
 .nac-app .app-shell.np-remote{max-height:none;}
-.np-remote .np-logs .sc-rail{display:none;}
-.np-remote .np-logs .sc-paged>.sc-body{right:0;scrollbar-width:thin;}
-.np-remote .np-logs .sc-body::-webkit-scrollbar{display:block;width:6px;}
-.np-remote .np-logs .sc-body::-webkit-scrollbar-thumb{background:#3b5368;border-radius:4px;}
+.np-remote .np-files .sc-rail{display:none;}
+.np-remote .np-files .sc-paged>.sc-body{right:0;scrollbar-width:thin;}
+.np-remote .np-files .sc-body::-webkit-scrollbar{display:block;width:6px;}
+.np-remote .np-files .sc-body::-webkit-scrollbar-thumb{background:#3b5368;border-radius:4px;}
+.np-remote .np-files .np-detail .st-row{height:92px;}
+.np-remote .np-files .np-detail .st-ctl{width:53%;white-space:normal;word-break:break-word;}
+.np-remote .np-files .st-row{table-layout:fixed;}
+.np-remote .np-files .np-detail .np-link{height:auto;min-height:92px;padding-top:10px;padding-bottom:10px;}
+@media screen and (max-width:899px){
+  .np-remote .np-files .np-detail .st-row{height:60px;}
+  .np-remote .np-files .np-detail .np-link{min-height:72px;}
+}
 @media screen and (max-width:760px){
-  .np-remote .np-logs .st-side{display:none;}
-  .np-remote .np-logs .st-main{left:0;}
+  .np-remote .np-files .st-side{display:none;}
+  .np-remote .np-files .st-main{left:0;}
   .np-remote .np-retention{display:block;margin:6px 0 12px;}
+  .np-remote .np-usb-summary{display:block;padding:6px 0 14px;border-bottom:1px solid #304658;
+    color:#bfd0df;font-size:15px;line-height:22px;}
+  .np-remote .np-usb-summary strong{font-size:18px;color:#eef3f7;}
+  .np-remote .np-usb-summary .np-icon{float:left;width:44px;height:44px;margin-right:12px;}
 }
 @media screen and (max-width:599px){
-  .np-remote .np-export,.np-remote .np-export>div,.np-remote .np-export .np-btns{display:block;width:100%;}
-  .np-remote .np-export button{width:100%;}
+  .np-remote .np-transfer,.np-remote .np-transfer>div,.np-remote .np-transfer .np-btns{display:block;width:100%;}
+  .np-remote .np-transfer button{width:100%;}
   .np-remote .np .st-back{width:44px;padding:0;margin-right:6px;}
   .np-remote .st-back:before{content:none;}
   .np-remote .st-acts span button{width:44px;padding:0;margin-left:5px;font-size:0;}

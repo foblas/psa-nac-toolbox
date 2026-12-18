@@ -79,7 +79,7 @@ function Display({full}) {
     </svg>;
 }
 
-export function Preview({item, values, update}) {
+export function Preview({item, values, update, remote}) {
     if (item.key === '#log') {
         return <div className="np-visual"><div><Icon name="logs"/>
             <div className="np-caption">Save before restart</div>
@@ -98,7 +98,7 @@ export function Preview({item, values, update}) {
     if (update) {
         return <div className="np-visual"><div><Icon name="usbupdate"/>
             <div className="np-caption">{item.key === '#result' ? 'USB update log' : update.title}</div>
-            <div className="np-zone-text">{update.date}</div>
+            <div className="np-zone-text">{remote && item.key !== '#result' && 'Last USB update · '}{update.date}</div>
         </div></div>;
     }
     return <div className="np-visual"><div>
