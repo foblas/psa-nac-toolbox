@@ -7,8 +7,9 @@ const POLL = 1000;
 // "Copy logs to USB" and the updater's log. GET logs.json lists the drives and says how the
 // copy goes, POST logs.json starts one (nac/apps/appserver/src/logcopy.h). With one drive the
 // copy starts at once; with more, a popup asks which. `logging`: Android Auto turns' LOG
-// setting, undefined when that app isn't installed or has no such setting.
-export default function Logs({bridge, log, logging, choices, setChoices}) {
+// setting, undefined when that app isn't installed or has no such setting. `logsUrl`: on a phone,
+// nac-appserver's GET /logs.zip (the same files as one download); null on the NAC.
+export default function Logs({bridge, log, logging, choices, setChoices, logsUrl}) {
     const [copy, setCopy] = useState(null);         // the running or last copy
     const [note, setNote] = useState(null);         // {bad, text}: why none was started
     const [busy, setBusy] = useState(false);        // a request is on its way
@@ -83,7 +84,12 @@ export default function Logs({bridge, log, logging, choices, setChoices}) {
             <div className="np-btns"><Button onClick={() => setChoices(null)}>Cancel</Button></div>
         </div>;
     }
+    // An attachment: the browser saves it and the page stays.
+    function download() { window.location.href = logsUrl; }
     return <div>
+        {logsUrl ? <div className="np-note" data-testid="np-download"><div className="np-note-title">Download the logs
+            </div><div>One ZIP file with the same files as a copy to a USB drive.</div>
+            <div className="np-btns"><Button primary onClick={download}>Download logs</Button></div></div> : null}
         <div className="np-note"><div className="np-note-title">Copy the logs to a USB drive</div>
             <div>Most logs are lost when the NAC restarts, so copy them before that.</div>
             {logging === true ? <div data-testid="np-logging">Android Auto's directions and the NAC's system log are being

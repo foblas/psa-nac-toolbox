@@ -8,6 +8,7 @@ api=1 placeholder answer and the Origin check.
 
 import base64
 import hashlib
+import io
 import json
 import os
 import random
@@ -20,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "out"
 SERVER = os.path.join(OUT, "appserver-host")
@@ -1452,7 +1454,14 @@ def test_phone_page():
             f.write(b"page();")
         phone = 20000 + os.getpid() % 20000 + 1
         origin = f"http://127.0.0.1:{phone}"
-        p, port = start(www, "-s", "", "-A", "", "-M", "-C", custom, "-W", str(phone))
+        root = os.path.join(www, "root")
+        os.makedirs(os.path.join(root, "tmp", "nac-custom"))
+        log = bytes(range(256)) * 300 + b"end\n"
+        with open(os.path.join(root, "tmp", "nac-test.log"), "wb") as f:
+            f.write(log)
+        with open(os.path.join(root, "tmp", "nac-custom", "60-appserver.log"), "w") as f:
+            f.write("started\n")
+        p, port = start(www, "-s", "", "-A", "", "-M", "-C", custom, "-L", root, "-W", str(phone))
         try:
             status, headers, body = http_get(phone, "/")
             check(status.startswith("HTTP/1.1 403") and b"off" in body, f"PHONE missing: off: {status} {body[:80]}")
@@ -1484,10 +1493,36 @@ def test_phone_page():
             ws = Ws(port, "/?nacpage=1", origin=origin)
             check(ws.status.startswith("HTTP/1.1 403"), f"the local port keeps its Origin rule: {ws.status}")
 
+            # the logs as one download: a ZIP with the files a copy to USB has
+            status, headers, body = http_get(phone, "/logs.zip")
+            check(status == "HTTP/1.1 200 OK" and headers.get("content-type") == "application/zip" and
+                  "attachment" in headers.get("content-disposition", ""), f"the logs download: {status} {headers}")
+            try:
+                z = zipfile.ZipFile(io.BytesIO(body))
+                names = z.namelist()
+                check(z.testzip() is None, "every entry's CRC is right")
+                folder = names[0].split("/")[0]
+                check(folder.startswith("nac-logs_") and all(n.startswith(folder + "/") for n in names),
+                      f"all in one folder: {names}")
+                check(z.read(folder + "/nac-test.log") == log, "a log as it is")
+                check(z.read(folder + "/startup/60-appserver.log") == b"started\n", "the startup logs")
+                check(z.read(folder + "/info.txt").startswith(b"NAC logs, ") and
+                      b"PHONE=1" in z.read(folder + "/info.txt"), "info.txt with the settings")
+            except zipfile.BadZipFile as e:
+                check(False, f"a valid ZIP: {e}")
+            got = api(port, "logs.json")
+            check(got["data"]["copy"]["state"] == "idle" and got["data"]["copy"]["files"] == 0,
+                  f"a download leaves the USB copy's state alone: {got}")
+            check(not os.listdir(os.path.join(root, "tmp")) or
+                  not [n for n in os.listdir(os.path.join(root, "tmp")) if n.startswith("nac-logzip")],
+                  f"no work folder is left: {os.listdir(os.path.join(root, 'tmp'))}")
+
             with open(conf, "w") as f:
                 f.write("PHONE=0\n")
             status, _, _ = http_get(phone, "/")
             check(status.startswith("HTTP/1.1 403"), f"PHONE=0 counts at once: {status}")
+            status, _, _ = http_get(phone, "/logs.zip")
+            check(status.startswith("HTTP/1.1 403"), f"PHONE=0: no download either: {status}")
         finally:
             p.terminate()
             p.wait(5)

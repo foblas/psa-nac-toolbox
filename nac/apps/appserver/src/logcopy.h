@@ -39,4 +39,12 @@ void logcopy_root(const char *dir);
  * (malloc'd; NULL: no memory); 0 when it is for another path. */
 int logcopy_api(const char *request, const char *version, char **reply);
 
+/* The download for the phone page (GET /logs.zip on nac-appserver's -W port):
+ * head (the HTTP response head), then the files a copy to USB has, as one ZIP
+ * archive written to fd as it is read: nac-logs_<date>_<time>/info.txt,
+ * system/, the logs. Stored, not compressed. 0 when it was all written, -1
+ * when not (the client went away, no memory), -2 when another download runs
+ * (nothing written). */
+int logcopy_zip(int fd, const char *version, const char *head);
+
 #endif

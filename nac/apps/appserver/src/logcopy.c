@@ -15,6 +15,7 @@
 #include <sys/types.h>
 #include <sys/utsname.h>
 #include <time.h>
+#include <stdint.h>
 #include <unistd.h>
 
 #include "child.h"
@@ -45,6 +46,7 @@ enum copy_state { IDLE, COPYING, DONE, FAILED };
 static const char *const state_names[] = { "idle", "copying", "done", "failed" };
 
 static char fs_root[256];       /* "" on the NAC */
+static __thread int for_zip;    /* this thread makes a download (logcopy_zip): leave the USB copy's state alone */
 static char app_version[64] = "unknown";
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
@@ -233,6 +235,10 @@ static int fail(const char *fmt, ...)
     for (char *p = text; *p; p++)   /* it goes into the reply as it is */
         if (*p < ' ' || *p > '~' || *p == '"' || *p == '\\')
             *p = '?';
+    if (for_zip) {
+        fprintf(stderr, "logs: download: %s\n", text);
+        return -1;
+    }
     pthread_mutex_lock(&lock);
     if (!copy.error[0])             /* the first one is the cause */
         strcpy(copy.error, text);
@@ -367,6 +373,8 @@ static int write_all(int fd, const char *buf, size_t len)
 
 static void count_file(unsigned long long bytes)
 {
+    if (for_zip)
+        return;
     pthread_mutex_lock(&lock);
     copy.files++;
     copy.bytes += bytes;
@@ -630,6 +638,236 @@ static int copy_to(const struct drive *d, const struct logfile *logs, int count)
         if (copy_log(&logs[i], folder) < 0)
             return -1;
     return 0;
+}
+
+/* ---- the download: the same files as one ZIP archive ---------------------- */
+
+/* Stored (not compressed): the NAC's CPU is slow, and the phone is close. Each entry's
+ * CRC and size follow its data (flag bit 3), so nothing is read twice; readers take
+ * them from the central directory at the end. Sizes stay far below 4 GB. */
+struct zip_entry { char name[128]; uint32_t crc, size, offset; uint16_t time, date; };
+struct zip {
+    int fd, failed;
+    uint32_t pos;
+    int count;
+    struct zip_entry entries[MAX_LOGS + 16];
+};
+
+static pthread_mutex_t zip_lock = PTHREAD_MUTEX_INITIALIZER;   /* one download at a time */
+
+static uint32_t crc32_update(uint32_t crc, const unsigned char *p, size_t n)
+{
+    static uint32_t table[256];     /* filled at the first use; one download at a time (zip_lock) */
+    if (!table[1]) {
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; k++)
+                c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[i] = c;
+        }
+    }
+    crc = ~crc;
+    while (n--)
+        crc = table[(crc ^ *p++) & 0xFF] ^ (crc >> 8);
+    return ~crc;
+}
+
+static void zip_write(struct zip *z, const void *data, size_t len)
+{
+    if (z->failed)
+        return;
+    if (write_all(z->fd, data, len) < 0)
+        z->failed = 1;
+    else
+        z->pos += (uint32_t)len;
+}
+
+static void le16(unsigned char *p, uint16_t v) { p[0] = (unsigned char)v; p[1] = (unsigned char)(v >> 8); }
+static void le32(unsigned char *p, uint32_t v) { le16(p, (uint16_t)v); le16(p + 2, (uint16_t)(v >> 16)); }
+
+static void dos_time(time_t t, uint16_t *time16, uint16_t *date16)
+{
+    struct tm tm;
+    localtime_r(&t, &tm);
+    if (tm.tm_year < 80) {          /* before 1980 (a NAC whose clock isn't set yet): 1980-01-01 */
+        *time16 = 0;
+        *date16 = (1 << 5) | 1;
+        return;
+    }
+    *time16 = (uint16_t)(tm.tm_hour << 11 | tm.tm_min << 5 | tm.tm_sec / 2);
+    *date16 = (uint16_t)((tm.tm_year - 80) << 9 | (tm.tm_mon + 1) << 5 | tm.tm_mday);
+}
+
+/* Starts an entry; NULL when the directory is full */
+static struct zip_entry *zip_begin(struct zip *z, const char *name, time_t mtime)
+{
+    if (z->count == (int)(sizeof z->entries / sizeof *z->entries) || strlen(name) >= sizeof z->entries->name)
+        return NULL;
+    struct zip_entry *e = &z->entries[z->count++];
+    memset(e, 0, sizeof *e);
+    strcpy(e->name, name);
+    e->offset = z->pos;
+    dos_time(mtime, &e->time, &e->date);
+    unsigned char h[30];
+    memset(h, 0, sizeof h);
+    le32(h, 0x04034b50);
+    le16(h + 4, 20);                /* version needed: 2.0 */
+    le16(h + 6, 1 << 3);            /* CRC and sizes after the data */
+    le16(h + 10, e->time);
+    le16(h + 12, e->date);
+    le16(h + 26, (uint16_t)strlen(name));
+    zip_write(z, h, sizeof h);
+    zip_write(z, name, strlen(name));
+    return e;
+}
+
+static void zip_data(struct zip *z, struct zip_entry *e, const void *data, size_t len)
+{
+    e->crc = crc32_update(e->crc, data, len);
+    e->size += (uint32_t)len;
+    zip_write(z, data, len);
+}
+
+static void zip_end(struct zip *z, const struct zip_entry *e)
+{
+    unsigned char d[16];
+    le32(d, 0x08074b50);
+    le32(d + 4, e->crc);
+    le32(d + 8, e->size);
+    le32(d + 12, e->size);
+    zip_write(z, d, sizeof d);
+}
+
+static void zip_finish(struct zip *z)
+{
+    uint32_t start = z->pos;
+    for (int i = 0; i < z->count; i++) {
+        const struct zip_entry *e = &z->entries[i];
+        unsigned char h[46];
+        memset(h, 0, sizeof h);
+        le32(h, 0x02014b50);
+        le16(h + 4, 3 << 8 | 20);   /* made by: Unix, 2.0 */
+        le16(h + 6, 20);
+        le16(h + 8, 1 << 3);
+        le16(h + 12, e->time);
+        le16(h + 14, e->date);
+        le32(h + 16, e->crc);
+        le32(h + 20, e->size);
+        le32(h + 24, e->size);
+        le16(h + 28, (uint16_t)strlen(e->name));
+        le32(h + 38, (uint32_t)0100644 << 16);
+        le32(h + 42, e->offset);
+        zip_write(z, h, sizeof h);
+        zip_write(z, e->name, strlen(e->name));
+    }
+    unsigned char end[22];
+    memset(end, 0, sizeof end);
+    le32(end, 0x06054b50);
+    le16(end + 8, (uint16_t)z->count);
+    le16(end + 10, (uint16_t)z->count);
+    le32(end + 12, z->pos - start);
+    le32(end + 16, start);
+    zip_write(z, end, sizeof end);
+}
+
+/* A file as an entry, as long as it was when opened (as copy_log does); left out when
+ * it is gone or no plain file */
+static void zip_file(struct zip *z, const char *from, const char *name)
+{
+    char buf[16384];
+    struct stat st;
+    int in = open_log(from, &st);
+    if (in < 0)
+        return;
+    struct zip_entry *e = zip_begin(z, name, st.st_mtime);
+    unsigned long long left = e ? (unsigned long long)st.st_size : 0;
+    while (left && !z->failed) {
+        ssize_t n = read(in, buf, left < sizeof buf ? (size_t)left : sizeof buf);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        zip_data(z, e, buf, (size_t)n);
+        left -= (unsigned long long)n;
+    }
+    close(in);
+    if (e)
+        zip_end(z, e);
+}
+
+/* info.txt and system/ go into a folder in /tmp first (small), then into the archive */
+static void zip_folder(struct zip *z, const char *dir, const char *prefix)
+{
+    struct dirent **names;
+    int n = scandir(dir, &names, NULL, by_name);
+    for (int i = 0; i < n; i++) {
+        char from[640], name[256];
+        struct stat st;
+        snprintf(from, sizeof from, "%s/%s", dir, names[i]->d_name);
+        snprintf(name, sizeof name, "%s%s", prefix, names[i]->d_name);
+        if (names[i]->d_name[0] != '.' && lstat(from, &st) == 0) {
+            if (S_ISDIR(st.st_mode)) {
+                strcat(name, "/");
+                zip_folder(z, from, name);
+            } else {
+                zip_file(z, from, name);
+            }
+            unlink(from);
+        }
+        free(names[i]);
+    }
+    if (n >= 0)
+        free(names);
+    rmdir(dir);
+}
+
+int logcopy_zip(int fd, const char *version, const char *head)
+{
+    if (pthread_mutex_trylock(&zip_lock) != 0)
+        return -2;
+    struct zip *z = calloc(1, sizeof *z);
+    struct logfile *logs = malloc(MAX_LOGS * sizeof *logs);
+    char dir[320] = "", when[32], prefix[48];
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &tm);
+    strftime(prefix, sizeof prefix, "nac-logs_%Y-%m-%d_%H-%M-%S/", &tm);
+    snprintf(dir, sizeof dir, "%s/tmp/nac-logzip.%d.%lld", fs_root, (int)getpid(), (long long)now);
+    if (!z || !logs || mkdir(dir, 0700) != 0) {
+        free(z);
+        free(logs);
+        pthread_mutex_unlock(&zip_lock);
+        return -1;
+    }
+    for_zip = 1;
+    snprintf(app_version, sizeof app_version, "%s", version);
+    char sub[400];
+    snprintf(sub, sizeof sub, "%s/system", dir);
+    mkdir(sub, 0700);
+    write_info(dir, when);
+    write_system(dir);
+
+    z->fd = fd;
+    zip_write(z, head, strlen(head));
+    z->pos = 0;                     /* offsets count from the archive's start, after the HTTP head */
+    zip_folder(z, dir, prefix);
+    dltlog_hold();
+    int count = find_logs(logs);
+    for (int i = 0; i < count && !z->failed; i++) {
+        char name[256];
+        snprintf(name, sizeof name, "%s%s", prefix, logs[i].to);
+        zip_file(z, logs[i].from, name);
+    }
+    dltlog_release();
+    zip_finish(z);
+    int result = z->failed ? -1 : 0;
+    fprintf(stderr, "logs: download %s (%d files, %u bytes)\n", result ? "cut off" : "sent", z->count, z->pos);
+    for_zip = 0;
+    free(logs);
+    free(z);
+    pthread_mutex_unlock(&zip_lock);
+    return result;
 }
 
 static int find_drive(const char *id, struct drive *out)

@@ -19,6 +19,14 @@ If Android asks whether to stay connected to a network without internet,
 answer **Stay connected**. Otherwise the phone may try the page over mobile
 data and not find it.
 
+## Downloading the logs
+
+On the phone, **Logs** has a **Download logs** button above "Copy logs to USB".
+It saves one ZIP file, `nac-logs_<date>_<time>.zip`, with the same files as a
+copy to a USB drive (see "Copying the logs to a USB drive" in the
+[USB guide](USB_UPDATES.md)). It isn't compressed, so it can take a while over
+Wi-Fi. Most logs are lost when the NAC restarts, so download them before that.
+
 ## What you see
 
 - **The NAC page.** The bridge forwards the phone to `http://<NAC>:18303/`,

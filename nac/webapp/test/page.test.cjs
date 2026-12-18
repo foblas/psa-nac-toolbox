@@ -130,6 +130,28 @@ async function openLogs(drives) {
     return t;
 }
 
+test('On a phone the Logs view also offers the download; on the NAC it does not', async () => {
+    const t = await openLogs([KINGSTON]);
+    assert.equal(t.$('[data-testid="np-download"]'), null);
+    t.w.close();
+    const phone = open(DATA(), {logsUrl: 'http://192.168.100.29:18303/logs.zip'});
+    await go(phone, '#log');
+    await until(() => phone.$('[data-testid="np-download"]'), 'the download on a phone');
+    assert.deepEqual(phone.$$('button').map(e => e.textContent).filter(text => /logs/.test(text)),
+        ['Download logs', 'Copy logs to USB']);
+    phone.w.close();
+});
+
+test('The download address follows the phone launcher\'s endpoint', () => {
+    const w = new JSDOM('', {runScripts: 'outside-only'}).window;
+    w.NacPageManual = true;
+    w.eval(page);
+    assert.equal(w.NacPage.logsUrl('ws://192.168.100.29:18303/'), 'http://192.168.100.29:18303/logs.zip');
+    assert.equal(w.NacPage.logsUrl('ws://10.0.0.2:18303'), 'http://10.0.0.2:18303/logs.zip');
+    assert.equal(w.NacPage.logsUrl(undefined), null);
+    w.close();
+});
+
 test('Copies the logs to the only drive at once, and shows how it goes', async () => {
     const t = await openLogs([KINGSTON]);
     t.button().click();

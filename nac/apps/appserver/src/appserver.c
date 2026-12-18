@@ -72,7 +72,8 @@
  * share/appserver/nac-page.html, which loads the NAC settings page over WebSocket
  * from the same address (?nacpage=1) and the page talks to ?api=1 there. Nothing
  * else is served on that port, and WebSockets only with the Origin
- * http://<the Host header>. All of it only while PHONE=1 in etc/appserver.conf
+ * http://<the Host header>, and GET /logs.zip, the logs a copy to USB would have
+ * (logcopy.h). All of it only while PHONE=1 in etc/appserver.conf
  * (App service's switch on the page, read for every connection); otherwise / is
  * a short page that says how to switch it on. The bridge's http://<bridge>/nac
  * sends phones here: it knows the NAC's address from this service's connections,
@@ -1267,6 +1268,24 @@ static void http_reply(int fd, const char *status, const char *type, const char 
         send_all(fd, body, len);
 }
 
+/* GET /logs.zip: the logs as a USB copy has them, streamed (no length: the end of the
+ * connection ends it). A slow phone gets SO_SNDTIMEO per write, not for the whole. */
+static void serve_logs_zip(struct conn *c)
+{
+    char head[320], stamp[32];
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(stamp, sizeof stamp, "%Y-%m-%d_%H-%M-%S", &tm);
+    snprintf(head, sizeof head,
+             "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\n"
+             "Content-Disposition: attachment; filename=\"nac-logs_%s.zip\"\r\n"
+             "Cache-Control: no-store\r\nConnection: close\r\n\r\n", stamp);
+    set_timeout(c->fd, SO_SNDTIMEO, 30000);
+    if (logcopy_zip(c->fd, VERSION, head) == -2)
+        http_error(c->fd, "503 Service Unavailable", "nac-appserver: another log download is running\n");
+}
+
 /* A plain GET on the -W listener: / is the launcher, which loads the page from here. */
 static void serve_phone_http(struct conn *c, const char *target)
 {
@@ -1277,12 +1296,16 @@ static void serve_phone_http(struct conn *c, const char *target)
         "<p>Phone access to the NAC page is off.</p>"
         "<p>To switch it on, open the NAC page on the NAC's screen (the NAC button in the bridge app), "
         "select App service and switch on the phone access.</p></body></html>";
-    if (strcmp(target, "/") != 0) {
+    if (strcmp(target, "/") != 0 && strcmp(target, "/logs.zip") != 0) {
         http_error(c->fd, "404 Not Found", "nac-appserver: not found\n");
         return;
     }
     if (!phone_allowed()) {
         http_reply(c->fd, "403 Forbidden", "text/html; charset=utf-8", off, sizeof off - 1);
+        return;
+    }
+    if (strcmp(target, "/logs.zip") == 0) {
+        serve_logs_zip(c);
         return;
     }
     char path[512];

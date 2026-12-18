@@ -64,14 +64,23 @@ function close() {
     }
 }
 
+// On a phone (the launcher set NAC_ENDPOINT, ws://<NAC>:18303/), nac-appserver also serves the
+// logs as one download there: GET /logs.zip. On the NAC there is nowhere to put a download.
+export function logsUrl(endpoint) {
+    return typeof endpoint === 'string' && endpoint.indexOf('ws://') === 0 ?
+        'http://' + endpoint.slice(5).replace(/\/?$/, '/') + 'logs.zip' : null;
+}
+
 // Renders the page into container (default: the body); returns the cleanup. options:
-// {endpoint, WebSocket, onClose} for tests.
+// {endpoint, WebSocket, onClose, logsUrl} for tests.
 export function start(container, options) {
     const settings = options || {};
     const target = container || document.body;
     const bridge = createSocketBridge(settings.endpoint || ENDPOINT, {WebSocket: settings.WebSocket});
-    render(<Themed><div className="app-shell"><App bridge={bridge} onClose={settings.onClose || close} /></div></Themed>,
-        target);
+    const download = 'logsUrl' in settings ? settings.logsUrl :
+        logsUrl(typeof window !== 'undefined' && window.NAC_ENDPOINT);
+    render(<Themed><div className="app-shell"><App bridge={bridge} onClose={settings.onClose || close}
+        logsUrl={download} /></div></Themed>, target);
     return () => render(null, target);
 }
 

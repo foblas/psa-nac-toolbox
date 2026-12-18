@@ -41,7 +41,7 @@ function Notice({title, children}) {
 }
 
 // View keys are local to the toolbox. Only Back at its root closes the bridge page.
-export default function App({bridge, onClose}) {
+export default function App({bridge, onClose, logsUrl}) {
     const [loaded, setLoaded] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
@@ -250,7 +250,7 @@ export default function App({bridge, onClose}) {
     } else if (key === '#settings') {
         body = <Settings apps={apps} showStatus={showStatus} toggle={() => setShowStatus(v => !v)} open={installed} />;
     } else if (key === '#log') {
-        body = <Logs bridge={bridge} log={loaded.log} logging={(values.aanav || {}).LOG}
+        body = <Logs bridge={bridge} log={loaded.log} logsUrl={logsUrl} logging={(values.aanav || {}).LOG}
             choices={drives} setChoices={setDrives} />;
     } else if (update) {
         body = <div>
