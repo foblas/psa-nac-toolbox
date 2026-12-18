@@ -581,6 +581,32 @@ test('Without a parent, Back posts nothing and reloads; in an iframe it posts na
     dom.window.close();
 });
 
+test('Android Auto and Advanced preview just the installed component and follow display edits', async () => {
+    for (const [app, main, advanced] of [['aawifi', 'WIRELESS', 'RESCUE'], ['aafs', 'FULLSCREEN', 'HIDE_COLUMNS']]) {
+        const data = DATA();
+        data.apps.push({app, version: '4', settings: [main, advanced].map(key =>
+            ({key, label: key, type: 'bool', default: true, value: true}))});
+        const t = open(data);
+        try {
+            await go(t, '#android');
+            assert.equal(!!t.$('.np-map'), app === 'aafs');
+            assert.ok(t.row(main));
+            await go(t, '#android-advanced');
+            assert.equal(!!t.$('.np-map'), app === 'aafs');
+            assert.ok(t.row(advanced));
+            if (app === 'aafs') {
+                const paths = t.$$('.np-map path').length;
+                t.row(advanced).querySelector('button').click();
+                await tick();
+                assert.equal(t.$$('.np-map path').length, paths + 1);
+            }
+        } finally {
+            t.stop();
+            t.w.close();
+        }
+    }
+});
+
 test('Platform edits survive Back and partial failures. Retry sends only unacknowledged writes', async () => {
     const data = DATA();
     for (const [app, key] of [['aawifi', 'WIRELESS'], ['aafs', 'FULLSCREEN']]) {

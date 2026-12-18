@@ -55,7 +55,7 @@ async function check(browser, width, height) {
     const seen = new Set();
     async function scan(name) {
         if (process.env.NAC_SHOTS) {
-            await page.screenshot({path: path.join(process.env.NAC_SHOTS, height + '-' + name + '.png')});
+            await page.screenshot({path: path.join(process.env.NAC_SHOTS, height + '-' + name.replace(/^#/, '') + '.png')});
         }
         const result = await page.evaluate(() => {
             const issues = [], found = [], limit = Math.min(innerHeight, innerWidth === 800 ? 363 : 620);
@@ -212,6 +212,28 @@ async function checkRemote(browser, width, height) {
             '.st-bar,.st-title,.st-sub,.np-log,.st-main .sc-body,.np-transfer,.st-ctl,.np-confirm,button')).filter(el =>
             el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.className)), []);
     }
+    await page.click('[data-key="#android"]');
+    await checkWidth();
+    assert.equal(await page.locator('.np-compact').isVisible(), width <= 760);
+    if (process.env.NAC_SHOTS) {
+        await page.screenshot({path: path.join(process.env.NAC_SHOTS, width + '-android.png')});
+    }
+    await page.click('#np-aafs-FULLSCREEN');
+    await page.click('[data-key="#android-advanced"]');
+    await checkWidth();
+    assert.equal(await page.locator('.np-advanced .st-row').count(), 5);
+    if (process.env.NAC_SHOTS) {
+        await page.screenshot({path: path.join(process.env.NAC_SHOTS, width + '-advanced.png')});
+    }
+    await page.click('[data-path="IDLE"] button:last-child');
+    assert.equal(await page.inputValue('#np-aawifi-IDLE'), '130');
+    await page.click('#np-aafs-HIDE_COLUMNS');
+    await page.click('.st-back');
+    await page.click('.st-acts .st-primary');
+    await page.waitForSelector('.st-refresh');
+    assert.deepEqual(await page.evaluate(() => server.requests.filter(r => r.method === 'POST')
+        .map(r => r.data.key).sort()), ['FULLSCREEN', 'HIDE_COLUMNS', 'IDLE']);
+    await page.click('.st-back');
     await page.click('[data-key="appserver"]');
     await checkWidth();
     assert.equal(await page.locator('.np-compact').isVisible(), width <= 760);
@@ -264,7 +286,7 @@ async function checkRemote(browser, width, height) {
     await page.waitForSelector('[data-testid="np-copy"]');
     assert.equal(await page.evaluate(() => server.copy.drive), 'b');
     await page.close();
-    console.log(width + ' x ' + height + ' remote service, updates and logs passed');
+    console.log(width + ' x ' + height + ' remote Android Auto, service, updates and logs passed');
 }
 
 (async () => {

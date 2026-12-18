@@ -69,14 +69,32 @@ function ZoneDrawing({zone, vertical, title, precise}) {
 function Display({full}) {
     return <svg viewBox="0 0 340 142" className="np-map" aria-hidden="true">
         <rect x="1" y="1" width="338" height="140" rx="8" fill="#060b11" stroke="#8297a9" stroke-width="2"/>
-        <rect x="7" y="7" width="326" height="128" fill="#20354a"/>
+        <rect x="7" y="7" width="326" height="128" fill="#20364a"/>
         <path d="M7 49L90 7H7M199 135L294 7H333V135" fill="#204340"/>
         <path d="M10 123L99 9M9 60L331 90M51 133L176 9M249 133L306 9M90 133L213 9M9 10L230 122M180 11L326 59"
             stroke="#506170" stroke-width="5" fill="none"/>
         <path d="M40 132L115 65L213 65L270 10" fill="none" className="np-accent" stroke-width="9"/>
         <path d="M171 50l24 15-24 15 5-15Z" fill="#fff" stroke="#0d2236" stroke-width="2"/>
-        {!full && <path fill="#09121c" d="M7 7h54v128H7ZM279 7h54v128h-54Z"/>}
+        {!full && <path fill="#060b11" d="M7 7h54v128H7ZM279 7h54v128h-54Z"/>}
     </svg>;
+}
+
+export function PlatformSummary({item, values, compact}) {
+    const display = values[item.platform.display];
+    const hasDisplay = display && typeof display.FULLSCREEN === 'boolean';
+    const advanced = item.key !== item.platform.key;
+    const managed = item.apps.length > 1 && item.apps.every(app => app.version === 'manager' && app.running === null);
+    return <div className={compact ? 'np-compact np-platform-summary' : 'np-visual np-platform-summary'}><div>
+        {hasDisplay ? <Display full={display.FULLSCREEN && display.HIDE_COLUMNS !== false}/> : <Icon name={item.icon}/>}
+        <div className="np-caption">{summary(item, values)}</div>
+        {managed ? <div className="np-head">Both apps installed by NAC Manager</div> :
+            item.apps.map(app => <div key={app.app} className="np-head">
+            {app.app === item.platform.wireless ? 'Wireless' : 'Display'} · {versionText(app.version)}
+            {app.running === true ? ' · running' : app.running === false ? ' · not running' : ''}
+        </div>)}
+        {advanced && item.apps.some(app => app.apply === 'restart') &&
+            <div className="np-zone-text">Applying changes may interrupt Android Auto.</div>}
+    </div></div>;
 }
 
 export function ServiceSummary({app, compact}) {
@@ -91,6 +109,7 @@ export function ServiceSummary({app, compact}) {
 }
 
 export function Preview({item, values, update, remote}) {
+    if (item.platform) { return <PlatformSummary item={item} values={values}/>; }
     if (item.key === 'appserver') { return <ServiceSummary app={item.apps[0]}/>; }
     if (item.key === '#log') {
         return <div className="np-visual"><div><Icon name="logs"/>
@@ -100,7 +119,6 @@ export function Preview({item, values, update, remote}) {
     }
     const swipe = values.topswipe || {};
     const zone = item.icon === 'topswipe' && zoneOf('topswipe', swipe);
-    const display = item.platform && values[item.platform.display];
     if (zone) {
         return <div className="np-visual"><div>
             <ZoneDrawing zone={zone} vertical={swipe.AXIS === 'y'} title={areaName(item.apps[0].settings, swipe)}
@@ -114,8 +132,7 @@ export function Preview({item, values, update, remote}) {
         </div></div>;
     }
     return <div className="np-visual"><div>
-        {display && typeof display.FULLSCREEN === 'boolean' ?
-            <Display full={display.FULLSCREEN} /> : <Icon name={item.icon} />}
+        <Icon name={item.icon} />
         {item.apps.map(app => <div key={app.app} className="np-info">
             <strong>{app.title}</strong>
             <div className="np-head">{versionText(app.version)}

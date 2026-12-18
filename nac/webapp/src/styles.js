@@ -128,6 +128,14 @@ const toolbox = `
 .np .np-elm .st-txt{padding-left:0;}
 .np .np-elm .st-ctl{word-break:normal;}
 .np .np-visual .np-caption+.np-head{margin:8px 0 0;}
+.np .np-platform-summary .np-caption{font-size:18px;margin:12px 0 8px;}
+.np .np-platform-summary .np-head{font-size:14px;line-height:19px;margin:4px 0;}
+.np .np-advanced .st-lbl{font-weight:bold;}
+.np .np-platform .st-item{background:transparent;border:0;border-top:1px solid #304658;
+    border-radius:0;padding-left:6px;margin:0;}
+.np .np-platform .st-item:active{background:#24435f;}
+.np .np-platform .st-nav{margin:0;}
+.np .np-platform .st-changed .st-txt{padding-left:12px;}
 .np .np-install-warning{display:block;color:#eef3f7;margin-top:6px;font-weight:normal;}
 .np .np-confirm button{min-width:0;width:48%;max-width:216px;margin:0;}
 .np .np-confirm button+button{margin-left:4%;}
@@ -137,6 +145,9 @@ const toolbox = `
   .np .np-elm h2{margin:24px 0 14px;line-height:30px;}
   .np .np-elm h2 span,.np .np-visual .np-caption+.np-head{font-size:19px;line-height:26px;}
   .np .np-elm .st-row{height:84px;}
+  .np .np-platform-summary .np-caption{font-size:25px;margin:20px 0 12px;}
+  .np .np-platform-summary .np-head{font-size:18px;line-height:24px;}
+  .np .np-platform .st-ititle{font-size:22px;}
   .np .np-transfers{font-size:19px;line-height:1.4;}
   .np .np-transfers h2{font-size:23px;margin-bottom:8px;}
   .np .np-transfer,.np .np-recording,.np .np-downgrade{padding:12px 0 22px;margin-bottom:20px;}
@@ -171,6 +182,21 @@ const toolbox = `
   .np-remote .np-elm h2{margin-top:20px;}
   .np-remote .np-elm .st-row{height:58px;}
   .np-remote .np-compact .np-icon{float:left;width:44px;height:44px;margin-right:12px;}
+  .np-remote .np-platform-summary .np-map{display:block;width:100%;height:100px;margin:0 auto 10px;}
+  .np-remote .np-platform-summary .np-caption{margin-bottom:6px;}
+  .np-remote .np-advanced .np-compact .np-map{display:none;}
+  .np-remote .np-platform .st-txt{padding:14px 8px 14px 6px;}
+  .np-remote .np-platform .st-ctl{padding-right:0;}
+  .np-remote .np-platform .st-tip{font-size:14px;line-height:19px;margin-top:5px;}
+  .np-remote .np-platform .st-lbl{font-size:17px;}
+  .np-remote .np-platform .st-step input{font-size:18px;}
+}
+@media screen and (max-width:560px){
+  .np-remote .np-platform .st-stack{height:auto;}
+  .np-remote .np-platform .st-stack .st-ctl{padding:0 6px 14px;}
+  .np-remote .np-platform .st-step{display:block;}
+  .np-remote .np-platform .st-step button{width:24%;}
+  .np-remote .np-platform .st-step input{width:46%;margin:0 3%;}
 }
 @media screen and (max-width:599px){
   .np-remote .np-elm .st-row,.np-remote .np-elm .st-txt,.np-remote .np-elm .st-ctl{

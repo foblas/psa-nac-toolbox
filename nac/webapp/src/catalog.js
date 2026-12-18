@@ -21,7 +21,9 @@ function split(parent, key, title, select) {
     const rows = parent.rows.filter(row => select(row.setting.key));
     if (!rows.length) { return; }
     parent.rows = parent.rows.filter(row => !select(row.setting.key));
-    parent.links.push(page(key, title, parent.icon, parent.apps, rows));
+    const child = page(key, title, parent.icon, parent.apps, rows);
+    if (parent.platform) { child.platform = parent.platform; }
+    parent.links.push(child);
 }
 
 export function catalog(apps) {

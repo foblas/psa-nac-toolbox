@@ -4,10 +4,20 @@ import {readSettings, appSummary, versionText, stepOf, limits, parseInt10, range
     changes, put, putIn} from './model';
 import Logs from './Logs';
 import {catalog, summary} from './catalog';
-import {Settings, Home, Icon, Preview, ServiceSummary} from './Toolbox';
+import {Settings, Home, Icon, Preview, ServiceSummary, PlatformSummary} from './Toolbox';
 import {SwipeDetails, UsbDetails, ServiceDetails} from './ToolboxDetails';
 import {updateInfo} from './toolboxModel';
 import PhoneUpdate from './PhoneUpdate';
+
+const androidSettings = {
+    'aawifi/WIRELESS': ['Wireless Android Auto', 'Restarts Bluetooth'],
+    'aafs/FULLSCREEN': ['Full screen', 'Restarts Bluetooth'],
+    'aawifi/CLIENT_OFF': ['Pause NAC Wi-Fi', 'Disconnect from other Wi-Fi networks during a wireless session.'],
+    'aawifi/IDLE': ['Hotspot timeout (seconds)', 'Turn off the hotspot when no phone or session is connected.'],
+    'aawifi/RESCUE': ['Automatic recovery', 'Restart Bluetooth or reset Wi-Fi if stuck, even with wireless off. Never during calls or sessions.'],
+    'aawifi/STUCK': ['Connection timeout (seconds)', 'How long to wait for a phone to start Android Auto before treating it as stuck.'],
+    'aafs/HIDE_COLUMNS': ['Hide side columns', 'Hide the NAC side panels while Android Auto is in full screen.']
+};
 
 // One setting's control. Module-level, so the int input keeps its focus across renders.
 // onStep(direction) and onFlip() work from the latest value, not this render's (App).
@@ -15,25 +25,29 @@ function SettingRow({app, setting, value, text, lo, hi, state, changed, onSet, o
     const id = 'np-' + app + '-' + setting.key;
     // The save's outcome, then the range (an error alone, so it stands out)
     const range = rangeText(setting, lo, hi);
-    const bluetooth = (app === 'aawifi' && setting.key === 'WIRELESS') ||
-        (app === 'aafs' && setting.key === 'FULLSCREEN');
-    const label = bluetooth ? (app === 'aawifi' ? 'Wireless Android Auto' : 'Full screen') :
+    const android = androidSettings[app + '/' + setting.key];
+    const label = android ? android[0] :
         setting.key === 'ENABLED' && app === 'topswipe' ? 'Swipe to change volume' :
         setting.key === 'ENABLED' && app === 'aanav' ? 'Android Auto turns' : setting.label;
     const tip = !state || !state.text ? range : state.bad ? state.text : state.text + ' · ' + range;
     let control;
     if (setting.type === 'bool') {
         control = <span><span className="np-toggle">{value ? 'On' : 'Off'}</span>
-            <Switch on={value} label={setting.label} id={id} onToggle={onFlip} /></span>;
+            <Switch on={value} label={android ? label : setting.label} id={id} onToggle={onFlip} /></span>;
     } else if (setting.type === 'enum') {
         control = <Choice label={setting.label} value={value} onPick={onSet}
             onOpen={onPick} choices={setting.choices.map(c => ({value: c, label: c}))} />;
     } else {
-        control = <Stepper id={id} label={setting.label} text={text} numeric
+        control = <Stepper id={id} label={android ? label : setting.label} text={text} numeric
             down={typeof value === 'number' && value > lo} up={typeof value === 'number' && value < hi}
             onStep={onStep} onInput={onText} />;
     }
-    return <Row path={setting.key} label={label} tip={bluetooth ? 'Restarts Bluetooth · ' + tip : tip} bad={!!(state && state.bad)}
+    const help = android && android[1];
+    const hint = !help ? tip : setting.type === 'int' ? <span>{help}<br/>{tip}</span> :
+        help + (setting.key === 'WIRELESS' || setting.key === 'FULLSCREEN' ? ' · ' : ' ') + tip;
+    return <Row path={setting.key} label={label} tip={hint}
+        bad={!!(state && state.bad)}
+        stack={!!android && setting.type === 'int'}
         changed={changed} onTap={setting.type === 'bool' ? onFlip : null}>{control}</Row>;
 }
 
@@ -221,14 +235,17 @@ export default function App({bridge, onClose, phone, http}) {
     const title = leave ? 'Unsaved changes' : open ? open.setting.label : current ? current.title : 'NAC Toolbox';
     const update = (key === 'usbupdate' || key === '#result') && updateInfo(loaded.log);
     const logs = key === '#log';
+    const platform = current && current.platform;
+    const advanced = platform && key !== platform.key;
     const service = key === 'appserver' && rows.length && !current.apps[0].problem;
     const side = current && (logs || (current.apps && current.apps.length)) && !leave && !open && !busy ?
         <Preview item={current} values={values} update={update} remote={!!phone} /> : null;
     const context = logs ? (drives ? 'Choose a drive' : 'Export and history') :
         service ? (rows.some(row => row.setting.key === 'PHONE') ? 'Remote access' : 'Service details') :
         update ? 'Updater ' + versionText(current.apps[0].version) :
+        advanced ? platform.title : platform ? 'App settings' :
         current && current.apps && current.apps.length ?
-        (current.platform ? summary(current, values) : current.title === current.apps[0].title ?
+        (current.title === current.apps[0].title ?
             appSummary(current.apps[0]) : current.apps[0].title) : plural(apps.length, 'app');
     const status = progress || (loading ? 'Reading the settings...' : error ||
         (invalid.length ? 'Check the highlighted value before applying' : pending.length ?
@@ -287,8 +304,10 @@ export default function App({bridge, onClose, phone, http}) {
             summary: key === '#more' || item.key === '#log' ? summary(item, values) : item.rows.some(row => invalid.indexOf(idOf(row)) >= 0) ?
                 'Check the highlighted value' : plural(item.rows.length, 'setting')
         }));
-        const primary = current.platform || key === 'aanav' || key === 'topswipe';
-        body = <div className={primary ? 'np-primary' : ''}>
+        const primary = key === 'aanav' || key === 'topswipe';
+        body = <div className={platform ? (advanced ? 'np-platform np-advanced' : 'np-platform np-primary') :
+            primary ? 'np-primary' : ''}>
+            {platform && phone && <PlatformSummary item={current} values={values} compact/>}
             {current.apps.map(app => app.problem ?
                 <Notice key={app.app} title="The settings description can't be read">{app.problem}</Notice> :
                 !app.settings || !app.settings.length ? <div key={app.app} className="np-empty">
@@ -301,7 +320,7 @@ export default function App({bridge, onClose, phone, http}) {
         <Button primary disabled={!!invalid.length} onClick={apply}>Apply</Button> :
         <span><RefreshButton onClick={load} /><Button onClick={() => current ? go([]) : enter('#settings')}>
             <Icon name={current ? 'home' : 'settings'} />{current ? 'Home' : 'Settings'}</Button></span>;
-    return <Frame wide={!!side} mods={logs || update || service ? 'np np-responsive' : 'np'} label="NAC apps and settings" title={title} status={status}
+    return <Frame wide={!!side} mods={logs || update || service || platform ? 'np np-responsive' : 'np'} label="NAC apps and settings" title={title} status={status}
         kind={error || invalid.length ? 'error' : ''} statusId="np-status" onBack={back} backDisabled={!!progress}
         nav={side} resetKey={key + '|' + picker + '|' + !!leave + '|' + !!drives} actions={actions}>{body}</Frame>;
 }
