@@ -11,6 +11,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, Checkbox, Input, Label, RichLog, Select, Static
 from textual import work
 
+from nac_manager import REPO_URL
 from nac_manager.tui.worker_errors import WorkerErrorMixin
 from nac_manager.app import NACManager
 from nac_manager.settings import (
@@ -25,6 +26,7 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
     DEFAULT_CSS = """
     #ssh-port-input { width: 12; }
     .conn-label { width: 8; }
+    #project-link { color: $text-muted; margin-bottom: 1; }
     """
 
     def __init__(self, manager: NACManager) -> None:
@@ -32,6 +34,7 @@ class DashboardScreen(WorkerErrorMixin, VerticalScroll):
         self.manager = manager
 
     def compose(self) -> ComposeResult:
+        yield Static(f"Project page: [link=\"{REPO_URL}\"]{REPO_URL}[/link]", id="project-link")
         yield Static("Connection", classes="section-title")
         ports = list_serial_ports()
         options = [(f"{p['device']} — {p['description']}", p["device"]) for p in ports] or [("No ports found", "")]

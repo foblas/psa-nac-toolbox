@@ -496,6 +496,21 @@ test('Speed limits shows the limit on a sign, its toggles and the status with on
     t.w.close();
 });
 
+test('Settings ends with About: the project page as text and a QR code beside it', async () => {
+    const t = open(DATA());
+    await until(() => t.$('.np-tiles'), 'the home screen');
+    await go(t, 'action', '#about');
+    assert.equal(t.$('.st-title').textContent, 'About');
+    assert.equal(t.$('[data-testid="np-repo-link"]').tagName, 'SPAN');    // no link on the NAC
+    assert.equal(t.$('[data-testid="np-repo-link"]').textContent, 'github.com/morcibacsi/psa-nac-toolbox');
+    assert.match(t.$('.st-side [data-testid="np-qr"]').getAttribute('aria-label'), /github\.com\/morcibacsi\/psa-nac-toolbox$/);
+    assert.match(t.$('.st-side [data-testid="np-qr"] path').getAttribute('d'), /^M0 0h7v1h-7z/);   // a finder pattern
+    await go(t, 'back');
+    assert.ok(t.$('[data-key="#about"]'));
+    t.stop();
+    t.w.close();
+});
+
 test('A refused save is shown on its row', async () => {
     const t = open(DATA());
     await go(t, 'topswipe');

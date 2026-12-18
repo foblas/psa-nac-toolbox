@@ -5,7 +5,7 @@ import {readSettings, appSummary, versionText, stepOf, limits, parseInt10, range
 import Logs from './Logs';
 import {catalog, summary} from './catalog';
 import {Settings, Home, Icon, Preview, ServiceSummary, PlatformSummary, NavigationSummary, SwipeSummary,
-    SpeedSummary, SpeedStatus} from './Toolbox';
+    SpeedSummary, SpeedStatus, About} from './Toolbox';
 import {SwipeDetails, UsbDetails, ServiceDetails, GuidanceDetails} from './ToolboxDetails';
 import {updateInfo} from './toolboxModel';
 import PhoneUpdate from './PhoneUpdate';
@@ -99,7 +99,8 @@ export default function App({bridge, onClose, phone, http}) {
 
     const apps = loaded ? loaded.apps : [];
     const tiles = catalog(apps);
-    const settings = {key: '#settings', title: 'Settings', links: tiles};
+    const settings = {key: '#settings', title: 'Settings',
+        links: tiles.concat({key: '#about', title: 'About', icon: 'about', apps: [], rows: [], links: []})};
     let current = null;
     let links = tiles.concat(settings);
     const valid = [];
@@ -257,15 +258,17 @@ export default function App({bridge, onClose, phone, http}) {
         phone && key === '#gesture' ? 'Gestures' : current ? current.title : 'NAC Toolbox';
     const update = (key === 'usbupdate' || key === '#result') && updateInfo(loaded.log);
     const logs = key === '#log';
+    const about = key === '#about';
     const platform = current && current.platform;
     const swipe = current && current.icon === 'topswipe';
     const navigation = key === 'aanav' || key === '#guidance';
     const advanced = key === '#guidance' || (platform && key !== platform.key);
     const service = key === 'appserver' && rows.length && !current.apps[0].problem;
     const speed = key === 'speedlimit' && rows.length && !current.apps[0].problem;
-    const side = current && (logs || (current.apps && current.apps.length)) && !leave && !open && !busy ?
+    const side = current && (logs || about || (current.apps && current.apps.length)) && !leave && !open && !busy ?
         <Preview item={current} values={values} update={update} remote={!!phone} /> : null;
     const context = logs ? (drives ? 'Choose a drive' : 'Export and history') :
+        about ? 'Project page' :
         service ? (rows.some(row => row.setting.key === 'PHONE') ? 'Remote access' : 'Service details') :
         update ? 'Updater ' + versionText(current.apps[0].version) :
         speed ? (phone ? 'OpenStreetMap' : 'Changes are used at once') :
@@ -299,7 +302,10 @@ export default function App({bridge, onClose, phone, http}) {
     } else if (!current) {
         body = <Home items={tiles} values={values} showStatus={showStatus} open={enter} log={loaded.log} phone={phone} />;
     } else if (key === '#settings') {
-        body = <Settings apps={apps} showStatus={showStatus} toggle={() => setShowStatus(v => !v)} open={installed} />;
+        body = <Settings apps={apps} showStatus={showStatus} toggle={() => setShowStatus(v => !v)} open={installed}
+            about={() => enter('#about')} />;
+    } else if (about) {
+        body = <About phone={!!phone}/>;
     } else if (key === '#log') {
         body = <Logs bridge={bridge} log={loaded.log} logsUrl={phone && phone + 'logs.zip'} logging={(values.aanav || {}).LOG}
             choices={drives} setChoices={setDrives} />;
@@ -357,7 +363,7 @@ export default function App({bridge, onClose, phone, http}) {
         <Button primary disabled={!!invalid.length} onClick={apply}>Apply</Button> :
         <span><RefreshButton onClick={load} /><Button onClick={() => current ? go([]) : enter('#settings')}>
             <Icon name={current ? 'home' : 'settings'} />{current ? 'Home' : 'Settings'}</Button></span>;
-    const responsive = logs || update || service || platform || navigation || swipe || speed;
+    const responsive = logs || update || service || platform || navigation || swipe || speed || about;
     return <Frame wide={!!side} mods={responsive ? 'np np-responsive' : 'np'} label="NAC apps and settings" title={title} status={status}
         kind={error || invalid.length ? 'error' : ''} statusId="np-status" onBack={back} backDisabled={!!progress}
         nav={side} resetKey={key + '|' + picker + '|' + !!leave + '|' + !!drives} actions={actions}>{body}</Frame>;

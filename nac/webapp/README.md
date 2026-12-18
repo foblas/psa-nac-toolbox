@@ -55,6 +55,11 @@ recent visible USB attempt from the tail of `update.log` in `settings.json`.
 The updater version and a release named by an attempted archive are distinct.
 Manager package updates are excluded from the USB summary.
 
+Settings ends with About: the project page as text, with its QR code in the
+side panel on the NAC (on a phone the link opens it). `src/repoLink.js` holds
+the link and the code, made by `tools/make_repo_qr.py` (needs `segno`); run it
+with `--check` to see whether the file and the manager's `REPO_URL` still match.
+
 ## Build and test (on the PC)
 
 ```powershell

@@ -2,6 +2,7 @@ import {Nav, Row, Switch} from './shared/ui';
 import {appSummary, versionText, zoneOf} from './model';
 import {summary} from './catalog';
 import {areaName, updateInfo} from './toolboxModel';
+import {repoUrl, repoText, qrSize, qrPath} from './repoLink';
 
 const paths = {
     phone: ['M25 12h26q6 0 6 6v60q0 6-6 6H25q-6 0-6-6V18q0-6 6-6Z', 'M33 20h10M34 76h8M45 31q19 0 29 15M45 43q12 0 18 10M45 55q5 0 8 5'],
@@ -12,6 +13,7 @@ const paths = {
     appserver: ['M12 15h72v27H12ZM12 54h72v27H12Z', 'M24 28h3m12 0h9M24 67h3m12 0h9'],
     logs: ['M20 10h40l16 16v60H20ZM59 12v16h16', 'M34 40h27M34 54h27M34 68h16'],
     more: ['M15 15h26v26H15ZM15 55h26v26H15ZM55 15h26v26H55Z', 'M68 55v26m-13-13h26'],
+    about: ['M48 12a36 36 0 1 1-.1 0Z', 'M48 44v26M48 30v1'],
     settings: ['M10 24h18m16 0h42M10 48h43m16 0h17M10 72h14m16 0h46', 'M28 17h16v14H28ZM53 41h16v14H53ZM24 65h16v14H24Z'],
     home: ['M14 14h26v26H14ZM14 56h26v26H14Z', 'M56 14h26v26H56ZM56 56h26v26H56Z']
 };
@@ -35,7 +37,7 @@ export function Home({items, values, showStatus, open, log, phone}) {
         </button>)}</nav>;
 }
 
-export function Settings({apps, showStatus, toggle, open}) {
+export function Settings({apps, showStatus, toggle, open, about}) {
     return <div>
         <Row label="Home screen status" tip="Show details below tiles until you close the toolbox." onTap={toggle}>
             <Switch label="Home screen status" on={showStatus} onToggle={toggle} />
@@ -43,6 +45,41 @@ export function Settings({apps, showStatus, toggle, open}) {
         <h2 className="np-pick-title">Installed apps</h2>
         <Nav label="Installed apps" items={apps.map(app => ({key: app.app, title: app.title, summary: appSummary(app)}))}
             onOpen={open} />
+        <Nav label="About" items={[{key: '#about', title: 'About', summary: repoText}]} onOpen={about} />
+    </div>;
+}
+
+// The project page's QR code, made by tools/make_repo_qr.py, with a white 4-module quiet zone.
+function RepoQr() {
+    const side = qrSize + 8;
+    return <svg viewBox={'-4 -4 ' + side + ' ' + side} className="np-qr" role="img" aria-label={'QR code of ' + repoUrl}
+        shape-rendering="crispEdges" data-testid="np-qr">
+        <rect x="-4" y="-4" width={side} height={side} fill="#fff"/>
+        <path d={qrPath} fill="#000"/>
+    </svg>;
+}
+
+export function AboutSummary() {
+    return <div className="np-visual"><div>
+        <RepoQr/>
+        <div className="np-caption">Scan with your phone</div>
+        <div className="np-zone-text">{repoText}</div>
+    </div></div>;
+}
+
+// On the NAC the link is text: opening it would take the NAC's browser away from the page.
+export function About({phone}) {
+    return <div className="np-about">
+        <section className="np-facts">
+            <div className="np-fact"><div className="np-fact-label">Project page</div>
+                <div className="np-fact-value">{phone ?
+                    <a href={repoUrl} target="_blank" rel="noopener" data-testid="np-repo-link">{repoText}</a> :
+                    <span data-testid="np-repo-link">{repoText}</span>}</div></div>
+            <div className="np-fact"><div className="np-fact-label">What you find there</div>
+                <div className="np-fact-value">Source code, guides, releases and issue reports</div></div>
+        </section>
+        {!phone && <div className="np-zone-text">Scan the code with your phone to open the page.</div>}
+        {phone && <div className="np-about-qr"><RepoQr/></div>}
     </div>;
 }
 
@@ -184,6 +221,7 @@ export function Preview({item, values, update, remote}) {
     if (item.icon === 'aanav') { return <NavigationSummary item={item} values={values}/>; }
     if (item.platform) { return <PlatformSummary item={item} values={values}/>; }
     if (item.key === 'appserver') { return <ServiceSummary app={item.apps[0]}/>; }
+    if (item.key === '#about') { return <AboutSummary/>; }
     if (item.key === 'speedlimit' && !item.apps[0].problem && item.apps[0].settings && item.apps[0].settings.length) {
         return <SpeedSummary item={item} values={values}/>;
     }

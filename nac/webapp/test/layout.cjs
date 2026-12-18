@@ -183,6 +183,10 @@ async function check(browser, width, height) {
     await back();
     await click('.st-acts button:last-child');
     await all('settings');
+    await go('#about');
+    await all('about');
+    assert.ok(await page.locator('.st-side [data-testid="np-qr"]').isVisible());
+    await back();
     await back();
     await page.evaluate(app => {
         server.data.apps.push(app);
@@ -384,6 +388,15 @@ async function checkRemote(browser, width, height) {
     await page.waitForSelector('.st-refresh');
     assert.deepEqual(await page.evaluate(() => server.requests.filter(r => r.method === 'POST' && r.data.app === 'speedlimit')
         .map(r => [r.data.key, r.data.value])), [['ENABLED', false]]);
+    await page.click('.st-acts button:last-child');
+    await page.click('.st-acts button:last-child');
+    await page.click('[data-key="#about"]');
+    await checkWidth();
+    assert.equal(await page.getAttribute('a[data-testid="np-repo-link"]', 'href'), 'https://github.com/morcibacsi/psa-nac-toolbox');
+    assert.equal(await page.locator('[data-testid="np-qr"]:visible').count(), 1);
+    if (process.env.NAC_SHOTS) {
+        await page.screenshot({path: path.join(process.env.NAC_SHOTS, width + '-about.png')});
+    }
     await page.close();
     console.log(width + ' x ' + height + ' remote Android Auto, navigation, swipe volume, service, updates, logs and speed limits passed');
 }
