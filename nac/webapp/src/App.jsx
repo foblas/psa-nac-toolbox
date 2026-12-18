@@ -220,9 +220,11 @@ export default function App({bridge, onClose, phone, http}) {
 
     const title = leave ? 'Unsaved changes' : open ? open.setting.label : current ? current.title : 'NAC Toolbox';
     const update = (key === 'usbupdate' || key === '#result') && updateInfo(loaded.log);
-    const side = current && current.apps && current.apps.length && !leave && !open && !busy ?
+    const logs = key === '#log';
+    const side = current && (logs || (current.apps && current.apps.length)) && !leave && !open && !busy ?
         <Preview item={current} values={values} update={update} /> : null;
-    const context = update ? 'Updater ' + versionText(current.apps[0].version) :
+    const context = logs ? (drives ? 'Choose a drive' : 'Export and history') :
+        update ? 'Updater ' + versionText(current.apps[0].version) :
         current && current.apps && current.apps.length ?
         (current.platform ? summary(current, values) : current.title === current.apps[0].title ?
             appSummary(current.apps[0]) : current.apps[0].title) : plural(apps.length, 'app');
@@ -248,7 +250,7 @@ export default function App({bridge, onClose, phone, http}) {
         body = <Options choices={s.choices.map(c => ({value: c, label: c}))} value={values[open.app.app][s.key]}
             onPick={choice => { setPicker(null); edit(open, choice); }} />;
     } else if (!current) {
-        body = <Home items={tiles} values={values} showStatus={showStatus} open={enter} log={loaded.log} />;
+        body = <Home items={tiles} values={values} showStatus={showStatus} open={enter} log={loaded.log} phone={phone} />;
     } else if (key === '#settings') {
         body = <Settings apps={apps} showStatus={showStatus} toggle={() => setShowStatus(v => !v)} open={installed} />;
     } else if (key === '#log') {
@@ -287,7 +289,7 @@ export default function App({bridge, onClose, phone, http}) {
         <Button primary disabled={!!invalid.length} onClick={apply}>Apply</Button> :
         <span><RefreshButton onClick={load} /><Button onClick={() => current ? go([]) : enter('#settings')}>
             <Icon name={current ? 'home' : 'settings'} />{current ? 'Home' : 'Settings'}</Button></span>;
-    return <Frame wide={!!side} mods="np" label="NAC apps and settings" title={title} status={status}
+    return <Frame wide={!!side} mods={logs ? 'np np-logs' : 'np'} label="NAC apps and settings" title={title} status={status}
         kind={error || invalid.length ? 'error' : ''} statusId="np-status" onBack={back} backDisabled={!!progress}
         nav={side} resetKey={key + '|' + picker + '|' + !!leave + '|' + !!drives} actions={actions}>{body}</Frame>;
 }

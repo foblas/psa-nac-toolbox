@@ -24,13 +24,14 @@ export function Icon({name}) {
     </svg>;
 }
 
-export function Home({items, values, showStatus, open, log}) {
+export function Home({items, values, showStatus, open, log, phone}) {
     return <nav className="np-tiles" aria-label="Apps">{items.map((item, i) =>
         <button type="button" className="np-tile" key={item.key} data-key={item.key} onClick={() => open(item.key)}
             style={{left: (i % 3) * 33.83 + '%', top: i < 3 ? '0%' : '52%'}}>
             <Icon name={item.icon} /><span className="st-ititle">{item.title}</span>
             {showStatus ? <span className={item.apps.some(app => app.running) ? 'st-isum np-running' : 'st-isum'}>
-                {item.key === 'usbupdate' ? updateInfo(log).title : summary(item, values)}</span> : null}
+                {item.key === 'usbupdate' ? updateInfo(log).title :
+                    item.key === '#log' && phone ? 'Download or copy to USB' : summary(item, values)}</span> : null}
         </button>)}</nav>;
 }
 
@@ -79,6 +80,12 @@ function Display({full}) {
 }
 
 export function Preview({item, values, update}) {
+    if (item.key === '#log') {
+        return <div className="np-visual"><div><Icon name="logs"/>
+            <div className="np-caption">Save before restart</div>
+            <div className="np-zone-text">Most logs are cleared when the NAC restarts.</div>
+        </div></div>;
+    }
     const swipe = values.topswipe || {};
     const zone = item.icon === 'topswipe' && zoneOf('topswipe', swipe);
     const display = item.platform && values[item.platform.display];

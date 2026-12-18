@@ -145,6 +145,11 @@ async function check(browser, width, height) {
     await back();
     await back();
     await go('#log');
+    assert.ok(await page.locator('.st-side .np-visual').isVisible());
+    assert.equal(await page.locator('[data-testid="np-download"]').count(), 0);
+    if (process.env.NAC_SHOTS) {
+        await page.screenshot({path: path.join(process.env.NAC_SHOTS, height + '-export.png')});
+    }
     await click('.np-btns button');
     await page.waitForSelector('.np-popup', {timeout: 2000});
     await all('drives');
@@ -173,9 +178,52 @@ async function check(browser, width, height) {
     await page.close();
 }
 
+async function checkRemoteLogs(browser, width, height) {
+    const page = await browser.newPage({viewport: {width, height}});
+    page.setDefaultTimeout(3000);
+    await page.route('http://toolbox.test/**', route => route.request().url().endsWith('/logs.zip') ?
+        route.fulfill({contentType: 'application/zip', headers: {'Content-Disposition': 'attachment; filename=logs.zip'},
+            body: Buffer.alloc(22)}) : route.fulfill({contentType: 'text/html', body: '<!DOCTYPE html><body></body>'}));
+    await page.goto('http://toolbox.test/');
+    await page.addScriptTag({content: 'window.fake = ' + fakeServer.toString()});
+    await page.evaluate(apps => {
+        window.NAC_ENDPOINT = 'ws://toolbox.test/';
+        window.server = window.fake(window, {api: 1, apps, log: ['NAC USB update, 2026-12-16 00:14:05',
+            'topswipe: installed 3 (was 2)', 'selftest: ok']});
+        window.server.drives = [{id: 'a', name: 'Drive A'}, {id: 'b', name: 'Drive B'}];
+    }, ['aawifi', 'aafs', 'aanav', 'topswipe'].map(description).concat({app: 'usbupdate'}, {app: 'appserver'}));
+    await page.addScriptTag({path: path.join(__dirname, '../dist/nac-page.js')});
+    await page.click('[data-key="#log"]');
+    await page.waitForSelector('.np-log');
+    if (process.env.NAC_SHOTS) {
+        await page.screenshot({path: path.join(process.env.NAC_SHOTS, width + '-remote.png')});
+    }
+    if (width < 600) {
+        assert.ok(await page.locator('.np-export button').evaluateAll(buttons =>
+            buttons.every(button => button.offsetWidth >= innerWidth - 50)));
+    }
+    await page.locator('.np-log').evaluate(el => { el.textContent += '\n' + 'x'.repeat(150); });
+    assert.deepEqual(await page.evaluate(() => Array.from(document.querySelectorAll(
+        '.st-bar,.st-title,.st-sub,.np-log,.st-main .sc-body,.np-export,button')).filter(el =>
+        el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.className)), []);
+    assert.equal(await page.locator('.st-side').isVisible(), width > 760);
+    const download = page.waitForEvent('download');
+    await page.click('[data-testid="np-download"] button');
+    assert.equal((await download).url(), 'http://toolbox.test/logs.zip');
+    await page.click('.np-export + .np-export button');
+    await page.click('[data-drive="b"]');
+    await page.waitForSelector('[data-testid="np-copy"]');
+    assert.equal(await page.evaluate(() => server.copy.drive), 'b');
+    await page.close();
+    console.log(width + ' x ' + height + ' remote logs passed');
+}
+
 (async () => {
     const browser = await chromium.launch({channel: 'chrome', headless: true, args: ['--disable-gpu']});
     try {
+        for (const [w, h] of [[320, 568], [390, 844], [844, 390], [1366, 768]]) {
+            await checkRemoteLogs(browser, w, h);
+        }
         for (const [w, h] of [[800, 363], [1280, 582], [1280, 620], [1280, 720]]) { await check(browser, w, h); }
     } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

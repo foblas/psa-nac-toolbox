@@ -107,6 +107,48 @@ const toolbox = `
   .np .np-detail .st-isum{font-size:20px;line-height:26px;}
   .np .np-amount{font-size:22px;width:112px;}
 }
+.np .np-exports{color:#bfd0df;font-size:15px;line-height:1.35;}
+.np .np-exports h2{color:#eef3f7;font-size:18px;margin:0 0 5px;}
+.np .np-export,.np .np-recording{border-bottom:1px solid #304658;margin-bottom:12px;padding:6px 0 14px;}
+.np .np-export{display:table;width:100%;table-layout:fixed;}
+.np .np-export>div{display:table-cell;vertical-align:middle;}
+.np .np-export .np-btns{width:190px;text-align:right;}
+.np .np-export button{width:180px;padding:0 6px;margin:0;font-weight:bold;}
+.np .np-exports .np-copy{margin:0 0 14px;font-weight:bold;}
+.np .np-recording h2 span{float:right;color:#9fd0ff;}
+.np .np-retention{display:none;}
+@media screen and (min-width:900px){
+  .np .np-exports{font-size:19px;line-height:1.4;}
+  .np .np-exports h2{font-size:23px;margin-bottom:8px;}
+  .np .np-export,.np .np-recording{padding:12px 0 22px;margin-bottom:20px;}
+  .np .np-export .np-btns{width:230px;}
+  .np .np-export button{width:216px;height:60px;font-size:19px;}
+}
+/* The HTTP launcher has no factory controls covering the bottom of the display. */
+.nac-app .app-shell.np-remote{max-height:none;}
+.np-remote .np-logs .sc-rail{display:none;}
+.np-remote .np-logs .sc-paged>.sc-body{right:0;scrollbar-width:thin;}
+.np-remote .np-logs .sc-body::-webkit-scrollbar{display:block;width:6px;}
+.np-remote .np-logs .sc-body::-webkit-scrollbar-thumb{background:#3b5368;border-radius:4px;}
+@media screen and (max-width:760px){
+  .np-remote .np-logs .st-side{display:none;}
+  .np-remote .np-logs .st-main{left:0;}
+  .np-remote .np-retention{display:block;margin:6px 0 12px;}
+}
+@media screen and (max-width:599px){
+  .np-remote .np-export,.np-remote .np-export>div,.np-remote .np-export .np-btns{display:block;width:100%;}
+  .np-remote .np-export button{width:100%;}
+  .np-remote .np .st-back{width:44px;padding:0;margin-right:6px;}
+  .np-remote .st-back:before{content:none;}
+  .np-remote .st-acts span button{width:44px;padding:0;margin-left:5px;font-size:0;}
+  .np-remote .np .st-acts .np-icon{margin:0;}
+  .np-remote .st .st-title{font-size:17px;}
+  .np-remote .np-tiles{position:static;}
+  .np-remote .np-tile{position:static;width:49%;height:164px;margin-bottom:8px;padding:4px;}
+  .np-remote .np-tile:nth-child(odd){margin-right:2%;}
+  .np-remote .np-tile .st-ititle{font-size:15px;white-space:normal;}
+  .np-remote .np-tile .st-isum{font-size:13px;line-height:17px;}
+}
 `;
 
 const page =

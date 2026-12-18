@@ -86,23 +86,28 @@ export default function Logs({bridge, log, logging, choices, setChoices, logsUrl
     }
     // An attachment: the browser saves it and the page stays.
     function download() { window.location.href = logsUrl; }
-    return <div>
-        {logsUrl ? <div className="np-note" data-testid="np-download"><div className="np-note-title">Download the logs
-            </div><div>One ZIP file with the same files as a copy to a USB drive.</div>
-            <div className="np-btns"><Button primary onClick={download}>Download logs</Button></div></div> : null}
-        <div className="np-note"><div className="np-note-title">Copy the logs to a USB drive</div>
-            <div>Most logs are lost when the NAC restarts, so copy them before that.</div>
-            {logging === true ? <div data-testid="np-logging">Android Auto's directions and the NAC's system log are being
-                recorded, with the streets of your routes and names of phones and networks. Keep that in mind
-                before you share the files.</div> : null}
-            {logging === false ? <div data-testid="np-logging">Android Auto's directions and the NAC's system log
-                aren't being recorded. To record them, switch on logging in Navigation under Advanced before you
-                drive. What was recorded earlier is kept until the NAC restarts.</div> : null}
-            <div className="np-btns"><Button primary disabled={busy || copying} onClick={tap}>Copy logs to USB</Button></div>
-            {shown ? <div className={'np-copy' + (shown.bad ? ' st-bad' : '')} role="status"
-                data-testid="np-copy">{shown.text}</div> : null}
+    return <div className="np-exports">
+        <div className="np-retention">Save logs before restarting the NAC. Most logs will be cleared.</div>
+        {logsUrl ? <div className="np-export" data-testid="np-download">
+            <div><h2>This device</h2>Save all logs in one ZIP file.</div>
+            <div className="np-btns"><Button primary onClick={download}>Download logs</Button></div>
+        </div> : null}
+        <div className="np-export">
+            <div><h2>USB drive</h2>Use a FAT32 drive on the NAC.</div>
+            <div className="np-btns"><Button primary={!logsUrl} disabled={busy || copying} onClick={tap}>Copy logs to USB</Button></div>
         </div>
-        <div className="np-pick-title">USB updates</div>
+        {shown ? <div className={'np-copy' + (shown.bad ? ' st-bad' : '')} role="status"
+            data-testid="np-copy">{shown.text}</div> : null}
+        {typeof logging === 'boolean' && <div className="np-recording" data-testid="np-logging">
+            <h2>Navigation logging <span className={logging ? 'np-running' : ''}>{logging ? 'On' : 'Off'}</span></h2>
+            {logging ? <div>Android Auto's directions and the NAC's system log are being
+                recorded, with the streets on your routes and the names of phones and networks. Review the files
+                before sharing.</div> :
+                <div>Android Auto's directions and the NAC's system log
+                aren't being recorded. Enable logging under Navigation → Advanced before driving.
+                Earlier recordings stay until restart.</div>}
+        </div>}
+        <h2>USB update history</h2>
         {log.length ? <pre className="np-log">{log.join('\n')}</pre> :
             <div className="np-empty">No USB stick has been used for updates yet.</div>}
     </div>;

@@ -87,7 +87,7 @@ export function start(container, options) {
         phoneBase(typeof window !== 'undefined' && window.NAC_ENDPOINT);
     // the phone launcher's NAC_HTTP (nac-page.html): this page makes no HTTP requests itself
     const http = 'http' in settings ? settings.http : typeof window !== 'undefined' && window.NAC_HTTP || null;
-    render(<Themed><div className="app-shell"><App bridge={bridge} onClose={settings.onClose || close}
+    render(<Themed><div className={phone ? 'app-shell np-remote' : 'app-shell'}><App bridge={bridge} onClose={settings.onClose || close}
         phone={phone} http={http} /></div></Themed>, target);
     return () => render(null, target);
 }
