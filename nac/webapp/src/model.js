@@ -69,6 +69,29 @@ export const TITLES = {
 };
 
 // "manager": installed by nac-uart-manager, not from a USB stick.
+// An update file's name as the USB updater takes it (nac/apps/appserver/src/upload.h):
+// {kind: 'release'|'app'|'map', name, version}, or null. A phone may have added " (1)" to it.
+export function updateFile(file) {
+    let m = /^nac-release-([0-9]+)\.tar\.gz$/.exec(file);
+    if (m) { return {kind: 'release', name: '', version: m[1]}; }
+    m = /^nac-update-([a-z0-9][a-z0-9-]*)-([0-9]+)\.tar\.gz$/.exec(file);
+    if (m && m[1] !== 'all') { return {kind: 'app', name: m[1], version: m[2]}; }
+    m = /^nac-speedmap-([a-z0-9][a-z0-9-]*)-([0-9]{8})\.dat$/.exec(file);
+    if (m && m[1] !== 'all') { return {kind: 'map', name: m[1], version: m[2]}; }
+    return null;
+}
+
+// Why the file would go back to an older version ('' when it wouldn't). The updater doesn't ask
+// for files from the page (as for the PC manager's), so the page asks. apps: settings.json's.
+export function olderText(update, apps) {
+    if (!update || update.kind === 'map') { return ''; }
+    const newer = apps.filter(app => (update.kind === 'release' || app.app === update.name) &&
+        /^[0-9]+$/.test(app.version) && +app.version > +update.version)[0];
+    if (!newer) { return ''; }
+    return (update.kind === 'release' ? 'NAC release ' + update.version : update.name + ' ' + update.version) +
+        ' is older than what is installed (' + newer.app + ': ' + newer.version + ').';
+}
+
 export function versionText(version) {
     return !version ? 'version unknown' : version === 'manager' ? 'installed by the manager' : 'version ' + version;
 }

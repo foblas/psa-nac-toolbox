@@ -27,6 +27,26 @@ copy to a USB drive (see "Copying the logs to a USB drive" in the
 [USB guide](USB_UPDATES.md)). It isn't compressed, so it can take a while over
 Wi-Fi. Most logs are lost when the NAC restarts, so download them before that.
 
+## Installing an update from the phone
+
+On the phone, **USB updates** has **Install an update from this phone**. Tap
+**Choose file** and pick the file as you would put it on a USB stick:
+
+- a NAC release, `nac-release-<version>.tar.gz`
+- an app update, `nac-update-<app>-<version>.tar.gz`
+- a speed limit map, `nac-speedmap-<region>-<date>.dat`
+
+The phone sends it to the NAC, and the USB updater installs it within a few
+seconds. The page shows how it goes and then the updater's result, which also
+goes to the update log. In that log it shows as "NAC manager package update",
+the same as an update from the PC manager.
+
+- A release or app update older than what is installed asks first.
+- If the phone added something like " (1)" to the name of a downloaded file,
+  rename it back first: the page refuses other names.
+- An app being updated stops for a moment. When the App service itself is
+  updated, the page waits for it to start again.
+
 ## What you see
 
 - **The NAC page.** The bridge forwards the phone to `http://<NAC>:18303/`,

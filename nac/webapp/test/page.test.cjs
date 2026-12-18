@@ -134,12 +134,87 @@ test('On a phone the Logs view also offers the download; on the NAC it does not'
     const t = await openLogs([KINGSTON]);
     assert.equal(t.$('[data-testid="np-download"]'), null);
     t.w.close();
-    const phone = open(DATA(), {logsUrl: 'http://192.168.100.29:18303/logs.zip'});
+    const phone = open(DATA(), {phone: 'http://192.168.100.29:18303/'});
     await go(phone, '#log');
     await until(() => phone.$('[data-testid="np-download"]'), 'the download on a phone');
     assert.deepEqual(phone.$$('button').map(e => e.textContent).filter(text => /logs/.test(text)),
         ['Download logs', 'Copy logs to USB']);
     phone.w.close();
+});
+
+// The phone launcher's NAC_HTTP (nac-page.html): each request waits in sent until answered.
+function fakeHttp() {
+    const sent = [];
+    function http(method, url, body, done) {
+        sent.push({method, url, body, answer: (status, reply) => done(status, JSON.stringify(reply))});
+        return () => {};
+    }
+    return {sent, http};
+}
+
+async function choose(t, name) {
+    const input = t.$('[data-testid="np-upload-file"]');
+    Object.defineProperty(input, 'files', {value: [{name}], configurable: true});
+    input.dispatchEvent(new t.w.Event('change'));
+    await tick();
+}
+
+test('On a phone the USB updates view sends an update and shows how the install goes', async () => {
+    const {sent, http} = fakeHttp();
+    const t = open(DATA(), {phone: 'http://192.168.100.29:18303/', http});
+    await go(t, 'usbupdate');
+    await until(() => t.$('[data-testid="np-upload"]'), 'the upload on a phone');
+    const status = () => t.$('[data-testid="np-upload-status"]').textContent;
+
+    await choose(t, 'nac-release-21 (1).tar.gz');
+    assert.match(status(), /isn't a NAC update file/);
+    assert.equal(sent.length, 0);
+
+    await choose(t, 'nac-update-topswipe-2.tar.gz');
+    assert.match(t.$('[data-testid="np-upload-ask"]').textContent, /topswipe 2 is older than what is installed \(topswipe: 3\)/);
+    t.$$('button').filter(e => e.textContent === 'Cancel')[0].click();
+    await tick();
+    assert.equal(t.$('[data-testid="np-upload-ask"]'), null);
+    assert.equal(sent.length, 0);
+
+    await choose(t, 'nac-update-topswipe-4.tar.gz');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].method, 'POST');
+    assert.equal(sent[0].url, 'http://192.168.100.29:18303/update/nac-update-topswipe-4.tar.gz');
+    assert.equal(sent[0].body.name, 'nac-update-topswipe-4.tar.gz');
+    const loads = t.server.requests.length;
+    sent[0].answer(200, {ok: true, job: 'job-phone-1-1'});
+    await tick();
+    assert.equal(sent[1].method, 'GET');
+    assert.equal(sent[1].url, 'http://192.168.100.29:18303/update/job-phone-1-1');
+    sent[1].answer(200, {ok: true, state: 'installing', result: ''});
+    await tick();
+    assert.equal(status(), 'Installing...');
+    await tick(2100);
+    sent[2].answer(200, {ok: true, state: 'done', result: 'NAC manager package update, 2026-12-18 20:00:00\n' +
+        'topswipe: installed 4 (was 3)\n'});
+    await until(() => t.server.requests.length > loads, 'the settings read again');
+    await until(() => t.$('[data-testid="np-upload-status"]'), 'the result');
+    assert.equal(status(), 'Installed.');
+    t.w.close();
+});
+
+test('A refused upload says why, and the NAC page itself has no upload', async () => {
+    const {sent, http} = fakeHttp();
+    const t = open(DATA(), {phone: 'http://192.168.100.29:18303/', http});
+    await go(t, 'usbupdate');
+    await until(() => t.$('[data-testid="np-upload"]'), 'the upload on a phone');
+    await choose(t, 'nac-release-30.tar.gz');
+    sent[0].answer(507, {ok: false, error: 'Not enough free space on the NAC'});
+    await tick();
+    assert.equal(t.$('[data-testid="np-upload-status"]').textContent, 'Not sent: Not enough free space on the NAC');
+    t.w.close();
+
+    const nac = open(DATA());
+    await go(nac, 'usbupdate');
+    await tick(50);
+    assert.equal(nac.$('[data-testid="np-upload"]'), null);
+    nac.w.close();
 });
 
 test('The download address follows the phone launcher\'s endpoint', () => {

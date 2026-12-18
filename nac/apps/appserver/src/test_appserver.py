@@ -1439,6 +1439,42 @@ def http_get(port, path, host=None):
     return lines[0], headers, body
 
 
+def http_post(port, path, body, origin=None, host=None, expect=False, cut=0):
+    """(status line, parsed JSON or text) of a POST with a Content-Length; cut: send that many bytes
+    less and close the sending side"""
+    host = host or f"127.0.0.1:{port}"
+    head = f"POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {len(body)}\r\n"
+    if origin is not None:
+        head += f"Origin: {origin}\r\n"
+    if expect:
+        head += "Expect: 100-continue\r\n"
+    s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    if expect:
+        s.sendall((head + "\r\n").encode())
+        got = s.recv(100)
+        if not got.startswith(b"HTTP/1.1 100 Continue\r\n\r\n"):
+            s.close()
+            return got.split(b"\r\n")[0].decode(), None
+        s.sendall(body[:len(body) - cut])
+    else:
+        s.sendall((head + "\r\n").encode() + body[:len(body) - cut])
+    if cut:
+        s.shutdown(socket.SHUT_WR)
+    data = b""
+    while True:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        data += chunk
+    s.close()
+    head, _, payload = data.partition(b"\r\n\r\n")
+    try:
+        payload = json.loads(payload)
+    except ValueError:
+        payload = payload.decode(errors="replace")
+    return head.decode().split("\r\n")[0], payload
+
+
 def test_phone_page():
     """-W: the launcher over http and the page and its API over WebSocket, only while PHONE=1,
     and only from a page of that address."""
@@ -1517,10 +1553,58 @@ def test_phone_page():
                   not [n for n in os.listdir(os.path.join(root, "tmp")) if n.startswith("nac-logzip")],
                   f"no work folder is left: {os.listdir(os.path.join(root, 'tmp'))}")
 
+            # an update from the phone, into the USB updater's inbox
+            inbox = os.path.join(custom, ".update-inbox")
+            package = bytes(range(256)) * 800
+            status, got = http_post(phone, "/update/nac-update-topswipe-4.tar.gz", package, origin)
+            check(status == "HTTP/1.1 200 OK" and got.get("ok") and got["job"].startswith("job-phone-"),
+                  f"an update is taken: {status} {got}")
+            job = got["job"]
+            check(sorted(os.listdir(inbox)) == [job], f"one complete job: {os.listdir(inbox)}")
+            with open(os.path.join(inbox, job, "nac-update-topswipe-4.tar.gz"), "rb") as f:
+                check(f.read() == package, "the file as it was sent")
+            status, _, body = http_get(phone, "/update/" + job)
+            check(json.loads(body) == {"ok": True, "state": "waiting", "result": ""}, f"waiting: {body}")
+            open(os.path.join(inbox, job, ".started"), "w").close()
+            status, _, body = http_get(phone, "/update/" + job)
+            check(json.loads(body)["state"] == "installing", f"installing: {body}")
+            with open(os.path.join(inbox, job, "nac-update-result.txt"), "w") as f:
+                f.write('NAC manager package update, 2026-12-18 20:00:00\ntopswipe: installed 4 (was "3")\n')
+            status, _, body = http_get(phone, "/update/" + job)
+            check(json.loads(body) == {"ok": True, "state": "done", "result":
+                  'NAC manager package update, 2026-12-18 20:00:00\ntopswipe: installed 4 (was "3")\n'},
+                  f"done, with the result: {body}")
+
+            status, got = http_post(phone, "/update/nac-release-22.tar.gz", b"r" * 3000, origin, expect=True)
+            check(status == "HTTP/1.1 200 OK" and got["job"] != job, f"with Expect: 100-continue: {status} {got}")
+            check(sorted(os.listdir(inbox)) == [got["job"]], f"the finished job is cleared: {os.listdir(inbox)}")
+            status, _, body = http_get(phone, "/update/" + job)
+            check(json.loads(body)["state"] == "gone", f"a cleared job: {body}")
+            status, got = http_post(phone, "/update/nac-speedmap-hu-20261201.dat", b"m" * 10, origin)
+            check(status == "HTTP/1.1 200 OK", f"a speed limit map: {status} {got}")
+
+            for name in ("nac-update-all-3.tar.gz", "nac-release-22%20(1).tar.gz", "nac-update-x-.tar.gz",
+                         "..%2Fx.tar.gz", "nac-speedmap-hu-2026.dat", "nac-remove-topswipe.txt"):
+                status, got = http_post(phone, "/update/" + name, b"x", origin)
+                check(status.startswith("HTTP/1.1 400"), f"{name} refused: {status} {got}")
+            for bad in (None, "null", "http://evil.example", f"http://127.0.0.1:{phone + 1}"):
+                status, got = http_post(phone, "/update/nac-release-23.tar.gz", b"x", bad)
+                check(status.startswith("HTTP/1.1 403"), f"origin {bad} refused: {status}")
+            before = sorted(os.listdir(inbox))
+            status, got = http_post(phone, "/update/nac-release-23.tar.gz", b"y" * 50000, origin, cut=1000)
+            check(status.startswith("HTTP/1.1 500") and "in full" in got["error"], f"a cut-off upload: {status} {got}")
+            check(sorted(os.listdir(inbox)) == before, f"leaves nothing behind: {os.listdir(inbox)}")
+            status, _, _ = http_get(phone, "/update/../etc")
+            check(status.startswith("HTTP/1.1 400"), f"no other folder: {status}")
+            status, _ = http_post(phone, "/logs.zip", b"x", origin)
+            check(status.startswith("HTTP/1.1 405"), f"POST only for updates: {status}")
+
             with open(conf, "w") as f:
                 f.write("PHONE=0\n")
             status, _, _ = http_get(phone, "/")
             check(status.startswith("HTTP/1.1 403"), f"PHONE=0 counts at once: {status}")
+            status, _ = http_post(phone, "/update/nac-release-24.tar.gz", b"x", origin)
+            check(status.startswith("HTTP/1.1 403"), f"PHONE=0: no uploads: {status}")
             status, _, _ = http_get(phone, "/logs.zip")
             check(status.startswith("HTTP/1.1 403"), f"PHONE=0: no download either: {status}")
         finally:

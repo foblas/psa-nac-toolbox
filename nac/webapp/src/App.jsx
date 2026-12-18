@@ -7,6 +7,7 @@ import {catalog, summary} from './catalog';
 import {Settings, Home, Icon, Preview} from './Toolbox';
 import {SwipeDetails, UsbDetails} from './ToolboxDetails';
 import {updateInfo} from './toolboxModel';
+import PhoneUpdate from './PhoneUpdate';
 
 // One setting's control. Module-level, so the int input keeps its focus across renders.
 // onStep(direction) and onFlip() work from the latest value, not this render's (App).
@@ -41,7 +42,7 @@ function Notice({title, children}) {
 }
 
 // View keys are local to the toolbox. Only Back at its root closes the bridge page.
-export default function App({bridge, onClose, logsUrl}) {
+export default function App({bridge, onClose, phone, http}) {
     const [loaded, setLoaded] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
@@ -56,6 +57,7 @@ export default function App({bridge, onClose, logsUrl}) {
     const [leave, setLeave] = useState(null);
     const [progress, setProgress] = useState('');
     const [message, setMessage] = useState('');
+    const [upload, setUpload] = useState(null);     // PhoneUpdate's
     const request = useRef(null);
     // Keep rapid taps ahead of the next render on the NAC.
     const latest = useRef({});
@@ -250,11 +252,14 @@ export default function App({bridge, onClose, logsUrl}) {
     } else if (key === '#settings') {
         body = <Settings apps={apps} showStatus={showStatus} toggle={() => setShowStatus(v => !v)} open={installed} />;
     } else if (key === '#log') {
-        body = <Logs bridge={bridge} log={loaded.log} logsUrl={logsUrl} logging={(values.aanav || {}).LOG}
+        body = <Logs bridge={bridge} log={loaded.log} logsUrl={phone && phone + 'logs.zip'} logging={(values.aanav || {}).LOG}
             choices={drives} setChoices={setDrives} />;
     } else if (update) {
         body = <div>
             <UsbDetails bridge={bridge} item={current} update={update} enter={enter}/>
+            {phone && http && key === 'usbupdate' ? <PhoneUpdate base={phone} http={http} apps={apps} onDone={load}
+                state={upload} setState={setUpload} /> :
+                null}
             {current.apps[0].problem && <Notice title="USB updates">{current.apps[0].problem}</Notice>}
             {rows.map(renderRow)}
         </div>;

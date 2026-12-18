@@ -64,23 +64,31 @@ function close() {
     }
 }
 
-// On a phone (the launcher set NAC_ENDPOINT, ws://<NAC>:18303/), nac-appserver also serves the
-// logs as one download there: GET /logs.zip. On the NAC there is nowhere to put a download.
-export function logsUrl(endpoint) {
+// On a phone (the launcher set NAC_ENDPOINT, ws://<NAC>:18303/), nac-appserver also serves plain
+// HTTP there: GET /logs.zip, the logs as one download, and POST /update/<file>, an update to
+// install. Its address, http://<NAC>:18303/; null on the NAC, which has nowhere to put a
+// download and no files to send.
+export function phoneBase(endpoint) {
     return typeof endpoint === 'string' && endpoint.indexOf('ws://') === 0 ?
-        'http://' + endpoint.slice(5).replace(/\/?$/, '/') + 'logs.zip' : null;
+        'http://' + endpoint.slice(5).replace(/\/?$/, '/') : null;
+}
+export function logsUrl(endpoint) {
+    const base = phoneBase(endpoint);
+    return base && base + 'logs.zip';
 }
 
 // Renders the page into container (default: the body); returns the cleanup. options:
-// {endpoint, WebSocket, onClose, logsUrl} for tests.
+// {endpoint, WebSocket, onClose, phone, http} for tests.
 export function start(container, options) {
     const settings = options || {};
     const target = container || document.body;
     const bridge = createSocketBridge(settings.endpoint || ENDPOINT, {WebSocket: settings.WebSocket});
-    const download = 'logsUrl' in settings ? settings.logsUrl :
-        logsUrl(typeof window !== 'undefined' && window.NAC_ENDPOINT);
+    const phone = 'phone' in settings ? settings.phone :
+        phoneBase(typeof window !== 'undefined' && window.NAC_ENDPOINT);
+    // the phone launcher's NAC_HTTP (nac-page.html): this page makes no HTTP requests itself
+    const http = 'http' in settings ? settings.http : typeof window !== 'undefined' && window.NAC_HTTP || null;
     render(<Themed><div className="app-shell"><App bridge={bridge} onClose={settings.onClose || close}
-        logsUrl={download} /></div></Themed>, target);
+        phone={phone} http={http} /></div></Themed>, target);
     return () => render(null, target);
 }
 

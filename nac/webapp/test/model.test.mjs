@@ -4,7 +4,7 @@ import {updateInfo, areaName, areaPresets, sensitivity} from '../src/toolboxMode
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readSettings, limits, parseInt10, stepOf, rangeText, appSummary, appliedText, changes, readPalette, API,
-    zoneOf} from '../src/model.js';
+    zoneOf, updateFile, olderText} from '../src/model.js';
 
 const SWIPE = {app: 'topswipe', version: '3', running: true, title: 'Swipe volume', file: 'etc/topswipe.conf',
     apply: 'reload', settings: [
@@ -133,4 +133,21 @@ test('Custom swipe geometry and unlisted sensitivity values are kept exact', () 
     assert.equal(areaName(settings, {...presets[0].values, ZONE_Y1: 200}), 'Custom top bar');
     assert.deepEqual(areaPresets(settings.slice(1)), []);
     assert.deepEqual(sensitivity({min: 5, max: 1000}, 81), {plus: 80, minus: 140, label: '81 px'});
+});
+
+test('Update files from the phone: the names the USB updater takes, and going back asks first', () => {
+    assert.deepEqual(updateFile('nac-release-22.tar.gz'), {kind: 'release', name: '', version: '22'});
+    assert.deepEqual(updateFile('nac-update-aa-wifi-7.tar.gz'), {kind: 'app', name: 'aa-wifi', version: '7'});
+    assert.deepEqual(updateFile('nac-speedmap-hu-20261201.dat'), {kind: 'map', name: 'hu', version: '20261201'});
+    ['nac-release-22 (1).tar.gz', 'nac-update-all-3.tar.gz', 'nac-update-x-.tar.gz', 'nac-speedmap-hu-2026.dat',
+        'nac-remove-topswipe.txt', 'nac-release-22.tar'].forEach(name => assert.equal(updateFile(name), null, name));
+    const apps = [{app: 'appserver', version: '17'}, {app: 'topswipe', version: '3'}, {app: 'aanav', version: 'manager'}];
+    assert.equal(olderText(updateFile('nac-release-17.tar.gz'), apps), '');
+    assert.equal(olderText(updateFile('nac-release-16.tar.gz'), apps),
+        'NAC release 16 is older than what is installed (appserver: 17).');
+    assert.equal(olderText(updateFile('nac-update-topswipe-2.tar.gz'), apps),
+        'topswipe 2 is older than what is installed (topswipe: 3).');
+    assert.equal(olderText(updateFile('nac-update-topswipe-3.tar.gz'), apps), '');
+    assert.equal(olderText(updateFile('nac-update-aanav-1.tar.gz'), apps), '');
+    assert.equal(olderText(updateFile('nac-speedmap-hu-20200101.dat'), apps), '');
 });

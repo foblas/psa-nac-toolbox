@@ -73,7 +73,8 @@
  * from the same address (?nacpage=1) and the page talks to ?api=1 there. Nothing
  * else is served on that port, and WebSockets only with the Origin
  * http://<the Host header>, and GET /logs.zip, the logs a copy to USB would have
- * (logcopy.h). All of it only while PHONE=1 in etc/appserver.conf
+ * (logcopy.h), and POST /update/<file>, an update for the USB updater to install
+ * (upload.h). All of it only while PHONE=1 in etc/appserver.conf
  * (App service's switch on the page, read for every connection); otherwise / is
  * a short page that says how to switch it on. The bridge's http://<bridge>/nac
  * sends phones here: it knows the NAC's address from this service's connections,
@@ -133,6 +134,7 @@
 #include "settings.h"
 #include "dltlog.h"
 #include "logcopy.h"
+#include "upload.h"
 #include "cluster.h"
 #include "sigmap.h"
 #include "elm327_api.h"
@@ -1287,7 +1289,52 @@ static void serve_logs_zip(struct conn *c)
 }
 
 /* A plain GET on the -W listener: / is the launcher, which loads the page from here. */
-static void serve_phone_http(struct conn *c, const char *target)
+/* The Origin of a page served from this address: http://<the Host header> */
+static int same_origin(const char *head, const char *origin)
+{
+    char host[128];
+    return header(head, "Host", host, sizeof host) && host[0] &&
+           strncmp(origin, "http://", 7) == 0 && strcmp(origin + 7, host) == 0;
+}
+
+/* POST /update/<name> and GET /update/<job> (upload.h) */
+static void serve_update(struct conn *c, const char *method, const char *what)
+{
+    const char *status = "500 Internal Server Error";
+    char *body;
+    if (strcmp(method, "POST") == 0) {
+        char length[32] = "", origin[256] = "", chunked[32] = "", expect[32] = "";
+        char *end = NULL;
+        header(c->buf, "Origin", origin, sizeof origin);
+        header(c->buf, "Content-Length", length, sizeof length);
+        unsigned long long len = strtoull(length, &end, 10);
+        /* a page elsewhere must not send the NAC files: only one from this address */
+        if (!same_origin(c->buf, origin)) {
+            debug("phone: refused upload from origin '%s'", origin);
+            http_error(c->fd, "403 Forbidden", "nac-appserver: only the NAC page from this address may send files\n");
+            return;
+        }
+        if (header(c->buf, "Transfer-Encoding", chunked, sizeof chunked) || !length[0] || *end) {
+            http_error(c->fd, "411 Length Required", "nac-appserver: Content-Length only\n");
+            return;
+        }
+        if (header(c->buf, "Expect", expect, sizeof expect) && strcasecmp(expect, "100-continue") == 0 &&
+            len <= UPLOAD_MAX && upload_name_ok(what))
+            send_all(c->fd, "HTTP/1.1 100 Continue\r\n\r\n", 25);
+        set_timeout(c->fd, SO_RCVTIMEO, 30000);
+        body = upload_receive(c->fd, what, len, c->buf + c->used, c->have - c->used, &status);
+    } else {
+        body = upload_status(what, &status);
+    }
+    if (!body) {
+        http_error(c->fd, "500 Internal Server Error", "nac-appserver: no memory\n");
+        return;
+    }
+    http_reply(c->fd, status, "application/json", body, strlen(body));
+    free(body);
+}
+
+static void serve_phone_http(struct conn *c, const char *method, const char *target)
 {
     static const char off[] =
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
@@ -1296,8 +1343,13 @@ static void serve_phone_http(struct conn *c, const char *target)
         "<p>Phone access to the NAC page is off.</p>"
         "<p>To switch it on, open the NAC page on the NAC's screen (the NAC button in the bridge app), "
         "select App service and switch on the phone access.</p></body></html>";
-    if (strcmp(target, "/") != 0 && strcmp(target, "/logs.zip") != 0) {
+    int update = strncmp(target, "/update/", 8) == 0;
+    if (strcmp(target, "/") != 0 && strcmp(target, "/logs.zip") != 0 && !update) {
         http_error(c->fd, "404 Not Found", "nac-appserver: not found\n");
+        return;
+    }
+    if (strcmp(method, "GET") != 0 && !update) {
+        http_error(c->fd, "405 Method Not Allowed", "nac-appserver: GET only\n");
         return;
     }
     if (!phone_allowed()) {
@@ -1306,6 +1358,10 @@ static void serve_phone_http(struct conn *c, const char *target)
     }
     if (strcmp(target, "/logs.zip") == 0) {
         serve_logs_zip(c);
+        return;
+    }
+    if (update) {
+        serve_update(c, method, target + 8);
         return;
     }
     char path[512];
@@ -1320,14 +1376,6 @@ static void serve_phone_http(struct conn *c, const char *target)
     free(page);
 }
 
-/* The Origin of a page served from this address: http://<the Host header> */
-static int same_origin(const char *head, const char *origin)
-{
-    char host[128];
-    return header(head, "Host", host, sizeof host) && host[0] &&
-           strncmp(origin, "http://", 7) == 0 && strcmp(origin + 7, host) == 0;
-}
-
 static void handle(struct conn *c)
 {
     set_timeout(c->fd, SO_RCVTIMEO, 3000);
@@ -1336,14 +1384,15 @@ static void handle(struct conn *c)
         return;
 
     char method[8] = "", target[1024] = "";
-    if (sscanf(c->buf, "%7s %1023s", method, target) != 2 || strcmp(method, "GET") != 0) {
+    if (sscanf(c->buf, "%7s %1023s", method, target) != 2 ||
+        (strcmp(method, "GET") != 0 && !(c->phone && strcmp(method, "POST") == 0))) {
         http_error(c->fd, "405 Method Not Allowed", "nac-appserver: GET only\n");
         return;
     }
     char upgrade[32] = "", key[64], origin[256] = "", version[8] = "";
     if (c->phone && (!header(c->buf, "Upgrade", upgrade, sizeof upgrade) || strcasecmp(upgrade, "websocket") != 0)) {
         target[strcspn(target, "?")] = '\0';
-        serve_phone_http(c, target);
+        serve_phone_http(c, method, target);
         return;
     }
     if (!header(c->buf, "Upgrade", upgrade, sizeof upgrade) || strcasecmp(upgrade, "websocket") != 0 ||
