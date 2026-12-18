@@ -138,9 +138,15 @@ def release_packages(path: Path, version: str) -> list[Package]:
     try:
         with tarfile.open(path, mode="r:gz") as archive:
             members = archive.getmembers()
-            if (len(members) != len(names) or {m.name for m in members} != names
-                    or not all(member.isfile() for member in members)):
-                raise ValueError(f"{path.name}: expected one package for each NAC app")
+            found = [m.name for m in members]
+            if len(found) != len(names) or set(found) != names or not all(m.isfile() for m in members):
+                missing = sorted(names - set(found))
+                extra = sorted(set(found) - names)
+                detail = "; ".join(part for part in (
+                    "missing " + ", ".join(missing) if missing else "",
+                    "unexpected " + ", ".join(extra) if extra else "") if part)
+                raise ValueError(f"{path.name}: expected one package for each NAC app"
+                                 + (f" ({detail})" if detail else ""))
             with archive.extractfile("RELEASE") as version_file:
                 if version_file.read(len(version) + 2) != f"{version}\n".encode():
                     raise ValueError(f"{path.name}: RELEASE doesn't match the filename")
