@@ -145,6 +145,8 @@ struct CarState
     UInt16 Rpm = 0;
     UInt16 RearLeftWheelCounter = 0xFFFF;
     UInt16 RearRightWheelCounter = 0xFFFF;
+    // 0x0E6: battery voltage measured by the brake ECU, 7 V + 0.05 V per bit; 0xFF = unknown
+    uint8_t BrakeUnitBatteryVoltage = 0xFF;
     UInt24 Odometer = 0;
     UInt24 TripOnCMB = 0;
     uint8_t ConsumptionForCMB = 0;

@@ -113,6 +113,11 @@ class MessageHandler_0E6_2010 : public IMessageHandler<MessageHandler_0E6_2010>
             carState->RearLeftWheelCounter.data.rightByte  = message.data[2];
             carState->RearRightWheelCounter.data.leftByte  = message.data[3];
             carState->RearRightWheelCounter.data.rightByte = message.data[4];
+
+            if (message.dataLength > 5)
+            {
+                carState->BrakeUnitBatteryVoltage = message.data[5];
+            }
         }
 };
 #endif
