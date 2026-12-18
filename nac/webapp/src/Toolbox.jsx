@@ -97,6 +97,31 @@ export function PlatformSummary({item, values, compact}) {
     </div></div>;
 }
 
+export function NavigationSummary({item, values, compact}) {
+    const app = item.apps[0];
+    const nav = values.aanav || {};
+    const enabled = nav.ENABLED;
+    const caption = app.problem || typeof enabled !== 'boolean' ? summary(item, values) :
+        !enabled ? 'Directions off' : nav.CLUSTER ? 'On the cluster' : 'Directions on';
+    return <div className={compact ? 'np-compact np-navigation' : 'np-visual np-navigation'}><div>
+        {compact && item.key === '#guidance' ? <Icon name="aanav"/> :
+            <svg className="np-map" viewBox="0 0 340 142" aria-hidden="true">
+                <rect x="2" y="2" width="336" height="138" rx="38" fill="#060b11" stroke="#4b6378" stroke-width="3"/>
+                <g fill="none" stroke-linecap="round">
+                    <path d="M37 106a45 45 0 1 1 64 0M239 106a45 45 0 1 1 64 0" stroke="#4b6378" stroke-width="7"/>
+                    <path d="M37 106a45 45 0 0 1 0-64M303 106a45 45 0 0 0 0-64" className="np-accent" stroke-width="7"/>
+                    <path d="M69 74L44 62M271 74l24-12" stroke="#eef3f7" stroke-width="5"/>
+                    <rect x="126" y="16" width="88" height="110" rx="10" stroke="#304658" stroke-width="2"/>
+                    <path d="M149 94V65Q149 49 165 49H194M180 35L194 49 180 63"
+                        className={enabled && nav.CLUSTER ? 'np-accent' : ''} stroke="#4b5d6e" stroke-width="7"/>
+                </g>
+            </svg>}
+        <div className="np-caption">{caption}</div>
+        <div className="np-head">{versionText(app.version)}</div>
+        {app.apply === 'restart' && <div className="np-zone-text">Applying changes may restart Android Auto.</div>}
+    </div></div>;
+}
+
 export function ServiceSummary({app, compact}) {
     const readOnly = app.settings && app.settings.length > 0 && app.settings.every(s => s.type === 'status');
     return <div className={compact ? 'np-compact' : 'np-visual'}><div>
@@ -109,6 +134,7 @@ export function ServiceSummary({app, compact}) {
 }
 
 export function Preview({item, values, update, remote}) {
+    if (item.icon === 'aanav') { return <NavigationSummary item={item} values={values}/>; }
     if (item.platform) { return <PlatformSummary item={item} values={values}/>; }
     if (item.key === 'appserver') { return <ServiceSummary app={item.apps[0]}/>; }
     if (item.key === '#log') {

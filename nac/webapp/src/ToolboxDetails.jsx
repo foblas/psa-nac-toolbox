@@ -18,6 +18,22 @@ function Toggle({row, label, on, flip, changed, state}) {
     </Row>;
 }
 
+const guidanceGroups = [
+    ['Directions', ['START', 'TURN_IMAGE', 'STREET_MAP', 'QUIET_NAV']],
+    ['Lane guidance', ['LANES', 'LANE_TEXT']],
+    ['Diagnostics', ['LANE_TEST', 'LOG', 'CLUSTER_OFFSET']],
+    ['Other settings', []]
+];
+
+export function GuidanceDetails({rows, renderRow}) {
+    // Older versions can omit settings. Keep any new keys accessible too.
+    return <div className="np-guidance">{guidanceGroups.map(([title, keys]) => {
+        const group = rows.filter(({setting}) => keys.length ? keys.indexOf(setting.key) >= 0 :
+            !guidanceGroups.some(entry => entry[1].indexOf(setting.key) >= 0));
+        return group.length ? <section key={title}><h2>{title}</h2>{group.map(renderRow)}</section> : null;
+    })}</div>;
+}
+
 export function ServiceDetails({rows, values, saved, states, edit, latest, renderRow, remote}) {
     const access = rows.filter(row => row.setting.key === 'PHONE' && row.setting.type === 'bool')[0];
     const elm = rows.filter(row => row.setting.type === 'status' &&

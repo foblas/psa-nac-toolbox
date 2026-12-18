@@ -341,6 +341,21 @@ test('Shows App service status without controls', async () => {
     }
 });
 
+test('Navigation groups only installed settings and keeps unknown options reachable', async () => {
+    const data = DATA();
+    data.apps.push({app: 'aanav', settings: ['ENABLED', 'LOG', 'EXTRA'].map(key =>
+        ({key, value: false, default: false, type: 'bool', label: key}))});
+    const t = open(data);
+    try {
+        await go(t, 'aanav', '#guidance');
+        assert.deepEqual(t.$$('.np-guidance h2').map(el => el.textContent), ['Diagnostics', 'Other settings']);
+        assert.ok(t.row('EXTRA').querySelector('[role="switch"]'));
+    } finally {
+        t.stop();
+        t.w.close();
+    }
+});
+
 test('Shows Android Auto turns settings and saves switches through the settings API', async () => {
     const data = DATA();
     const settings = [['ENABLED', true], ['START', false], ['TURN_IMAGE', true], ['CLUSTER', false],
@@ -355,8 +370,11 @@ test('Shows Android Auto turns settings and saves switches through the settings 
         assert.deepEqual(primary.concat(t.$$('[role="switch"]').map(e => e.id)).sort(),
             settings.map(s => 'np-aanav-' + s.key).sort());
         await go(t, 'back');
-        assert.equal(t.$('.np-head').textContent, 'installed by the manager · changes may restart the app');
+        assert.equal(t.$('.np-head').textContent, 'installed by the manager');
+        assert.match(t.$('.np-zone-text').textContent, /may restart Android Auto/);
+        assert.equal(t.$('.np-caption').textContent, 'Directions on');
         t.row('CLUSTER').querySelector('[role="switch"]').click();
+        await until(() => t.$('.np-caption').textContent === 'On the cluster', 'cluster preview');
         await go(t, 'apply');
         await until(() => t.row('CLUSTER') && /Saved, applying changes/.test(t.row('CLUSTER').textContent), 'CLUSTER saved');
         assert.deepEqual(t.server.requests[1], {method: 'POST', path: 'settings.json',

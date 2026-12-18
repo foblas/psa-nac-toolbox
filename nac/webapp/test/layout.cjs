@@ -234,6 +234,33 @@ async function checkRemote(browser, width, height) {
     assert.deepEqual(await page.evaluate(() => server.requests.filter(r => r.method === 'POST')
         .map(r => r.data.key).sort()), ['FULLSCREEN', 'HIDE_COLUMNS', 'IDLE']);
     await page.click('.st-back');
+    await page.click('[data-key="aanav"]');
+    await checkWidth();
+    assert.equal(await page.locator('.np-compact').isVisible(), width <= 760);
+    if (process.env.NAC_SHOTS) {
+        await page.screenshot({path: path.join(process.env.NAC_SHOTS, width + '-navigation.png')});
+    }
+    await page.click('#np-aanav-ENABLED');
+    await page.click('#np-aanav-CLUSTER');
+    await page.click('[data-key="#guidance"]');
+    await checkWidth();
+    assert.equal(await page.locator('.np-guidance .st-row').count(), 9);
+    assert.match(await page.locator('[data-path="LANE_TEST"]').innerText(), /only while parked/i);
+    if (process.env.NAC_SHOTS) {
+        await page.screenshot({path: path.join(process.env.NAC_SHOTS, width + '-guidance.png')});
+    }
+    await page.click('[data-path="CLUSTER_OFFSET"] button:last-child');
+    assert.equal(await page.inputValue('#np-aanav-CLUSTER_OFFSET'), '5');
+    await checkWidth();
+    if (process.env.NAC_SHOTS) {
+        await page.screenshot({path: path.join(process.env.NAC_SHOTS, width + '-diagnostics.png')});
+    }
+    await page.click('.st-back');
+    await page.click('.st-acts .st-primary');
+    await page.waitForSelector('.st-refresh');
+    assert.deepEqual(await page.evaluate(() => server.requests.filter(r => r.method === 'POST' && r.data.app === 'aanav')
+        .map(r => r.data.key).sort()), ['CLUSTER', 'CLUSTER_OFFSET', 'ENABLED']);
+    await page.click('.st-back');
     await page.click('[data-key="appserver"]');
     await checkWidth();
     assert.equal(await page.locator('.np-compact').isVisible(), width <= 760);
@@ -286,7 +313,7 @@ async function checkRemote(browser, width, height) {
     await page.waitForSelector('[data-testid="np-copy"]');
     assert.equal(await page.evaluate(() => server.copy.drive), 'b');
     await page.close();
-    console.log(width + ' x ' + height + ' remote Android Auto, service, updates and logs passed');
+    console.log(width + ' x ' + height + ' remote Android Auto, navigation, service, updates and logs passed');
 }
 
 (async () => {
