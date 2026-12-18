@@ -4,7 +4,8 @@ import {readSettings, appSummary, versionText, stepOf, limits, parseInt10, range
     changes, put, putIn} from './model';
 import Logs from './Logs';
 import {catalog, summary} from './catalog';
-import {Settings, Home, Icon, Preview, ServiceSummary, PlatformSummary, NavigationSummary, SwipeSummary} from './Toolbox';
+import {Settings, Home, Icon, Preview, ServiceSummary, PlatformSummary, NavigationSummary, SwipeSummary,
+    SpeedSummary, SpeedStatus} from './Toolbox';
 import {SwipeDetails, UsbDetails, ServiceDetails, GuidanceDetails} from './ToolboxDetails';
 import {updateInfo} from './toolboxModel';
 import PhoneUpdate from './PhoneUpdate';
@@ -34,7 +35,9 @@ const settingDescriptions = {
     'aanav/LANE_TEXT': ['Lane details', 'Add street, distance remaining and arrival time to the lane image.'],
     'aanav/LANE_TEST': ['Test junction images', 'Experimental. Only while parked with no route active. Cycles through nine images.'],
     'aanav/LOG': ['Navigation logging', 'Record directions, including street names, and the NAC system log.'],
-    'aanav/CLUSTER_OFFSET': ['Cluster signal ID offset', 'Only for firmware the app does not recognize.']
+    'aanav/CLUSTER_OFFSET': ['Cluster signal ID offset', 'Only for firmware the app does not recognize.'],
+    'speedlimit/ENABLED': ['Speed limits from OpenStreetMap', 'Send the map’s limit to the car in place of the NAC’s own.'],
+    'speedlimit/LOG': ['Speed limit logging', 'Record the position, road and limit every second. The log shows where you drove.']
 };
 
 // One setting's control. Module-level, so the int input keeps its focus across renders.
@@ -259,11 +262,13 @@ export default function App({bridge, onClose, phone, http}) {
     const navigation = key === 'aanav' || key === '#guidance';
     const advanced = key === '#guidance' || (platform && key !== platform.key);
     const service = key === 'appserver' && rows.length && !current.apps[0].problem;
+    const speed = key === 'speedlimit' && rows.length && !current.apps[0].problem;
     const side = current && (logs || (current.apps && current.apps.length)) && !leave && !open && !busy ?
         <Preview item={current} values={values} update={update} remote={!!phone} /> : null;
     const context = logs ? (drives ? 'Choose a drive' : 'Export and history') :
         service ? (rows.some(row => row.setting.key === 'PHONE') ? 'Remote access' : 'Service details') :
         update ? 'Updater ' + versionText(current.apps[0].version) :
+        speed ? (phone ? 'OpenStreetMap' : 'Changes are used at once') :
         phone && key === 'topswipe' ? 'Volume control' :
         navigation ? (advanced ? 'Navigation' : 'Android Auto') :
         advanced ? platform.title : platform ? 'App settings' :
@@ -317,6 +322,12 @@ export default function App({bridge, onClose, phone, http}) {
             {current.apps[0].problem && <Notice title="USB updates">{current.apps[0].problem}</Notice>}
             {rows.map(renderRow)}
         </div>;
+    } else if (speed) {
+        body = <div className="np-platform np-controls np-primary np-speed">
+            {phone && <SpeedSummary item={current} values={values} compact/>}
+            {rows.filter(row => row.setting.type !== 'status').map(renderRow)}
+            <SpeedStatus rows={rows.filter(row => row.setting.type === 'status')}/>
+        </div>;
     } else if (swipe && current.apps[0].settings && current.apps[0].settings.length &&
         !current.apps[0].problem) {
         body = <div className="np-swipe np-controls">
@@ -346,7 +357,7 @@ export default function App({bridge, onClose, phone, http}) {
         <Button primary disabled={!!invalid.length} onClick={apply}>Apply</Button> :
         <span><RefreshButton onClick={load} /><Button onClick={() => current ? go([]) : enter('#settings')}>
             <Icon name={current ? 'home' : 'settings'} />{current ? 'Home' : 'Settings'}</Button></span>;
-    const responsive = logs || update || service || platform || navigation || swipe;
+    const responsive = logs || update || service || platform || navigation || swipe || speed;
     return <Frame wide={!!side} mods={responsive ? 'np np-responsive' : 'np'} label="NAC apps and settings" title={title} status={status}
         kind={error || invalid.length ? 'error' : ''} statusId="np-status" onBack={back} backDisabled={!!progress}
         nav={side} resetKey={key + '|' + picker + '|' + !!leave + '|' + !!drives} actions={actions}>{body}</Frame>;

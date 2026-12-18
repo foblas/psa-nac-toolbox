@@ -36,6 +36,18 @@ function service(phone) {
     return app;
 }
 
+function speedLimits() {
+    const app = description('speedlimit');
+    app.apply = 'reload';
+    app.version = '2';
+    app.settings.find(s => s.key === 'ENABLED').value = true;
+    app.settings.push(
+        {key: 'STATE', type: 'status', label: 'Now', value: '130 km/h from the map: Kossuth Lajos utca'},
+        {key: 'MAPS', type: 'status', label: 'Maps',
+            value: 'Hungary (2026-11-30), nac-speedmap-austria-20261130.dat: not a speed map, Slovakia (2026-11-30)'});
+    return app;
+}
+
 async function check(browser, width, height) {
     const page = await browser.newPage({viewport: {width, height}});
     const errors = [];
@@ -172,12 +184,23 @@ async function check(browser, width, height) {
     await click('.st-acts button:last-child');
     await all('settings');
     await back();
-    await page.evaluate(() => {
+    await page.evaluate(app => {
+        server.data.apps.push(app);
         server.data.apps.push({app: 'extra', settings: [{key: 'ITEM', type: 'enum', label: 'Option',
             choices: Array.from({length: 40}, (_, i) => 'Choice ' + i), value: 'Choice 0', default: 'Choice 0'}]});
-    });
+    }, speedLimits());
     await click('.st-refresh');
     await go('#more');
+    await go('speedlimit');
+    await all('speedlimit');
+    assert.equal(await page.locator('.st-side .np-sign text').textContent(), '130');
+    assert.equal(await page.locator('[data-status="MAPS"] .np-fact-value').count(), 3);
+    await click('#np-speedlimit-LOG');
+    await click('.st-acts .st-primary');
+    await page.waitForSelector('.st-refresh', {timeout: 2000});
+    assert.deepEqual(await page.evaluate(() => server.requests.filter(r => r.method === 'POST' && r.data.app === 'speedlimit')
+        .map(r => [r.data.key, r.data.value])), [['LOG', true]]);
+    await back();
     await go('extra');
     await click('.st-pick');
     await all('picker');
@@ -343,8 +366,26 @@ async function checkRemote(browser, width, height) {
     await page.click('[data-drive="b"]');
     await page.waitForSelector('[data-testid="np-copy"]');
     assert.equal(await page.evaluate(() => server.copy.drive), 'b');
+    await page.click('.st-acts button:last-child');
+    await page.evaluate(app => { server.data.apps.push(app); }, speedLimits());
+    await page.click('.st-refresh');
+    await page.click('[data-key="#more"]');
+    await page.click('[data-key="speedlimit"]');
+    await checkWidth();
+    assert.equal(await page.locator('.np-compact').isVisible(), width <= 760);
+    assert.equal(await page.locator('.st-side').isVisible(), width > 760);
+    assert.equal(await page.locator('.np-sign:visible').count(), 1);
+    if (process.env.NAC_SHOTS) {
+        await page.screenshot({path: path.join(process.env.NAC_SHOTS, width + '-speedlimit.png')});
+    }
+    await page.click('#np-speedlimit-ENABLED');
+    assert.match(await page.locator('.np-speed-summary:visible').innerText(), /Map limits off/);
+    await page.click('.st-acts .st-primary');
+    await page.waitForSelector('.st-refresh');
+    assert.deepEqual(await page.evaluate(() => server.requests.filter(r => r.method === 'POST' && r.data.app === 'speedlimit')
+        .map(r => [r.data.key, r.data.value])), [['ENABLED', false]]);
     await page.close();
-    console.log(width + ' x ' + height + ' remote Android Auto, navigation, swipe volume, service, updates and logs passed');
+    console.log(width + ' x ' + height + ' remote Android Auto, navigation, swipe volume, service, updates, logs and speed limits passed');
 }
 
 (async () => {

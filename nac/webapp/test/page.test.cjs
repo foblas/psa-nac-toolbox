@@ -468,6 +468,34 @@ test('Swipe volume shows its area on a drawing of the screen, following the edge
     t.w.close();
 });
 
+test('Speed limits shows the limit on a sign, its toggles and the status with one map per line', async () => {
+    const data = DATA();
+    data.apps.push({app: 'speedlimit', version: '2', running: null, title: 'Speed limits', apply: 'reload', settings: [
+        {key: 'ENABLED', type: 'bool', label: 'Speed limits from OpenStreetMap', default: false, value: true},
+        {key: 'LOG', type: 'bool', label: 'Log the position and the limits', default: false, value: false},
+        {key: 'STATE', type: 'status', label: 'Now', value: '130 km/h from the map: M1'},
+        {key: 'MAPS', type: 'status', label: 'Maps', value: 'Hungary (2026-11-30), Austria (2026-11-30)'}]});
+    const t = open(data);
+    await until(() => t.$('.np-tiles'), 'the home screen');
+    assert.match(t.$('[data-key="speedlimit"]').textContent, /Map limits on/);
+    await go(t, 'speedlimit');
+    assert.equal(t.$('.np-sign text').textContent, '130');
+    assert.match(t.$('.np-speed-summary').textContent, /Map limits on.*version 2.*130 km\/h from the map: M1/);
+    assert.match(t.row('ENABLED').textContent, /Send the map.s limit to the car/);
+    assert.deepEqual(t.$$('[data-status="MAPS"] .np-fact-value').map(e => e.textContent),
+        ['Hungary (2026-11-30)', 'Austria (2026-11-30)']);
+    assert.equal(t.$('[data-status="STATE"] .np-fact-label').textContent, 'Now');
+    assert.match(t.$('[data-testid="np-status"]').textContent, /Changes are used at once/);
+    t.row('ENABLED').querySelector('button').click();
+    await tick();
+    assert.match(t.$('.np-speed-summary').textContent, /Map limits off.*own navigation/);
+    await go(t, 'apply');
+    await until(() => t.server.requests.length === 2, 'ENABLED saved');
+    assert.deepEqual(t.server.requests[1].data, {app: 'speedlimit', key: 'ENABLED', value: false});
+    t.stop();
+    t.w.close();
+});
+
 test('A refused save is shown on its row', async () => {
     const t = open(DATA());
     await go(t, 'topswipe');

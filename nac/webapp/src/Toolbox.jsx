@@ -133,6 +133,42 @@ export function NavigationSummary({item, values, compact}) {
     </div></div>;
 }
 
+export function SpeedSummary({item, values, compact}) {
+    const app = item.apps[0];
+    const on = (values.speedlimit || {}).ENABLED;
+    const state = statusOf(app, 'STATE');
+    const limit = /^(\d+) km\/h/.exec(state);
+    return <div className={compact ? 'np-compact np-speed-summary' : 'np-visual np-speed-summary'}><div>
+        {limit ? <svg viewBox="0 0 96 96" aria-label={limit[1] + ' km/h'} className="np-icon np-sign">
+            <circle cx="48" cy="48" r="41" fill="#fff" stroke="#d6322b" stroke-width="10"/>
+            <text x="48" y="60" text-anchor="middle" fill="#111" font-weight="bold"
+                font-size={limit[1].length > 2 ? 30 : 36} font-family="sans-serif">{limit[1]}</text>
+        </svg> : <Icon name="speedlimit"/>}
+        <div className="np-caption">{on ? 'Map limits on' : 'Map limits off'}</div>
+        <div className="np-head">{versionText(app.version)}</div>
+        {on ? !compact && state && <div className="np-zone-text">{state}</div> :
+            <div className="np-zone-text">The NAC’s own navigation sends the limit.</div>}
+    </div></div>;
+}
+
+function statusOf(app, key) {
+    const s = (app.settings || []).filter(setting => setting.key === key && setting.type === 'status')[0];
+    return s ? String(s.value) : '';
+}
+
+// Read-only facts, stacked so long values wrap between words. One map per line.
+export function SpeedStatus({rows}) {
+    if (!rows.length) { return null; }
+    return <section className="np-facts">{rows.map(row => {
+        const s = row.setting;
+        const lines = s.key === 'MAPS' ? String(s.value).split(', ') : [String(s.value)];
+        return <div key={s.key} className="np-fact" data-status={s.key}>
+            <div className="np-fact-label">{s.key === 'STATE' ? 'Now' : s.key === 'MAPS' ? 'Installed maps' : s.label}</div>
+            {lines.map((line, i) => <div key={i} className="np-fact-value">{line}</div>)}
+        </div>;
+    })}</section>;
+}
+
 export function ServiceSummary({app, compact}) {
     const readOnly = app.settings && app.settings.length > 0 && app.settings.every(s => s.type === 'status');
     return <div className={compact ? 'np-compact' : 'np-visual'}><div>
@@ -148,6 +184,9 @@ export function Preview({item, values, update, remote}) {
     if (item.icon === 'aanav') { return <NavigationSummary item={item} values={values}/>; }
     if (item.platform) { return <PlatformSummary item={item} values={values}/>; }
     if (item.key === 'appserver') { return <ServiceSummary app={item.apps[0]}/>; }
+    if (item.key === 'speedlimit' && !item.apps[0].problem && item.apps[0].settings && item.apps[0].settings.length) {
+        return <SpeedSummary item={item} values={values}/>;
+    }
     if (item.key === '#log') {
         return <div className="np-visual"><div><Icon name="logs"/>
             <div className="np-caption">Save before restart</div>

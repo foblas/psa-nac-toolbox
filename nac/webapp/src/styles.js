@@ -144,6 +144,12 @@ const toolbox = `
 .np .np-install-warning{display:block;color:#eef3f7;margin-top:6px;font-weight:normal;}
 .np .np-confirm button{min-width:0;width:48%;max-width:216px;margin:0;}
 .np .np-confirm button+button{margin-left:4%;}
+.np .np-facts{border-top:1px solid #304658;}
+.np .np-fact{padding:10px 6px;border-bottom:1px solid #2e4356;}
+.np .np-fact-label{font-size:15px;line-height:20px;color:#b3c5d6;margin-bottom:3px;}
+.np .np-fact-value{font-size:17px;line-height:23px;color:#9fd0ff;}
+.np .np-speed-summary .np-caption{margin-bottom:6px;}
+.np .np-speed-summary .np-head{margin:0;}
 @media screen and (min-width:900px){
   .np .np-access{font-size:19px;line-height:26px;padding-bottom:22px;}
   .np .np-access .st-lbl,.np .np-elm h2{font-size:24px;}
@@ -159,6 +165,9 @@ const toolbox = `
   .np .np-transfer,.np .np-recording,.np .np-downgrade{padding:12px 0 22px;margin-bottom:20px;}
   .np .np-transfer .np-btns{width:230px;}
   .np .np-transfer button{width:216px;height:60px;font-size:19px;}
+  .np .np-fact{padding:18px 6px;}
+  .np .np-fact-label{font-size:18px;line-height:24px;}
+  .np .np-fact-value{font-size:22px;line-height:30px;}
 }
 /* The HTTP launcher has no factory controls covering the bottom of the display. */
 .nac-app .app-shell.np-remote{max-height:none;}
@@ -192,6 +201,10 @@ const toolbox = `
   .np-remote .np-platform-summary .np-caption{margin-bottom:6px;}
   .np-remote .np-advanced .np-compact .np-map{display:none;}
   .np-remote .np-swipe .np-zone{text-align:center;}
+  .np-remote .np-speed-summary .np-caption{margin:0;}
+  .np-remote .np-speed-summary .np-zone-text{margin-top:2px;}
+  .np-remote .np-fact-label{font-size:14px;line-height:19px;}
+  .np-remote .np-fact-value{font-size:16px;line-height:22px;}
   .np-remote .np-swipe .np-screen{width:240px;height:90px;padding:0;margin:0 auto 10px;}
   .np-remote .np-swipe .np-zone-text{margin-top:3px;}
   .np-remote .np-swipe .np-preset{height:64px;padding-right:10px;}

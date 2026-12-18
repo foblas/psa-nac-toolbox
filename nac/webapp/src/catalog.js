@@ -98,6 +98,7 @@ export function summary(item, values) {
         if (!v.ENABLED) { return 'Off'; }
         if (app.app === 'aanav') { return v.CLUSTER ? 'On the cluster' : 'Directions on'; }
         if (app.app === 'topswipe') { return areaName(app.settings, v); }
+        if (app.app === 'speedlimit') { return 'Map limits on'; }
         return 'Enabled';
     }
     if (app.running !== null) { return app.running ? 'Running' : 'Not running'; }
