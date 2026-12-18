@@ -642,6 +642,9 @@ static void put_status(struct out *o, const char *key, const char *label, const 
 
 /* The settings of d with their values from the settings file (conf may be NULL);
  * the speed limits also with the maps and what they do now */
+static const char *elm327_problem(void);
+static void put_elm327_rows(struct out *o);
+
 static void put_settings(struct out *o, const char *app, const struct desc *d, const char *conf)
 {
     put(o, "[");
@@ -686,22 +689,33 @@ static void put_settings(struct out *o, const char *app, const struct desc *d, c
         put(o, ",");
         put_status(o, "MAPS", "Maps", text);
     }
+    if (!strcmp(app, "appserver") && !elm327_problem()) {
+        put(o, "%s", d->count ? "," : "");
+        put_elm327_rows(o);
+    }
     put(o, "]");
+}
+
+/* Why etc/elm327.conf can't be read (a missing file is fine: the defaults), else NULL */
+static const char *elm327_problem(void)
+{
+    char path[512];
+    snprintf(path, sizeof path, "%s/etc/elm327.conf", root);
+    char *conf = read_file(path, MAX_CONF, NULL);
+    if (!conf && errno != ENOENT)
+        return strerror(errno);
+    free(conf);
+    return NULL;
 }
 
 /* ELM327 settings are changed through the manager. Never send the PIN itself
  * over settings.json, which any page in the NAC's browser can read. */
-static void put_appserver_settings(struct out *o)
+static void put_elm327_rows(struct out *o)
 {
     char path[512], configured_port[64], port_text[16] = "Off";
     char adapter[BT_ADDRESS_LEN] = "", pin[17] = "";
     snprintf(path, sizeof path, "%s/etc/elm327.conf", root);
     char *conf = read_file(path, MAX_CONF, NULL);
-    if (!conf && errno != ENOENT) {
-        put(o, ",\"settings\":null,\"problem\":");
-        put_str(o, strerror(errno));
-        return;
-    }
     if (conf) {
         long port;
         if (conf_value(conf, "websocket", configured_port, sizeof configured_port) &&
@@ -710,13 +724,38 @@ static void put_appserver_settings(struct out *o)
         free(conf);
         elm327_conf_read(path, adapter, pin);
     }
-    put(o, ",\"settings\":[");
     put_status(o, "WEBSOCKET", "ELM327 WebSocket port", port_text);
     put(o, ",");
     put_status(o, "ADAPTER", "ELM327 Bluetooth adapter", adapter[0] ? adapter : "Automatic");
     put(o, ",");
     put_status(o, "PIN", "ELM327 Bluetooth PIN", pin[0] ? "Custom PIN" : "Default PIN");
+}
+
+/* App service without a description (installed before share/appserver/settings): the ELM327 rows only */
+static void put_appserver_settings(struct out *o)
+{
+    const char *why = elm327_problem();
+    if (why) {
+        put(o, ",\"settings\":null,\"problem\":");
+        put_str(o, why);
+        return;
+    }
+    put(o, ",\"settings\":[");
+    put_elm327_rows(o);
     put(o, "]");
+}
+
+int settings_conf_flag(const char *file, const char *key, int def)
+{
+    char path[512], value[16];
+    long v = def;
+    snprintf(path, sizeof path, "%s/%s", root, file);
+    char *conf = read_file(path, MAX_CONF, NULL);
+    if (!conf)
+        return def;
+    int ok = conf_value(conf, key, value, sizeof value) && parse_long(value, &v) && (v == 0 || v == 1);
+    free(conf);
+    return ok ? (int)v : def;
 }
 
 /* ---- programs ----------------------------------------------------------- */
@@ -887,8 +926,8 @@ static char *get_reply(void)
         put_str(&o, version);
         put(&o, ",\"running\":%s", app_running(names[i], procs));
         int appserver = !strcmp(names[i], "appserver");
-        int have = appserver ? 0 : read_desc(names[i], d);
-        if (appserver) {
+        int have = read_desc(names[i], d);
+        if (appserver && have <= 0) {
             put_appserver_settings(&o);
         } else if (have > 0) {
             snprintf(conf_path, sizeof conf_path, "%s/%s", root, d->file);
@@ -1115,9 +1154,6 @@ static char *post_reply(const struct request *r)
     snprintf(path, sizeof path, "%s/apps/%s", root, r->app.s);
     if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode))
         return error_reply("unknown app %s", r->app.s);
-    if (!strcmp(r->app.s, "appserver"))
-        return error_reply("App service settings are read-only");
-
     struct desc *d = malloc(sizeof *d);
     if (!d)
         return NULL;

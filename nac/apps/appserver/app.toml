@@ -6,4 +6,5 @@ files = [
     "start.d/60-appserver.sh",
     "share/appserver/nac-page.js",
     "share/appserver/nac-page.html",
+    "share/appserver/settings",
 ]

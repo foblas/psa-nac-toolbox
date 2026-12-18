@@ -67,15 +67,28 @@
  * (a page on the NAC itself, e.g. share/appserver/nac-page.html) are accepted,
  * unless -o is given (tests).
  *
+ * Phones (-W port, on all addresses; 60-appserver.sh opens it in the firewall on
+ * the Wi-Fi client interface only, the bridge's network): GET / is the launcher
+ * share/appserver/nac-page.html, which loads the NAC settings page over WebSocket
+ * from the same address (?nacpage=1) and the page talks to ?api=1 there. Nothing
+ * else is served on that port, and WebSockets only with the Origin
+ * http://<the Host header>. All of it only while PHONE=1 in etc/appserver.conf
+ * (App service's switch on the page, read for every connection); otherwise / is
+ * a short page that says how to switch it on. The bridge's http://<bridge>/nac
+ * sends phones here: it knows the NAC's address from this service's connections,
+ * which say "User-Agent: nac-appserver" (fetch.c).
+ *
  * Usage: nac-appserver [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa]
  *                      [-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket]
  *                      [-A nav-socket] [-T turn-picture] [-K settings] [-y sink] [-E auto|bench|bluetooth-address] [-D port]
- *                      [-C custom-dir] [-L root] [-M] [-n] [-c] [-o] [-v] [-V]
+ *                      [-C custom-dir] [-L root] [-W port] [-M] [-n] [-c] [-o] [-v] [-V]
  *   -C  the custom folder whose apps' settings settings.json shows and changes
  *       (default SETTINGS_CUSTOM, /Data/mnt-wt/custom)
  *   -L  the folder logs.json takes for / (logcopy.h; tests)
  *   -D  also listen on all addresses at this port for PC tools: /ws speaks the bridge's
  *       diagnostic protocol over the ELM327 (PyPSADiag's Websocket mode; needs -E)
+ *   -W  also listen on all addresses at this port for phones: the NAC settings page
+ *       (see above)
  *   -s  the spy device (default /dev/vuc_spy; "" = no car data)
  *   -S  the socket nac-vucspy reads the copies from (default SPY_SOCKET)
  *   -A  the socket the Android Auto hook sends turns to (default NAV_SOCKET; "" = none)
@@ -160,6 +173,7 @@ static int elm327_enabled;
 static int elm327_bench;
 /* -D: the ELM327 for PC tools (PyPSADiag's Websocket mode) at ws://<NAC>:<port>/ws. */
 static int psa_port;
+static int phone_port;  /* -W: the NAC page for phones on the bridge's Wi-Fi */
 static pthread_mutex_t elm327_write_lock = PTHREAD_MUTEX_INITIALIZER;
 static volatile sig_atomic_t stop;
 static const char *spy_path = "/dev/vuc_spy";
@@ -280,6 +294,7 @@ static void free_copy(struct copy *c)
 struct conn {
     int fd;
     int network;     /* accepted on the -D listener: PC tools, /ws only */
+    int phone;       /* accepted on the -W listener: the NAC page for phones */
     char buf[MAX_REQUEST + 1];
     size_t have;     /* bytes in buf */
     size_t used;     /* bytes of buf already consumed */
@@ -1230,6 +1245,66 @@ static enum resource resource_of(const char *query)
     return strcmp(v, "app-bundle") == 0 ? BUNDLE : UNKNOWN;
 }
 
+/* --- the -W listener: the NAC page for phones on the bridge's Wi-Fi ------------ */
+
+#define PHONE_CONF "etc/appserver.conf"
+#define PHONE_LAUNCHER "share/appserver/nac-page.html"
+
+/* App service's switch (PHONE=1 in etc/appserver.conf), read for every connection so
+ * that a change on the NAC page counts at once (apply=live in share/appserver/settings). */
+static int phone_allowed(void)
+{
+    return settings_conf_flag(PHONE_CONF, "PHONE", 0);
+}
+
+static void http_reply(int fd, const char *status, const char *type, const char *body, size_t len)
+{
+    char head[256];
+    int n = snprintf(head, sizeof head,
+                     "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n"
+                     "Connection: close\r\n\r\n", status, type, len);
+    if (send_all(fd, head, (size_t)n) == 0)
+        send_all(fd, body, len);
+}
+
+/* A plain GET on the -W listener: / is the launcher, which loads the page from here. */
+static void serve_phone_http(struct conn *c, const char *target)
+{
+    static const char off[] =
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>NAC</title></head>"
+        "<body style=\"margin:0;padding:24px;background:#111;color:#fff;font:18px sans-serif\">"
+        "<p>Phone access to the NAC page is off.</p>"
+        "<p>To switch it on, open the NAC page on the NAC's screen (the NAC button in the bridge app), "
+        "select App service and switch on the phone access.</p></body></html>";
+    if (strcmp(target, "/") != 0) {
+        http_error(c->fd, "404 Not Found", "nac-appserver: not found\n");
+        return;
+    }
+    if (!phone_allowed()) {
+        http_reply(c->fd, "403 Forbidden", "text/html; charset=utf-8", off, sizeof off - 1);
+        return;
+    }
+    char path[512];
+    size_t size = 0;
+    snprintf(path, sizeof path, "%s/%s", settings_dir(), PHONE_LAUNCHER);
+    char *page = load_path(path, &size);
+    if (!page) {
+        http_error(c->fd, "404 Not Found", "nac-appserver: the NAC page is not installed\n");
+        return;
+    }
+    http_reply(c->fd, "200 OK", "text/html; charset=utf-8", page, size);
+    free(page);
+}
+
+/* The Origin of a page served from this address: http://<the Host header> */
+static int same_origin(const char *head, const char *origin)
+{
+    char host[128];
+    return header(head, "Host", host, sizeof host) && host[0] &&
+           strncmp(origin, "http://", 7) == 0 && strcmp(origin + 7, host) == 0;
+}
+
 static void handle(struct conn *c)
 {
     set_timeout(c->fd, SO_RCVTIMEO, 3000);
@@ -1242,7 +1317,12 @@ static void handle(struct conn *c)
         http_error(c->fd, "405 Method Not Allowed", "nac-appserver: GET only\n");
         return;
     }
-    char upgrade[32], key[64], origin[256] = "", version[8] = "";
+    char upgrade[32] = "", key[64], origin[256] = "", version[8] = "";
+    if (c->phone && (!header(c->buf, "Upgrade", upgrade, sizeof upgrade) || strcasecmp(upgrade, "websocket") != 0)) {
+        target[strcspn(target, "?")] = '\0';
+        serve_phone_http(c, target);
+        return;
+    }
     if (!header(c->buf, "Upgrade", upgrade, sizeof upgrade) || strcasecmp(upgrade, "websocket") != 0 ||
         !header(c->buf, "Sec-WebSocket-Key", key, sizeof key)) {
         http_error(c->fd, "400 Bad Request", "nac-appserver: WebSocket only\n");
@@ -1257,7 +1337,12 @@ static void handle(struct conn *c)
     /* "null": the data: start page. "file://": a page on the NAC's own disk, such as
      * share/appserver/nac-page.html (the NAC settings page on its own); the browser
      * sends that for every file: page. */
-    if (!any_origin && !c->network && strcmp(origin, "null") != 0 && strcmp(origin, "file://") != 0) {
+    if (c->phone && (!same_origin(c->buf, origin) || !phone_allowed())) {
+        debug("phone: refused origin '%s' for %s", origin, target);
+        http_error(c->fd, "403 Forbidden", "nac-appserver: only the NAC page from this address may connect\n");
+        return;
+    }
+    if (!any_origin && !c->network && !c->phone && strcmp(origin, "null") != 0 && strcmp(origin, "file://") != 0) {
         debug("refused origin '%s' for %s", origin, target);
         http_error(c->fd, "403 Forbidden", "nac-appserver: only the NAC start page may connect\n");
         return;
@@ -1273,6 +1358,9 @@ static void handle(struct conn *c)
     /* The -D listener serves PC tools only the diagnostic protocol over the ELM327. */
     if (c->network)
         what = strcmp(target, "/ws") == 0 ? PSADIAG : UNSUPPORTED;
+    /* Phones get the NAC page and its API only. */
+    if (c->phone && what != PAGE && what != API)
+        what = UNSUPPORTED;
     if ((strcmp(target, "/") != 0 && what != DIAG && what != ELM327 && what != PSADIAG) || what == UNSUPPORTED) {
         http_error(c->fd, "400 Bad Request", "nac-appserver: unsupported request\n");
         return;
@@ -1496,11 +1584,32 @@ static void write_pidfile(const char *path)
 static void on_signal(int sig) { (void)sig; stop = 1; }
 static void on_refresh(int sig) { (void)sig; refresh_requested = 1; }
 
+/* A listening socket on all addresses (-D, -W); -1 after saying why not. */
+static int listen_any(int port)
+{
+    int one = 1;
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_in any;
+    memset(&any, 0, sizeof any);
+    any.sin_family = AF_INET;
+    any.sin_port = htons((uint16_t)port);
+    any.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (fd >= 0)
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (fd < 0 || bind(fd, (struct sockaddr *)&any, sizeof any) < 0 || listen(fd, 4) < 0) {
+        fprintf(stderr, "can't listen on port %d: %s\n", port, strerror(errno));
+        if (fd >= 0)
+            close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 int main(int argc, char **argv)
 {
     const char *address = DEFAULT_ADDRESS, *pidfile = DEFAULT_PIDFILE, *root = "";
     int port = DEFAULT_PORT, opt, once = 0;
-    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:A:T:K:y:E:D:C:L:m:MncovV")) != -1) {
+    while ((opt = getopt(argc, argv, "l:P:w:p:u:i:B:s:S:A:T:K:y:E:D:C:L:W:m:MncovV")) != -1) {
         switch (opt) {
         case 'l': address = optarg; break;
         case 'P': port = atoi(optarg); break;
@@ -1525,6 +1634,7 @@ int main(int argc, char **argv)
         case 'D': psa_port = atoi(optarg); break;
         case 'C': settings_root(optarg); break;
         case 'L': root = optarg; logcopy_root(optarg); break;
+        case 'W': phone_port = atoi(optarg); break;
         case 'm': return speedlimit_check_file(optarg);
         case 'c': once = 1; break;
         case 'o': any_origin = 1; break;
@@ -1533,7 +1643,7 @@ int main(int argc, char **argv)
         default:
             fprintf(stderr, "usage: %s [-l address] [-P port] [-w www] [-p pidfile] [-u nac-urlpsa] "
                     "[-i seconds] [-B host[:port]] [-s spy-device] [-S spy-socket] [-A nav-socket] [-K settings] [-y sink] "
-                    "[-E auto|bench|bluetooth-address] [-D port] [-C custom-dir] [-L root] [-m speed-map] [-n] [-c] [-o] [-v] [-V]\n", argv[0]);
+                    "[-E auto|bench|bluetooth-address] [-D port] [-C custom-dir] [-L root] [-W port] [-m speed-map] [-n] [-c] [-o] [-v] [-V]\n", argv[0]);
             return 2;
         }
     }
@@ -1544,6 +1654,10 @@ int main(int argc, char **argv)
     }
     if (psa_port && (!elm327_enabled || elm327_bench || psa_port < 1 || psa_port > 65535)) {
         fprintf(stderr, "-D requires -E auto or a Bluetooth MAC address, and a port\n");
+        return 2;
+    }
+    if (phone_port < 0 || phone_port > 65535 || (phone_port && (phone_port == port || phone_port == psa_port))) {
+        fprintf(stderr, "-W requires a port of its own\n");
         return 2;
     }
     srand((unsigned)time(NULL) ^ (unsigned)getpid());
@@ -1575,22 +1689,11 @@ int main(int argc, char **argv)
         fprintf(stderr, "can't listen on %s:%d: %s\n", address, port, strerror(errno));
         return 1;
     }
-    /* -D: all addresses; the session launcher opens the port in the NAC's firewall. */
-    int psa_srv = -1;
-    if (psa_port) {
-        psa_srv = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        struct sockaddr_in any;
-        memset(&any, 0, sizeof any);
-        any.sin_family = AF_INET;
-        any.sin_port = htons((uint16_t)psa_port);
-        any.sin_addr.s_addr = htonl(INADDR_ANY);
-        if (psa_srv >= 0)
-            setsockopt(psa_srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-        if (psa_srv < 0 || bind(psa_srv, (struct sockaddr *)&any, sizeof any) < 0 || listen(psa_srv, 4) < 0) {
-            fprintf(stderr, "can't listen on port %d: %s\n", psa_port, strerror(errno));
-            return 1;
-        }
-    }
+    /* -D and -W: all addresses; the start script opens the ports in the NAC's firewall. */
+    int psa_srv = psa_port ? listen_any(psa_port) : -1;
+    int phone_srv = phone_port ? listen_any(phone_port) : -1;
+    if ((psa_port && psa_srv < 0) || (phone_port && phone_srv < 0))
+        return 1;
     write_pidfile(pidfile);
     if (spy_path && *spy_path)
         spy_start(spy_path, spy_socket);
@@ -1607,6 +1710,8 @@ int main(int argc, char **argv)
         say("ELM327 for PC tools on ws://<NAC>:%d/ws", psa_port);
         elm327_link_init(&psa_link, elm327_address, NULL);
     }
+    if (phone_port)
+        say("NAC page for phones on http://<NAC>:%d/ (while PHONE=1 in %s)", phone_port, PHONE_CONF);
 
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -1619,14 +1724,27 @@ int main(int argc, char **argv)
     if (psa_port && pthread_create(&link_keeper, &attr, psa_keeper, NULL) != 0)
         say("can't start the ELM327 keeper: %s", strerror(errno));
     while (!stop) {
-        struct pollfd listeners[2] = {{.fd = srv, .events = POLLIN}, {.fd = psa_srv, .events = POLLIN}};
-        if (poll(listeners, psa_srv >= 0 ? 2 : 1, -1) < 0) {
+        enum { ON_LOCAL, ON_NETWORK, ON_PHONE } kinds[3] = {ON_LOCAL};
+        struct pollfd listeners[3] = {{.fd = srv, .events = POLLIN}};
+        nfds_t count = 1;
+        if (psa_srv >= 0) {
+            kinds[count] = ON_NETWORK;
+            listeners[count++] = (struct pollfd){.fd = psa_srv, .events = POLLIN};
+        }
+        if (phone_srv >= 0) {
+            kinds[count] = ON_PHONE;
+            listeners[count++] = (struct pollfd){.fd = phone_srv, .events = POLLIN};
+        }
+        if (poll(listeners, count, -1) < 0) {
             if (errno != EINTR)
                 say("poll: %s", strerror(errno));
             continue;
         }
-        int network = psa_srv >= 0 && (listeners[1].revents & POLLIN);
-        int fd = accept4(network ? psa_srv : srv, NULL, NULL, SOCK_CLOEXEC);
+        nfds_t ready = 0;
+        while (ready + 1 < count && !(listeners[ready].revents & POLLIN))
+            ready++;
+        int network = kinds[ready] == ON_NETWORK, phone = kinds[ready] == ON_PHONE;
+        int fd = accept4(listeners[ready].fd, NULL, NULL, SOCK_CLOEXEC);
         if (fd < 0) {
             if (errno != EINTR)
                 say("accept: %s", strerror(errno));
@@ -1651,6 +1769,7 @@ int main(int argc, char **argv)
         }
         c->fd = fd;
         c->network = network;
+        c->phone = phone;
         if (pthread_create(&t, &attr, client_thread, c) != 0) {
             close(fd);
             free(c);

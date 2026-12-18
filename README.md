@@ -32,7 +32,7 @@ It has two parts:
 | **Android Auto turns** | Receives the next turn from Android Auto and can show it on the display in the instrument cluster, if that supports it ([notes](docs/research/ANDROID_AUTO.md)) |
 | **Swipe volume** | Drag along the top bar of the screen to change the volume |
 | **Speed limits** | Sends the speed limit from OpenStreetMap instead of the old TomTom map; you make and renew the map yourself ([guide](docs/guides/SPEED_LIMITS.md)) |
-| **App service** | Serves the web app of a separate VAN/CAN bridge project, and the NAC settings page, from the NAC itself ([notes](docs/development/WEBAPP_ROADMAP.md)) |
+| **App service** | Serves the web app of a separate VAN/CAN bridge project, and the NAC settings page, from the NAC itself ([notes](docs/development/WEBAPP_ROADMAP.md)); the settings page can also open on a phone ([guide](docs/guides/NAC_PAGE_ON_PHONE.md)) |
 | **USB updater** | Installs, updates and removes the apps from a FAT32 USB stick ([guide](docs/guides/USB_UPDATES.md)) |
 
 ![The next turn from Google Maps on the instrument cluster: the lane to take, the distance to the turn, the distance left and the arrival time, next to Android Auto on the NAC's screen](docs/images/android-auto-turns.jpg)

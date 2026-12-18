@@ -155,7 +155,9 @@ def parse_status(output: str) -> Status:
 
 
 def valid_websocket_port(port: int) -> bool:
-    return 1024 <= port <= 65535 and port not in (PORT, 18301, 18304)
+    # 18301: a second test copy on the bench; 18303: the NAC page for phones (60-appserver.sh -W);
+    # 18304: tools/elm327_pypsadiag.py
+    return 1024 <= port <= 65535 and port not in (PORT, 18301, 18303, 18304)
 
 
 def websocket_read_command() -> str:

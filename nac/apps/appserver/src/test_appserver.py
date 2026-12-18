@@ -23,6 +23,12 @@ import time
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "out"
 SERVER = os.path.join(OUT, "appserver-host")
+# share/appserver/settings as installed (the build machine gets only the sources)
+DESCRIPTION = """title=App service
+file=etc/appserver.conf
+apply=live
+PHONE  bool  -      0        "Open this page from a phone on the bridge's Wi-Fi (http://<bridge>/nac)"
+"""
 failures = []
 
 
@@ -279,6 +285,7 @@ class FakeBridge:
         self.meta_override = {}
         self.cut = None  # stop sending after this many bytes of the bundle
         self.requests = []
+        self.user_agents = []
         self.api_requests = []
         # as the bridge writes it (CarStateJson): values above 2^53 as decimal strings
         self.carstate = {"Trip1Speed": 42, "Speed": 9999, "AlertHistory1": str(2 ** 60)}
@@ -339,6 +346,8 @@ class FakeBridge:
                 req, _, rest = req.partition(b"\r\n\r\n")
                 path = req.split(b" ")[1].decode()
                 self.requests.append(path)
+                self.user_agents += [line.split(b":", 1)[1].strip().decode() for line in req.split(b"\r\n")
+                                     if line.lower().startswith(b"user-agent:")]
                 key = [line.split(b":", 1)[1].strip() for line in req.split(b"\r\n")
                        if line.lower().startswith(b"sec-websocket-key")][0]
                 c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -1386,10 +1395,110 @@ def test_appservice_settings():
             check(status(port) == {"WEBSOCKET": "8765", "ADAPTER": "02:00:00:00:00:01", "PIN": "Custom PIN"},
                   "configured ELM327 settings are shown without the PIN")
             got = api(port, "settings.json", {"app": "appserver", "key": "websocket", "value": 8766}, "POST")
-            check(got and not got.get("ok") and "read-only" in got.get("error", ""),
-                  f"App service writes are refused: {got}")
+            check(got and not got.get("ok") and "no settings" in got.get("error", ""),
+                  f"App service writes are refused without a description: {got}")
             with open(path) as f:
                 check(f.read() == conf, "POST did not change ELM327 config")
+
+            # With its description (share/appserver/settings): PHONE first, then the ELM327 rows
+            os.makedirs(os.path.join(custom, "share", "appserver"))
+            with open(os.path.join(custom, "share", "appserver", "settings"), "w") as f:
+                f.write(DESCRIPTION)
+            app = api(port, "settings.json")["data"]["apps"][0]
+            rows = app["settings"]
+            check([r["key"] for r in rows] == ["PHONE", "WEBSOCKET", "ADAPTER", "PIN"] and
+                  rows[0]["type"] == "bool" and rows[0]["value"] is False and app.get("apply") == "reload",
+                  f"App service: the phone switch, off, then the ELM327 rows: {app}")
+            got = api(port, "settings.json", {"app": "appserver", "key": "PHONE", "value": True}, "POST")
+            check(got and got.get("ok") and got["data"]["applied"] == "reloaded", f"PHONE switched on: {got}")
+            with open(os.path.join(custom, "etc", "appserver.conf")) as f:
+                check(f.read().strip() == "PHONE=1", "PHONE=1 written")
+            got = api(port, "settings.json", {"app": "appserver", "key": "WEBSOCKET", "value": "1"}, "POST")
+            check(got and not got.get("ok"), f"the ELM327 rows stay read-only: {got}")
+        finally:
+            p.terminate()
+            p.wait(5)
+
+
+def http_get(port, path, host=None):
+    """(status line, headers, body) of a plain GET"""
+    s = socket.create_connection(("127.0.0.1", port), timeout=5)
+    s.sendall(f"GET {path} HTTP/1.1\r\nHost: {host or f'127.0.0.1:{port}'}\r\n\r\n".encode())
+    data = b""
+    while True:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        data += chunk
+    s.close()
+    head, _, body = data.partition(b"\r\n\r\n")
+    lines = head.decode().split("\r\n")
+    headers = {k.strip().lower(): v.strip() for k, _, v in (line.partition(":") for line in lines[1:])}
+    return lines[0], headers, body
+
+
+def test_phone_page():
+    """-W: the launcher over http and the page and its API over WebSocket, only while PHONE=1,
+    and only from a page of that address."""
+    with tempfile.TemporaryDirectory() as www:
+        custom = os.path.join(www, "custom")
+        os.makedirs(os.path.join(custom, "share", "appserver"))
+        os.makedirs(os.path.join(custom, "etc"))
+        conf = os.path.join(custom, "etc", "appserver.conf")
+        launcher = b"<!DOCTYPE html><title>launcher</title>"
+        with open(os.path.join(custom, "share", "appserver", "nac-page.html"), "wb") as f:
+            f.write(launcher)
+        with open(os.path.join(custom, "share", "appserver", "nac-page.js"), "wb") as f:
+            f.write(b"page();")
+        phone = 20000 + os.getpid() % 20000 + 1
+        origin = f"http://127.0.0.1:{phone}"
+        p, port = start(www, "-s", "", "-A", "", "-M", "-C", custom, "-W", str(phone))
+        try:
+            status, headers, body = http_get(phone, "/")
+            check(status.startswith("HTTP/1.1 403") and b"off" in body, f"PHONE missing: off: {status} {body[:80]}")
+            ws = Ws(phone, "/?nacpage=1", origin=origin)
+            check(ws.status.startswith("HTTP/1.1 403"), f"PHONE missing: no WebSocket: {ws.status}")
+
+            with open(conf, "w") as f:
+                f.write("PHONE=1\n")
+            status, headers, body = http_get(phone, "/?x=1")
+            check(status == "HTTP/1.1 200 OK" and body == launcher and headers.get("cache-control") == "no-store" and
+                  headers.get("content-type", "").startswith("text/html"), f"the launcher: {status} {headers} {body}")
+            status, _, _ = http_get(phone, "/nac-page.js")
+            check(status.startswith("HTTP/1.1 404"), f"nothing else over http: {status}")
+
+            ws = Ws(phone, "/?nacpage=1", origin=origin)
+            msgs = ws.all()
+            check(ws.status.startswith("HTTP/1.1 101") and len(msgs) == 2 and msgs[1] == b"page();",
+                  f"the page from the same address: {ws.status} {msgs}")
+            ws = Ws(phone, "/?api=1", origin=origin)
+            ws.send(0x1, json.dumps({"method": "GET", "path": "nacpage.json", "data": None}).encode())
+            msgs = ws.all()
+            check(msgs and json.loads(msgs[0]).get("ok") is True, f"its API: {msgs}")
+            for path, o in (("/?nacpage=1", "null"), ("/?nacpage=1", "file://"), ("/?nacpage=1", "http://evil.example"),
+                            ("/?nacpage=1", None), ("/", origin), ("/?resource=app-bundle", origin),
+                            ("/?refresh=1", origin), ("/ws", origin)):
+                ws = Ws(phone, path, origin=o)
+                check(not ws.status.startswith("HTTP/1.1 101"), f"refused on the phone port: {path} {o}: {ws.status}")
+                ws.close()
+            ws = Ws(port, "/?nacpage=1", origin=origin)
+            check(ws.status.startswith("HTTP/1.1 403"), f"the local port keeps its Origin rule: {ws.status}")
+
+            with open(conf, "w") as f:
+                f.write("PHONE=0\n")
+            status, _, _ = http_get(phone, "/")
+            check(status.startswith("HTTP/1.1 403"), f"PHONE=0 counts at once: {status}")
+        finally:
+            p.terminate()
+            p.wait(5)
+
+    bridge = FakeBridge(b"boot", envelope(100))
+    with tempfile.TemporaryDirectory() as www:
+        p, port = start(www, "-s", "", "-A", "", "-M", "-B", f"127.0.0.1:{bridge.port}")
+        try:
+            api(port, "carstate.json")
+            check(bridge.user_agents and set(bridge.user_agents) == {"nac-appserver"},
+                  f"the service names itself to the bridge: {bridge.user_agents}")
         finally:
             p.terminate()
             p.wait(5)
@@ -1869,6 +1978,7 @@ test_appservice_settings()
 test_speedlimit_settings()
 test_settings_restart()
 test_nac_page()
+test_phone_page()
 test_cluster_sender()
 test_cluster_popup_sender()
 test_cluster_lane_sender()

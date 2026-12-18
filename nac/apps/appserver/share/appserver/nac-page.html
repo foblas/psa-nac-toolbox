@@ -13,9 +13,14 @@
 // app does (?nacpage=1, chunks-v1: metadata, then the text; NAC_SETTINGS_PLAN.md)
 // and writes it into a full-screen iframe. The page's Back ('nac-close') goes back
 // to the page the browser showed before. ES5: the NAC's browser is an old WebKit.
+// A phone on the bridge's Wi-Fi gets this file from nac-appserver over http
+// (http://<NAC>:18303/, where the bridge's /nac sends it): then the page and its
+// API come from that same address, passed to the page as window.NAC_ENDPOINT.
 (function () {
     var meta = null, received = 0, chunks = [];
-    var socket = new WebSocket('ws://127.0.0.1:18300/?nacpage=1');
+    var host = location.protocol === 'http:' ? location.host : '127.0.0.1:18300';
+    var endpoint = 'ws://' + host + '/';
+    var socket = new WebSocket(endpoint + '?nacpage=1');
     function say(text) {
         socket.onclose = null;
         document.body.textContent = text;
@@ -27,7 +32,8 @@
         var doc = frame.contentDocument;
         doc.open();
         doc.write('<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">' +
-            '</head><body style="margin:0;background:#111"><script>' + page + '</scr' + 'ipt></body></html>');
+            '</head><body style="margin:0;background:#111"><script>window.NAC_ENDPOINT=' +
+            JSON.stringify(endpoint) + ';</scr' + 'ipt><script>' + page + '</scr' + 'ipt></body></html>');
         doc.close();
         // Only the top-level page has Device and HMI. Let Toolbox map the IDs
         // with its copy of the Bridge palette so this loader needs no colour table.
@@ -56,7 +62,7 @@
         show(chunks.join(''));
     };
     socket.onclose = function () {
-        say('Cannot load the NAC page from nac-appserver (ws://127.0.0.1:18300).');
+        say('Cannot load the NAC page from nac-appserver (' + endpoint + ').');
     };
     window.addEventListener('message', function (event) {
         if (event.data === 'nac-close') { history.back(); }

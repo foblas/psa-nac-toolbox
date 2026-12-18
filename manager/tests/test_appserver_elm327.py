@@ -15,7 +15,7 @@ def test_parse_websocket():
 
 def test_ports():
     assert asv.valid_websocket_port(18302)
-    for port in (80, 1023, 18300, 18301, 18304, 70000):
+    for port in (80, 1023, 18300, 18301, 18303, 18304, 70000):
         assert not asv.valid_websocket_port(port)
     with pytest.raises(ValueError):
         asv.websocket_set_command(18300)
@@ -35,5 +35,5 @@ def test_start_script_reads_the_setting():
     from nac_manager import remote_files
     script = remote_files.read(asv.START).decode()
     assert "\r" not in script
-    assert 'exec "$B" -w "$W" -p "$PIDFILE" -E auto -D "$PORT"' in script
+    assert 'exec "$B" -w "$W" -p "$PIDFILE" -W "$PHONE_PORT" -E auto -D "$PORT"' in script
     assert "iptables -w -I INPUT 1 -p tcp --dport \"$PORT\" -j ACCEPT" in script

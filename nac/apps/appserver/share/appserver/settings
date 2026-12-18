@@ -1,0 +1,7 @@
+# App service controls for the NAC settings page (nac-appserver reads them itself).
+# The ELM327 rows after these are read-only: they are set in the manager.
+title=App service
+file=etc/appserver.conf
+apply=live
+# KEY  TYPE  RANGE  DEFAULT  LABEL
+PHONE  bool  -      0        "Open this page from a phone on the bridge's Wi-Fi (http://<bridge>/nac)"

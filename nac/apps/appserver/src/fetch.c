@@ -166,7 +166,9 @@ int wsc_connect(struct wsc *c, const char *host, int port, const char *path, int
     base64(nonce, sizeof nonce, key);
     int n = snprintf(req, sizeof req,
                      "GET %.1024s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                     "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nOrigin: null\r\n\r\n",
+                     "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nOrigin: null\r\n"
+                     /* The bridge learns the NAC's address from this for its /nac link to the NAC page. */
+                     "User-Agent: nac-appserver\r\n\r\n",
                      path, host, port, key);
     if (send_all(fd, req, (size_t)n) < 0) {
         snprintf(err, errcap, "%s: sending the request failed", path);

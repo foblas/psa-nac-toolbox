@@ -86,7 +86,8 @@ def test_nac_page_preset_is_the_loader_the_app_service_installs(tmp_path):
     page = remote_files.local_path(appserver.PAGE_LOADER).read_bytes()
     assert b"\r" not in page and page.isascii()
     text = page.decode()
-    assert "ws://127.0.0.1:18300/?nacpage=1" in text and "nac-close" in text
+    # on the NAC from 127.0.0.1:18300; on a phone (http://<NAC>:18303/) from the address it came from
+    assert "'127.0.0.1:18300'" in text and "'?nacpage=1'" in text and "nac-close" in text
     assert "</scr' + 'ipt>" in text and text.count("</script>") == 1  # the outer one only
     res = browser.parse_open(_run(tmp_path, url))
     assert res.loaded and (tmp_path / "url").read_text() == url

@@ -6,8 +6,10 @@ import {createSocketBridge} from './shared/socketBridge';
 import {BRANDS, DEFAULT_THEME, themeCss, themeFor} from './shared/theme';
 import {readPalette} from './model';
 
-// nac-appserver on the NAC: the page talks to it only, never to the bridge.
-export const ENDPOINT = 'ws://127.0.0.1:18300/';
+// nac-appserver on the NAC: the page talks to it only, never to the bridge. Opened on a phone
+// (http://<NAC>:18303/, from the bridge's /nac), the launcher nac-page.html sets NAC_ENDPOINT
+// to the address it came from.
+export const ENDPOINT = (typeof window !== 'undefined' && window.NAC_ENDPOINT) || 'ws://127.0.0.1:18300/';
 
 // The contract with the bridge's web app (NAC_SETTINGS_PLAN.md, "Opening it and going back"):
 // the app writes this script into a full-screen iframe and posts

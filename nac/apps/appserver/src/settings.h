@@ -36,7 +36,8 @@
  *   when one can't be read. A value in the file that isn't valid is shown as
  *   the default, with "invalid":"<what the file says>".
  *   App service has read-only {"key":...,"type":"status","label":...,"value":...}
- *   rows for ELM327. The PIN row reports whether a custom PIN is configured.
+ *   rows for ELM327, after the settings of its description (PHONE) when it has
+ *   one. The PIN row reports whether a custom PIN is configured.
  *   speedlimit has two such rows after its settings: what it does now, its maps.
  *   "log" is the end of CUSTOM/update.log (what the USB sticks did).
  *
@@ -77,5 +78,9 @@ int settings_api(const char *request, char **reply);
  * for another path; -1 when it names path but can't be read. */
 int settings_request(const char *request, const char *path, const char *key, char *method, size_t method_size,
                      char *value, size_t value_size);
+
+/* A 0/1 key of a settings file under the custom folder (file: e.g. "etc/appserver.conf"),
+ * read as settings.json reads it; def when the file, the key or a valid value is missing. */
+int settings_conf_flag(const char *file, const char *key, int def);
 
 #endif

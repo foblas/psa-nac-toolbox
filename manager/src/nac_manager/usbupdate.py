@@ -47,8 +47,11 @@ APP_NAMES = {app: data["name"] for app, data in CATALOG.items()}
 # The apps with an on/off switch, the first setting of share/<app>/settings,
 # off by default (tests/test_usbupdate.py checks it): a release installs every
 # app, and the NAC settings page switches them on. The App service (which
-# serves that page) and the USB updater have none: they are the platform.
-SWITCHED = tuple(app for app, files in APPS.items() if f"share/{app}/settings" in files)
+# serves that page) and the USB updater have none: they are the platform. (The
+# App service's settings description has only its phone access, off by default.)
+PLATFORM = ("appserver", ME)
+SWITCHED = tuple(app for app, files in APPS.items()
+                 if f"share/{app}/settings" in files and app not in PLATFORM)
 
 # The version recorded for an app the manager installed: not a number, so any
 # package on a stick counts as different and installs.
