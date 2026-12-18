@@ -224,6 +224,7 @@ test('The download address follows the phone launcher\'s endpoint', () => {
     assert.equal(w.NacPage.logsUrl('ws://192.168.100.29:18303/'), 'http://192.168.100.29:18303/logs.zip');
     assert.equal(w.NacPage.logsUrl('ws://10.0.0.2:18303'), 'http://10.0.0.2:18303/logs.zip');
     assert.equal(w.NacPage.logsUrl(undefined), null);
+    assert.equal(w.NacPage.logsUrl('ws://127.0.0.1:18300/'), null);
     w.close();
 });
 
@@ -542,8 +543,10 @@ test('Without a parent, Back posts nothing and reloads; in an iframe it posts na
     dom.window.addEventListener('message', event => posted.push(event.data));
     fakeServer(frame, DATA());
     likeNac(frame);
+    frame.NAC_ENDPOINT = 'ws://127.0.0.1:18300/';
     frame.eval(page);
     await until(() => frame.document.querySelector('.st-back'), 'the page in the iframe');
+    assert.equal(frame.document.querySelector('.np-remote'), null);
     frame.dispatchEvent(new frame.MessageEvent('message', {source: dom.window,
         data: {type: 'nac-ambience', brand: 0, id: 5}}));
     await until(() => frame.document.querySelector('[data-theme="ap-5"]'), 'standalone yellow theme');

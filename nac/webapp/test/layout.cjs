@@ -35,6 +35,7 @@ async function check(browser, width, height) {
     await page.setContent('<!DOCTYPE html><body></body>');
     await page.addScriptTag({content: 'window.fake = ' + fakeServer.toString()});
     await page.evaluate(apps => {
+        window.NAC_ENDPOINT = 'ws://127.0.0.1:18300/';
         window.server = window.fake(window, {api: 1, apps, log: Array(50).fill('USB update log entry').concat(
             'NAC USB update, 2026-12-16 00:14:05', 'nac-release-14.tar.gz: invalid NAC release archive')});
         window.server.drives = Array.from({length: 8}, (_, i) => ({id: String(i), name: 'Drive ' + i}));

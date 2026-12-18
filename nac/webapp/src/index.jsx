@@ -69,6 +69,8 @@ function close() {
 // install. Its address, http://<NAC>:18303/; null on the NAC, which has nowhere to put a
 // download and no files to send.
 export function phoneBase(endpoint) {
+    // The standalone file launcher also sets NAC_ENDPOINT, to the NAC-only socket.
+    if (endpoint === 'ws://127.0.0.1:18300/' || endpoint === 'ws://127.0.0.1:18300') { return null; }
     return typeof endpoint === 'string' && endpoint.indexOf('ws://') === 0 ?
         'http://' + endpoint.slice(5).replace(/\/?$/, '/') : null;
 }
