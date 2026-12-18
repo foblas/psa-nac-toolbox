@@ -261,6 +261,37 @@ async function checkRemote(browser, width, height) {
     assert.deepEqual(await page.evaluate(() => server.requests.filter(r => r.method === 'POST' && r.data.app === 'aanav')
         .map(r => r.data.key).sort()), ['CLUSTER', 'CLUSTER_OFFSET', 'ENABLED']);
     await page.click('.st-back');
+    async function swipeView(key, name) {
+        await page.click('[data-key="' + key + '"]');
+        await checkWidth();
+        assert.equal(await page.locator('.np-zone:visible').count(), 1);
+        if (process.env.NAC_SHOTS) {
+            await page.screenshot({path: path.join(process.env.NAC_SHOTS, width + '-' + name + '.png')});
+        }
+    }
+    await swipeView('topswipe', 'swipe');
+    await swipeView('#gesture', 'gesture');
+    await swipeView('#movement', 'movement');
+    await page.click('.st-back');
+    await page.click('.st-back');
+    await swipeView('#zone', 'zone');
+    await swipeView('#bounds', 'bounds');
+    await page.click('[data-path="ZONE_X0"] button:last-child');
+    await page.click('.st-back');
+    await page.click('.st-back');
+    await page.click('[data-key="#gesture"]');
+    await page.click('#np-topswipe-AXIS');
+    await page.click('#np-topswipe-INVERT');
+    assert.match(await page.locator('.np-zone:visible').innerText(), /Swipe down/);
+    await page.click('[data-key="#movement"]');
+    await page.click('[data-path="MAX_STEPS"] button:last-child');
+    await page.click('.st-acts .st-primary');
+    await page.waitForSelector('.st-refresh');
+    assert.deepEqual(await page.evaluate(() => server.requests.filter(r => r.method === 'POST' && r.data.app === 'topswipe')
+        .map(r => r.data.key).sort()), ['AXIS', 'INVERT', 'MAX_STEPS', 'ZONE_X0']);
+    await page.click('.st-back');
+    await page.click('.st-back');
+    await page.click('.st-back');
     await page.click('[data-key="appserver"]');
     await checkWidth();
     assert.equal(await page.locator('.np-compact').isVisible(), width <= 760);
@@ -313,7 +344,7 @@ async function checkRemote(browser, width, height) {
     await page.waitForSelector('[data-testid="np-copy"]');
     assert.equal(await page.evaluate(() => server.copy.drive), 'b');
     await page.close();
-    console.log(width + ' x ' + height + ' remote Android Auto, navigation, service, updates and logs passed');
+    console.log(width + ' x ' + height + ' remote Android Auto, navigation, swipe volume, service, updates and logs passed');
 }
 
 (async () => {

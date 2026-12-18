@@ -425,8 +425,14 @@ test('The swipe area edges cannot cross, and a typed number must fit', async () 
     assert.match(t.row('STEP_PX').querySelector('.st-tip').className, /st-bad/);
     assert.match(t.row('STEP_PX').textContent, /Must be 5 to 1000/);
     assert.ok(t.$('.st-acts .st-primary').disabled);
-    input.value = '80';
-    input.dispatchEvent(new t.w.Event('input', {bubbles: true}));
+    await go(t, 'back');
+    assert.match(t.$('[data-key="#movement"]').textContent, /Check the highlighted value/);
+    await go(t, 'back');
+    assert.match(t.$('[data-key="#gesture"]').textContent, /Check the highlighted value/);
+    await go(t, '#gesture', '#movement');
+    const corrected = t.row('STEP_PX').querySelector('input');
+    corrected.value = '80';
+    corrected.dispatchEvent(new t.w.Event('input', {bubbles: true}));
     await tick();
     await go(t, 'apply');
     await until(() => t.server.requests.length === 2, 'ZONE_X0 saved');
@@ -444,7 +450,8 @@ test('Swipe volume shows its area on a drawing of the screen, following the edge
     assert.equal(area().style.width, '0.521%');     // 10 pixels
     assert.equal(area().style.top, '0%');
     assert.equal(area().style.height, '12.5%');     // 90 of 720
-    assert.match(zone().textContent, /left and right .* 10 x 90 pixels, from 1690,0 to 1700,90/);
+    assert.match(zone().textContent, /10 x 90 px/);
+    assert.match(zone().getAttribute('aria-label'), /left and right .* 10 x 90 pixels, from 1690,0 to 1700,90/);
     t.row('ZONE_X0').querySelector('[aria-label^="Decrease"]').click();
     await tick();
     assert.equal(area().style.width, '1.042%');     // 20 pixels, before the save

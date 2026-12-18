@@ -46,9 +46,15 @@ export function Settings({apps, showStatus, toggle, open}) {
     </div>;
 }
 
-function ZoneDrawing({zone, vertical, title, precise}) {
+export function SwipeSummary({item, values, compact}) {
+    const swipe = values.topswipe || {};
+    const zone = zoneOf('topswipe', swipe);
+    const vertical = swipe.AXIS === 'y';
+    const raise = vertical ? (swipe.INVERT ? 'down' : 'up') : (swipe.INVERT ? 'left' : 'right');
+    const precise = item.key === '#bounds';
     const b = zone.box;
-    return <div className="np-zone" data-testid="np-zone">
+    return <div className={compact ? 'np-compact' : 'np-visual'}><div className="np-zone"
+        data-testid={compact ? 'np-zone-compact' : 'np-zone'} aria-label={zone.text}>
         <div className="np-screen" aria-hidden="true">
             <svg viewBox="0 0 340 142" preserveAspectRatio="none" className="np-guides">
                 <path d="M58 6v128M282 6v128M6 38h328M6 104h328" stroke="#374751" stroke-width="2"/>
@@ -57,13 +63,18 @@ function ZoneDrawing({zone, vertical, title, precise}) {
                 style={{left: b.left, top: b.top, width: b.width, height: b.height}} />
             <svg viewBox="0 0 340 142" className="np-guides">
                 <path d="M121 71h98m-82-15-16 15 16 15m66-30 16 15-16 15" fill="none"
-                    stroke="#9fd0ff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"
+                    className="np-accent" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"
                     transform={vertical ? 'rotate(90 170 71)' : undefined}/>
             </svg>
         </div>
-        <div className="np-caption">{title}</div>
-        <div className="np-zone-text">{precise ? zone.text : vertical ? 'Vertical swipe' : 'Horizontal swipe'}</div>
-    </div>;
+        <div className="np-caption">{areaName(item.apps[0].settings, swipe)}</div>
+        <div className="np-zone-text">{precise ?
+            (zone.x1 - zone.x0) + ' x ' + (zone.y1 - zone.y0) + ' px' :
+            vertical ? 'Vertical swipe' : 'Horizontal swipe'}</div>
+        <div className="np-zone-text">{precise ?
+            'From ' + zone.x0 + ', ' + zone.y0 + ' to ' + zone.x1 + ', ' + zone.y1 :
+            'Swipe ' + raise + ' to turn up the volume'}</div>
+    </div></div>;
 }
 
 function Display({full}) {
@@ -143,14 +154,7 @@ export function Preview({item, values, update, remote}) {
             <div className="np-zone-text">Most logs are cleared when the NAC restarts.</div>
         </div></div>;
     }
-    const swipe = values.topswipe || {};
-    const zone = item.icon === 'topswipe' && zoneOf('topswipe', swipe);
-    if (zone) {
-        return <div className="np-visual"><div>
-            <ZoneDrawing zone={zone} vertical={swipe.AXIS === 'y'} title={areaName(item.apps[0].settings, swipe)}
-                precise={item.key === '#bounds'} />
-        </div></div>;
-    }
+    if (item.icon === 'topswipe') { return <SwipeSummary item={item} values={values}/>; }
     if (update) {
         return <div className="np-visual"><div><Icon name="usbupdate"/>
             <div className="np-caption">{item.key === '#result' ? 'USB update log' : update.title}</div>

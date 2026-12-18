@@ -78,12 +78,16 @@ export function SwipeDetails({item, values, saved, states, edit, latest, enter, 
         });
         back();
     }
-    function hint(link) {
-        if (link.rows.some(row => {
+    function hasError(link) {
+        return link.rows.some(row => {
             const state = states['topswipe/' + row.setting.key];
             return state && state.bad;
-        })) { return 'Check the highlighted value'; }
+        }) || link.links.some(hasError);
+    }
+    function hint(link) {
+        if (hasError(link)) { return 'Check the highlighted value'; }
         if (link.key === '#zone') { return area; }
+        if (link.key === '#bounds') { return 'Set the four edges in pixels'; }
         if (link.key === '#gesture') { return 'Sensitivity and direction'; }
         if (link.key === '#movement') { return 'Step size, dead zone and limits'; }
         return '';
@@ -103,13 +107,13 @@ export function SwipeDetails({item, values, saved, states, edit, latest, enter, 
         }
         return renderRow(row);
     }
-    const compact = item.key === '#zone' || item.key === '#gesture';
+    const compact = item.key === '#zone' || item.key === '#gesture' || item.key === '#bounds';
     return <div className={'np-detail' + (compact ? ' np-four' : '')}>
         {presets.map(preset => <button key={preset.title} type="button" className="np-preset"
             aria-pressed={preset.title === area} onClick={() => choose(preset)}>
             {preset.title}{preset.title === area && <span aria-hidden="true">✓</span>}
         </button>)}
-        {amount && <Row label="Sensitivity" changed={values.STEP_PX !== saved.STEP_PX}>
+        {amount && <Row label="Sensitivity" stack tip={values.STEP_PX + ' px per step'} changed={values.STEP_PX !== saved.STEP_PX}>
             <span className="st-step">
                 <button type="button" aria-label="Decrease sensitivity" disabled={amount.minus === null}
                     onClick={() => adjust('minus')}>−</button>
@@ -135,7 +139,7 @@ function UsbDrive({bridge}) {
 
 export function UsbDetails({bridge, item, update, enter}) {
     if (item.key === '#result') {
-        return <div className="np-detail np-four">
+        return <div className="np-detail np-usb np-four">
             {update.lines.length ? <div>
                 <Row label="Packages">{update.invalid ? 'Invalid archive' : update.installed + ' installed'}</Row>
                 <Row label="Installation">{update.invalid ? 'Rejected' : update.title}</Row>
@@ -145,7 +149,7 @@ export function UsbDetails({bridge, item, update, enter}) {
             {update.lines.length > 0 && <pre className="np-log">{update.lines.join('\n')}</pre>}
         </div>;
     }
-    return <div className="np-detail">
+    return <div className="np-detail np-usb">
         <UsbDrive bridge={bridge}/>
         <Row label={update.attempted ? 'Attempted release' : 'Release'}>{update.release}</Row>
         <Link item={item.links[0]} hint="Last installation" enter={enter}/>
