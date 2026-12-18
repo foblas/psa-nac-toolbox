@@ -4,8 +4,8 @@ import {readSettings, appSummary, versionText, stepOf, limits, parseInt10, range
     changes, put, putIn} from './model';
 import Logs from './Logs';
 import {catalog, summary} from './catalog';
-import {Settings, Home, Icon, Preview} from './Toolbox';
-import {SwipeDetails, UsbDetails} from './ToolboxDetails';
+import {Settings, Home, Icon, Preview, ServiceSummary} from './Toolbox';
+import {SwipeDetails, UsbDetails, ServiceDetails} from './ToolboxDetails';
 import {updateInfo} from './toolboxModel';
 import PhoneUpdate from './PhoneUpdate';
 
@@ -221,9 +221,11 @@ export default function App({bridge, onClose, phone, http}) {
     const title = leave ? 'Unsaved changes' : open ? open.setting.label : current ? current.title : 'NAC Toolbox';
     const update = (key === 'usbupdate' || key === '#result') && updateInfo(loaded.log);
     const logs = key === '#log';
+    const service = key === 'appserver' && rows.length && !current.apps[0].problem;
     const side = current && (logs || (current.apps && current.apps.length)) && !leave && !open && !busy ?
         <Preview item={current} values={values} update={update} remote={!!phone} /> : null;
     const context = logs ? (drives ? 'Choose a drive' : 'Export and history') :
+        service ? (rows.some(row => row.setting.key === 'PHONE') ? 'Remote access' : 'Service details') :
         update ? 'Updater ' + versionText(current.apps[0].version) :
         current && current.apps && current.apps.length ?
         (current.platform ? summary(current, values) : current.title === current.apps[0].title ?
@@ -256,12 +258,18 @@ export default function App({bridge, onClose, phone, http}) {
     } else if (key === '#log') {
         body = <Logs bridge={bridge} log={loaded.log} logsUrl={phone && phone + 'logs.zip'} logging={(values.aanav || {}).LOG}
             choices={drives} setChoices={setDrives} />;
+    } else if (service) {
+        body = <div>
+            {phone && <ServiceSummary app={current.apps[0]} compact/>}
+            <ServiceDetails rows={rows} values={values.appserver} saved={saved.appserver} states={states}
+                edit={edit} latest={latest} renderRow={renderRow} remote={!!phone}/>
+        </div>;
     } else if (update) {
         body = <div>
             {phone && http && key === 'usbupdate' ? <PhoneUpdate base={phone} http={http} apps={apps} onDone={load}
                 state={upload} setState={setUpload} /> :
                 null}
-            {phone && <div className="np-usb-summary">
+            {phone && <div className="np-compact">
                 <Icon name="usbupdate"/><strong>{update.title}</strong>
                 <div>Last USB update · {update.date}</div>
             </div>}
@@ -293,7 +301,7 @@ export default function App({bridge, onClose, phone, http}) {
         <Button primary disabled={!!invalid.length} onClick={apply}>Apply</Button> :
         <span><RefreshButton onClick={load} /><Button onClick={() => current ? go([]) : enter('#settings')}>
             <Icon name={current ? 'home' : 'settings'} />{current ? 'Home' : 'Settings'}</Button></span>;
-    return <Frame wide={!!side} mods={logs || update ? 'np np-files' : 'np'} label="NAC apps and settings" title={title} status={status}
+    return <Frame wide={!!side} mods={logs || update || service ? 'np np-responsive' : 'np'} label="NAC apps and settings" title={title} status={status}
         kind={error || invalid.length ? 'error' : ''} statusId="np-status" onBack={back} backDisabled={!!progress}
         nav={side} resetKey={key + '|' + picker + '|' + !!leave + '|' + !!drives} actions={actions}>{body}</Frame>;
 }

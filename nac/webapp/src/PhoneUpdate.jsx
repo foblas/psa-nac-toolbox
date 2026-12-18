@@ -93,7 +93,7 @@ export default function PhoneUpdate({base, http, apps, onDone, state, setState})
             <div className="np-btns np-confirm"><Button onClick={() => setAsk(null)}>Cancel</Button>
                 <Button primary onClick={() => upload(ask.file)}>Install</Button></div></div> :
             <div className="np-transfer">
-                <div><h2>Install from this device</h2>
+                <div><h2>Install an update from this device</h2>
                     Choose a NAC release, app update or speed limit map.
                     <strong className="np-install-warning">Installation starts immediately and briefly stops affected apps.</strong>
                 </div>

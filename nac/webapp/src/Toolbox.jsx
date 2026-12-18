@@ -79,7 +79,19 @@ function Display({full}) {
     </svg>;
 }
 
+export function ServiceSummary({app, compact}) {
+    const readOnly = app.settings && app.settings.length > 0 && app.settings.every(s => s.type === 'status');
+    return <div className={compact ? 'np-compact' : 'np-visual'}><div>
+        <Icon name="appserver"/>
+        <div className={'np-caption' + (app.running ? ' np-running' : '')}>
+            {app.running === null ? 'App service' : app.running ? 'Running' : 'Not running'}
+        </div>
+        <div className="np-head">{versionText(app.version)}{readOnly && ' · read-only'}</div>
+    </div></div>;
+}
+
 export function Preview({item, values, update, remote}) {
+    if (item.key === 'appserver') { return <ServiceSummary app={item.apps[0]}/>; }
     if (item.key === '#log') {
         return <div className="np-visual"><div><Icon name="logs"/>
             <div className="np-caption">Save before restart</div>

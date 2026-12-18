@@ -24,14 +24,24 @@ function description(app) {
     return {app, title: text.match(/^title=(.+)$/m)[1], settings, version: 'manager', apply: 'restart'};
 }
 
+function service(phone) {
+    const app = description('appserver');
+    app.apply = 'reload';
+    app.running = true;
+    app.settings.find(s => s.key === 'PHONE').value = phone;
+    app.settings.push(
+        {key: 'WEBSOCKET', type: 'status', value: '8765', label: 'ELM327 WebSocket port'},
+        {key: 'ADAPTER', type: 'status', value: '02:34:56:78:9A:BC', label: 'ELM327 Bluetooth adapter'},
+        {key: 'PIN', type: 'status', value: 'Custom PIN', label: 'ELM327 Bluetooth PIN'});
+    return app;
+}
+
 async function check(browser, width, height) {
     const page = await browser.newPage({viewport: {width, height}});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     const apps = ['aawifi', 'aafs', 'aanav', 'topswipe'].map(description);
-    apps.push({app: 'usbupdate'}, {app: 'appserver', settings: [
-        {key: 'PIN', type: 'status', value: 'Custom PIN', label: 'ELM327 Bluetooth PIN'}
-    ]});
+    apps.push({app: 'usbupdate'}, service(false));
     await page.setContent('<!DOCTYPE html><body></body>');
     await page.addScriptTag({content: 'window.fake = ' + fakeServer.toString()});
     await page.evaluate(apps => {
@@ -180,7 +190,7 @@ async function check(browser, width, height) {
     await page.close();
 }
 
-async function checkRemoteFiles(browser, width, height) {
+async function checkRemote(browser, width, height) {
     const page = await browser.newPage({viewport: {width, height}});
     page.setDefaultTimeout(3000);
     await page.route('http://toolbox.test/**', route => route.request().url().endsWith('/logs.zip') ?
@@ -195,20 +205,31 @@ async function checkRemoteFiles(browser, width, height) {
         window.server = window.fake(window, {api: 1, apps, log: ['NAC USB update, 2026-12-16 00:14:05',
             'NAC release 21', 'topswipe: installed 3 (was 2)', 'selftest: ok']});
         window.server.drives = [{id: 'a', name: 'Drive A'}, {id: 'b', name: 'Drive B'}];
-    }, ['aawifi', 'aafs', 'aanav', 'topswipe'].map(description).concat({app: 'usbupdate', version: '4'}, {app: 'appserver'}));
+    }, ['aawifi', 'aafs', 'aanav', 'topswipe'].map(description).concat({app: 'usbupdate', version: '4'}, service(true)));
     await page.addScriptTag({path: path.join(__dirname, '../dist/nac-page.js')});
     async function checkWidth() {
         assert.deepEqual(await page.evaluate(() => Array.from(document.querySelectorAll(
             '.st-bar,.st-title,.st-sub,.np-log,.st-main .sc-body,.np-transfer,.st-ctl,.np-confirm,button')).filter(el =>
             el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.className)), []);
     }
+    await page.click('[data-key="appserver"]');
+    await checkWidth();
+    assert.equal(await page.locator('.np-compact').isVisible(), width <= 760);
+    assert.equal(await page.locator('.np-elm .st-row').count(), 3);
+    if (process.env.NAC_SHOTS) {
+        await page.screenshot({path: path.join(process.env.NAC_SHOTS, width + '-service.png')});
+    }
+    await page.click('#np-appserver-PHONE');
+    await page.getByText(/disconnect this device/).waitFor();
+    await page.click('#np-appserver-PHONE');
+    await page.click('.st-back');
     await page.click('[data-key="usbupdate"]');
     await page.getByText('2 detected').waitFor();
     const choose = page.getByRole('button', {name: 'Choose file'});
     const bounds = await choose.boundingBox();
     assert.ok(bounds.height >= 44 && bounds.y + bounds.height <= height);
     if (width < 600) { assert.ok(bounds.width >= width - 50); }
-    assert.equal(await page.locator('.np-usb-summary').isVisible(), width <= 760);
+    assert.equal(await page.locator('.np-compact').isVisible(), width <= 760);
     await checkWidth();
     if (process.env.NAC_SHOTS) {
         await page.screenshot({path: path.join(process.env.NAC_SHOTS, width + '-updates.png')});
@@ -243,14 +264,14 @@ async function checkRemoteFiles(browser, width, height) {
     await page.waitForSelector('[data-testid="np-copy"]');
     assert.equal(await page.evaluate(() => server.copy.drive), 'b');
     await page.close();
-    console.log(width + ' x ' + height + ' remote updates and logs passed');
+    console.log(width + ' x ' + height + ' remote service, updates and logs passed');
 }
 
 (async () => {
     const browser = await chromium.launch({channel: 'chrome', headless: true, args: ['--disable-gpu']});
     try {
         for (const [w, h] of [[320, 568], [390, 844], [844, 390], [1366, 768]]) {
-            await checkRemoteFiles(browser, w, h);
+            await checkRemote(browser, w, h);
         }
         for (const [w, h] of [[800, 363], [1280, 582], [1280, 620], [1280, 720]]) { await check(browser, w, h); }
     } finally { await browser.close(); }

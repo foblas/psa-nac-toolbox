@@ -164,6 +164,7 @@ test('On a phone the USB updates view sends an update and shows how the install 
     const t = open(DATA(), {phone: 'http://192.168.100.29:18303/', http});
     await go(t, 'usbupdate');
     await until(() => t.$('[data-testid="np-upload"]'), 'the upload on a phone');
+    assert.equal(t.$('[data-testid="np-upload"] h2').textContent, 'Install an update from this device');
     const status = () => t.$('[data-testid="np-upload-status"]').textContent;
 
     await choose(t, 'nac-release-21 (1).tar.gz');
@@ -294,6 +295,29 @@ test('Without a drive it says what to plug in', async () => {
     assert.equal(t.posts().length, 0);
     t.stop();
     t.w.close();
+});
+
+test('App service keeps remote access pending until Apply and never writes ELM327 status', async () => {
+    const data = DATA();
+    data.apps[0].settings = [
+        {key: 'PHONE', type: 'bool', label: 'Remote access', value: true, default: false},
+        {key: 'ADAPTER', type: 'status', label: 'ELM327 Bluetooth adapter', value: 'Automatic'}
+    ];
+    const t = open(data, {phone: 'http://toolbox.test/'});
+    try {
+        await go(t, 'appserver');
+        const posts = () => t.server.requests.filter(r => r.method === 'POST').map(r => r.data);
+        assert.equal(t.row('ADAPTER').querySelector('button,input'), null);
+        t.row('PHONE').click();
+        await until(() => t.$('.np-access [role="alert"]'), 'remote lockout warning');
+        assert.deepEqual(posts(), []);
+        await go(t, 'apply');
+        await until(() => !t.$('.st-acts .st-primary'), 'access saved');
+        assert.deepEqual(posts(), [{app: 'appserver', key: 'PHONE', value: false}]);
+    } finally {
+        t.stop();
+        t.w.close();
+    }
 });
 
 test('Shows App service status without controls', async () => {

@@ -7,8 +7,8 @@ settings. This works when the NAC is connected to the bridge's Wi-Fi.
 ## Setting it up once
 
 1. **Switch it on.** On the NAC's screen, open the NAC page, select
-   **App service** and switch on **Open this page from a phone on the bridge's
-   Wi-Fi**. It's off by default.
+   **App service**, switch on **Phone and PC access** and tap **Apply**.
+   It's off by default.
 2. **Connect the phone** to the bridge's Wi-Fi.
 3. **Open `http://<bridge>/nac`** in the phone's browser. On the bridge's own
    network that is `http://192.168.100.1/nac`. **Bookmark this address**, not
@@ -29,7 +29,7 @@ Wi-Fi. Most logs are lost when the NAC restarts, so download them before that.
 
 ## Installing an update from the phone
 
-On the phone, **USB updates** has **Install an update from this phone**. Tap
+On the phone, **USB updates** has **Install an update from this device**. Tap
 **Choose file** and pick the file as you would put it on a USB stick:
 
 - a NAC release, `nac-release-<version>.tar.gz`

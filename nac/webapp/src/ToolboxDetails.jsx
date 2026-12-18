@@ -14,8 +14,33 @@ function Toggle({row, label, on, flip, changed, state}) {
     return <Row path={row.setting.key} label={label} onTap={flip} changed={changed}
         tip={state && state.text} bad={!!(state && state.bad)}>
         <span className="np-toggle">{on ? 'On' : 'Off'}</span>
-        <Switch id={'np-topswipe-' + row.setting.key} label={label} on={on} onToggle={flip}/>
+        <Switch id={'np-' + row.app.app + '-' + row.setting.key} label={label} on={on} onToggle={flip}/>
     </Row>;
+}
+
+export function ServiceDetails({rows, values, saved, states, edit, latest, renderRow, remote}) {
+    const access = rows.filter(row => row.setting.key === 'PHONE' && row.setting.type === 'bool')[0];
+    const elm = rows.filter(row => row.setting.type === 'status' &&
+        ['WEBSOCKET', 'ADAPTER', 'PIN'].indexOf(row.setting.key) >= 0);
+    const other = rows.filter(row => row !== access && elm.indexOf(row) < 0);
+    const changed = values.PHONE !== saved.PHONE;
+    return <div className="np-service">
+        {access && <div className="np-access">
+            <Toggle row={access} label="Phone and PC access" on={values.PHONE} changed={changed}
+                state={states['appserver/PHONE']} flip={() => edit(access, !latest.current.appserver.PHONE)}/>
+            {remote && changed && !values.PHONE ?
+                <div role="alert" className="st-bad">Applying this change will disconnect this device.
+                    Turn access back on from the NAC.</div> :
+                <div>When enabled, anyone on the Bridge Wi-Fi can change settings.
+                    {!remote && <div>Add /nac to the Bridge’s web address.</div>}</div>}
+        </div>}
+        {elm.length > 0 && <div className="np-elm">
+            <h2>ELM327 <span>Edit in NAC Manager</span></h2>
+            {elm.map(({setting}) => <Row key={setting.key} path={setting.key} mods="np-status-row"
+                label={setting.label.replace(/^ELM327 /, '')}>{setting.value}</Row>)}
+        </div>}
+        {other.map(renderRow)}
+    </div>;
 }
 
 export function SwipeDetails({item, values, saved, states, edit, latest, enter, back, renderRow}) {
