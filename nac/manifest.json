@@ -1,31 +1,31 @@
 {
   "source_sha256": "0ad91c18344c26a565a115a598ebd07fbf3277e37df47f074ac0be8a194b8024",
-  "version": "088c3e5",
+  "version": "03e559d",
   "compiler": "arm-linux-gnueabihf-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
-  "built": "2026-12-19T00:40:15Z",
+  "built": "2026-12-19T00:55:58Z",
   "programs": {
     "nac-appserver": {
-      "sha256": "42a76dd14cb55893bcf2969dcc310109b5ce5ecf9cc1d401a9be5a1bec2455b6",
+      "sha256": "099a6b6247f06f9b804ea141974b2ba936667f5977662d5199b4a55a72cdabd8",
       "size": 728748,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-appserver"
     },
     "nac-urlpsa": {
-      "sha256": "cc0dc288284069bf9c1a86c8d6fcfd2686b0f6a048741f43e71bf4e3eae12778",
+      "sha256": "a90b9ab99cb05fb412488b6fffce9d2e1413032fed390b9e959b04bb7d718be4",
       "size": 66372,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-urlpsa"
     },
     "nac-topswipe": {
-      "sha256": "e971ce7e8983d9932d0c07490d9c45964503d82c1b6a4272e828ee8dca7100ca",
+      "sha256": "bf684ef8499f2407c57240b1cfe39cbdfdda545766e4a4f4b622713146896ac4",
       "size": 398476,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-topswipe"
     },
     "libnac-aanav.so": {
-      "sha256": "c973b6379dffa463584f2f30543defa38c508f1949e202d9f6b791ce5ff65226",
+      "sha256": "567fcb5dd41baa68c928529ed4e8822a554c4a887bd0c94824854b3826c83598",
       "size": 66500,
       "installed_as": "/Data/mnt-wt/custom/bin/libnac-aanav.so"
     },
     "nac-aanavmon": {
-      "sha256": "dc6c4eee8244b44d29bb3e42a2be06bc0240d2f8622aed05a8e300819fde92cd",
+      "sha256": "1b496bc4326528d2149bba8bf48e949b858399769e7aaf2ab9195f38ada89be5",
       "size": 398476,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-aanavmon"
     },
@@ -45,12 +45,12 @@
       "installed_as": "/Data/mnt-wt/custom/bin/libnac-aafs.so"
     },
     "nac-liveview": {
-      "sha256": "f0fe5d7f235072116effeabefe6ee5b82fe5544b734c1ed525467206c8190179",
+      "sha256": "4a916d352b1a9e32aa468018ddf05db355e39bfe363f4fafac42e4243409e16b",
       "size": 464112,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-liveview"
     },
     "nac-vucspy": {
-      "sha256": "4aa09bf5a3fbc515437470fb3fddba3cc8b137f4cef517c296dd62d8f303e737",
+      "sha256": "14f2682af1c7aedb808fbc4483ec34d6ea029a0f61b78701d1c97096b62fc65f",
       "size": 398452,
       "installed_as": "/Data/mnt-wt/custom/bin/nac-vucspy"
     },
