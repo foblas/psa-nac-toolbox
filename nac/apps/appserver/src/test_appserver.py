@@ -1497,7 +1497,11 @@ def test_phone_page():
             f.write(log)
         with open(os.path.join(root, "tmp", "nac-custom", "60-appserver.log"), "w") as f:
             f.write("started\n")
-        p, port = start(www, "-s", "", "-A", "", "-M", "-C", custom, "-L", root, "-W", str(phone))
+        os.environ["NAC_PHONE_IFACE"] = "lo"   # the QR code's address: the loopback's here
+        try:
+            p, port = start(www, "-s", "", "-A", "", "-M", "-C", custom, "-L", root, "-W", str(phone))
+        finally:
+            del os.environ["NAC_PHONE_IFACE"]
         try:
             status, headers, body = http_get(phone, "/")
             check(status.startswith("HTTP/1.1 403") and b"off" in body, f"PHONE missing: off: {status} {body[:80]}")
@@ -1553,6 +1557,11 @@ def test_phone_page():
                   not [n for n in os.listdir(os.path.join(root, "tmp")) if n.startswith("nac-logzip")],
                   f"no work folder is left: {os.listdir(os.path.join(root, 'tmp'))}")
 
+            # the address the NAC page shows as a QR code
+            got = api(port, "phone.json")
+            check(got == {"ok": True, "data": {"on": True, "address": "127.0.0.1", "url": f"http://127.0.0.1:{phone}/"}},
+                  f"phone.json: {got}")
+
             # an update from the phone, into the USB updater's inbox
             inbox = os.path.join(custom, ".update-inbox")
             package = bytes(range(256)) * 800
@@ -1605,6 +1614,8 @@ def test_phone_page():
             check(status.startswith("HTTP/1.1 403"), f"PHONE=0 counts at once: {status}")
             status, _ = http_post(phone, "/update/nac-release-24.tar.gz", b"x", origin)
             check(status.startswith("HTTP/1.1 403"), f"PHONE=0: no uploads: {status}")
+            got = api(port, "phone.json")
+            check(got["data"]["on"] is False and got["data"]["address"] == "127.0.0.1", f"phone.json, PHONE=0: {got}")
             status, _, _ = http_get(phone, "/logs.zip")
             check(status.startswith("HTTP/1.1 403"), f"PHONE=0: no download either: {status}")
         finally:

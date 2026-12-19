@@ -320,6 +320,63 @@ test('App service keeps remote access pending until Apply and never writes ELM32
     }
 });
 
+test('On the NAC the App service view shows a QR code of the phone address, following the setting', async () => {
+    const {qrCode} = require('./qr-node.cjs');
+    const data = DATA();
+    data.apps[0].settings = [{key: 'PHONE', type: 'bool', label: 'Phone and PC access', value: false, default: false}];
+    const t = open(data);
+    t.server.phone = {on: false, address: '192.168.100.29', url: 'http://192.168.100.29:18303/'};
+    const note = () => t.$('[data-testid="np-qr"]');
+    try {
+        await go(t, 'appserver');
+        await until(note, 'the QR note');
+        assert.match(note().textContent, /Switch on Phone and PC access above/);
+        assert.equal(t.$('svg.np-qr'), null);
+        t.server.phone.on = true;
+        t.row('PHONE').querySelector('[role="switch"]').click();
+        await go(t, 'apply');
+        await until(() => t.$('svg.np-qr'), 'the QR code once it is on');
+        assert.equal(t.$('[data-testid="np-qr-url"]').textContent, 'http://192.168.100.29:18303/');
+        // the drawing is the code for that address: one 1x1 square per dark module, inside the quiet zone
+        const code = qrCode('http://192.168.100.29:18303/');
+        const squares = t.$('svg.np-qr path').getAttribute('d').match(/M\d+ \d+/g);
+        let dark = 0;
+        for (let y = 0; y < code.size; y++) { for (let x = 0; x < code.size; x++) { if (code.dark(x, y)) { dark++; } } }
+        assert.equal(squares.length, dark);
+        assert.equal(squares[0], 'M4 4');
+        assert.equal(t.$('svg.np-qr').getAttribute('viewBox'), '0 0 ' + (code.size + 8) + ' ' + (code.size + 8));
+    } finally {
+        t.stop();
+        t.w.close();
+    }
+});
+
+test('No QR code without Wi-Fi, on a phone or from an older App service', async () => {
+    const withAccess = () => {
+        const data = DATA();
+        data.apps[0].settings = [{key: 'PHONE', type: 'bool', label: 'Phone and PC access', value: true, default: false}];
+        return data;
+    };
+    const t = open(withAccess());
+    t.server.phone = {on: true, address: null, url: null};
+    try {
+        await go(t, 'appserver');
+        await until(() => t.$('[data-testid="np-qr"]'), 'the QR note');
+        assert.match(t.$('[data-testid="np-qr"]').textContent, /isn't connected to a Wi-Fi network/);
+        assert.equal(t.$('svg.np-qr'), null);
+    } finally { t.stop(); t.w.close(); }
+    for (const extra of [{phone: 'http://192.168.100.29:18303/'}, {}]) {
+        const p = open(withAccess(), extra);
+        if (extra.phone) { p.server.phone = {on: true, address: '192.168.100.29', url: 'http://192.168.100.29:18303/'}; }
+        try {
+            await go(p, 'appserver');
+            await until(() => p.$('.np-access'), 'the App service view');
+            await tick(100);
+            assert.equal(p.$('[data-testid="np-qr"]'), null);
+        } finally { p.stop(); p.w.close(); }
+    }
+});
+
 test('Shows App service status without controls', async () => {
     const data = DATA();
     data.apps[0].settings = [

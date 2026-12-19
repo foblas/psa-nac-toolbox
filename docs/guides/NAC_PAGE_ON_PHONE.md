@@ -15,6 +15,12 @@ settings. This works when the NAC is connected to the bridge's Wi-Fi.
    the one the browser shows afterwards: the bridge forwards you to the NAC's
    current address, which can change.
 
+**Or scan the QR code.** When the phone is on the same Wi-Fi as the NAC, the
+NAC page's **App service** view shows a QR code under **Phone and PC access**
+(once it is switched on and applied). Scan it with the phone's camera to open
+the page at the NAC's current address, `http://<NAC>:18303/`. That address can
+change, so bookmark `http://<bridge>/nac` instead.
+
 If Android asks whether to stay connected to a network without internet,
 answer **Stay connected**. Otherwise the phone may try the page over mobile
 data and not find it.

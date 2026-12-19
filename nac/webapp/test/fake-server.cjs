@@ -30,6 +30,9 @@ function fakeServer(w, data) {
                 reply = {ok: true, data: {app: d.app, key: d.key, value: d.value,
                     applied: app.apply === 'restart' ? 'restarting' : 'reloaded'}};
             }
+        } else if (request.path === 'phone.json' && server.phone) {
+            // GET phone.json: what the App service view shows as a QR code (an older service relays it)
+            reply = {ok: true, data: server.phone};
         } else if (request.path === 'logs.json') {
             if (request.method === 'POST') {
                 server.copy = {state: 'copying', drive: request.data.drive, files: 0, bytes: 0, folder: '', error: ''};

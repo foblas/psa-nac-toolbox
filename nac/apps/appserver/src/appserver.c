@@ -110,6 +110,7 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -121,6 +122,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
@@ -629,6 +631,39 @@ static void serve_page(struct conn *c, const char *query)
     free(page);
 }
 
+/* GET phone.json: what the NAC page shows as a QR code for phones on the NAC's
+ * Wi-Fi network: {"on": PHONE=1, "address": "a.b.c.d", "url": "http://a.b.c.d:<-W>/"},
+ * address and url null while that interface has no IPv4 address (or there is no
+ * -W listener). The interface is unifi0, as in start.d/60-appserver.sh; tests
+ * name another in NAC_PHONE_IFACE. */
+#define PHONE_IFACE "unifi0"
+static int phone_allowed(void);
+
+static int phone_address(char *out, size_t size)
+{
+    const char *name = getenv("NAC_PHONE_IFACE");
+    struct ifreq ifr;
+    memset(&ifr, 0, sizeof ifr);
+    snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "%s", name && *name ? name : PHONE_IFACE);
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return 0;
+    int ok = ioctl(fd, SIOCGIFADDR, &ifr) == 0 && ifr.ifr_addr.sa_family == AF_INET;
+    close(fd);
+    return ok && inet_ntop(AF_INET, &((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr, out, size) != NULL;
+}
+
+static char *phone_reply(void)
+{
+    char address[INET_ADDRSTRLEN] = "", *reply = NULL;
+    const char *on = phone_allowed() ? "true" : "false";
+    int n = phone_port && phone_address(address, sizeof address) ?
+        asprintf(&reply, "{\"ok\":true,\"data\":{\"on\":%s,\"address\":\"%s\",\"url\":\"http://%s:%d/\"}}", on,
+                 address, address, phone_port) :
+        asprintf(&reply, "{\"ok\":true,\"data\":{\"on\":%s,\"address\":null,\"url\":null}}", on);
+    return n < 0 ? NULL : reply;
+}
+
 /* GET nacpage.json: whether there is a NAC page, for the web app's NAC button */
 static char *page_reply(void)
 {
@@ -863,6 +898,14 @@ static void api_call(struct conn *c, const char *path)
         char *nav = nav_reply(mono_ms());
         ws_text(c->fd, nav ? nav : "{\"ok\":false,\"error\":\"no memory\"}");
         free(nav);
+        free(request);
+        ws_close(c, 1000, NULL);
+        return;
+    }
+    if (strstr(request, "\"phone.json\"") && strstr(request, "\"GET\"")) {
+        char *phone = phone_reply();
+        ws_text(c->fd, phone ? phone : "{\"ok\":false,\"error\":\"no memory\"}");
+        free(phone);
         free(request);
         ws_close(c, 1000, NULL);
         return;

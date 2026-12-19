@@ -1,4 +1,5 @@
 import {catalog, summary} from '../src/catalog.js';
+import {qrCode, qrBytes} from '../src/qr.js';
 import {updateInfo, areaName, areaPresets, sensitivity} from '../src/toolboxModel.js';
 // Unit tests for the page's logic (src/model.js).
 import assert from 'node:assert/strict';
@@ -150,4 +151,63 @@ test('Update files from the phone: the names the USB updater takes, and going ba
     assert.equal(olderText(updateFile('nac-update-topswipe-3.tar.gz'), apps), '');
     assert.equal(olderText(updateFile('nac-update-aanav-1.tar.gz'), apps), '');
     assert.equal(olderText(updateFile('nac-speedmap-hu-20200101.dat'), apps), '');
+});
+
+// The phone address on the NAC's screen; this code was read back with OpenCV's QR decoder
+// (2026-12-19), as were codes of versions 1-6 and all eight masks.
+const QR_GOLDEN = [
+    '#######...##.#..#..##.#######',
+    '#.....#.#.###.####.#..#.....#',
+    '#.###.#..##.###.#..##.#.###.#',
+    '#.###.#..#######....#.#.###.#',
+    '#.###.#.#.##..#..#.##.#.###.#',
+    '#.....#.....##...#.##.#.....#',
+    '#######.#.#.#.#.#.#.#.#######',
+    '.........##..##.##.#.........',
+    '#.#.#.#...###.##.###....#..#.',
+    '.##.##.#.#.#..##.##...##.#..#',
+    '.#...##.##.#.#...##.#####.###',
+    '.#####.#..#....#.##..###.#.#.',
+    '##....#######...###...##.#.##',
+    '..#..#..####.#.####...##.##.#',
+    '...##.###.#...###.#.#......##',
+    '####....#..#.##.##..##..##.#.',
+    '...#.########.##.####.#....##',
+    '.#.#.#....###.##.##..###..#.#',
+    '#.##.##.#...##...##.##...#.##',
+    '.#..##.#.####..#.###.###.#.#.',
+    '#.##.####.##....###.#####....',
+    '........#.#.##.##...#...#.###',
+    '#######....##.####.##.#.##.##',
+    '#.....#..###.##.#####...##.#.',
+    '#.###.#.##..#.##..#.######.#.',
+    '#.###.#..##.#.##...#.#..##...',
+    '#.###.#.###.#.#..#..##..###.#',
+    '#.....#..##....#....##...#.#.',
+    '#######.##..#...#...###..#.##'
+];
+
+test('QR codes: byte mode, level M, the smallest version, the same modules as the decoded reference', () => {
+    const code = qrCode('http://192.168.100.29:18303/');
+    const rows = [];
+    for (let y = 0; y < code.size; y++) {
+        let row = '';
+        for (let x = 0; x < code.size; x++) { row += code.dark(x, y) ? '#' : '.'; }
+        rows.push(row);
+    }
+    assert.deepEqual(rows, QR_GOLDEN);
+    assert.equal(code.version, 3);
+    assert.deepEqual([1, 14, 15, 26, 27, 42, 43, 62, 63, 84, 85, 106].map(n => qrCode('x'.repeat(n)).version),
+        [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]);
+    assert.equal(qrCode('x'.repeat(107)), null);
+    assert.deepEqual(qrBytes('a' + String.fromCharCode(0x151)), [0x61, 0xC5, 0x91]);
+    // the format bits next to the top-left finder: level M and the mask, BCH-coded and masked
+    for (let mask = 0; mask < 8; mask++) {
+        const forced = qrCode('http://10.0.0.2:18303/', mask);
+        let bits = 0;
+        const read = [[8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8], [7, 8], [5, 8], [4, 8], [3, 8],
+            [2, 8], [1, 8], [0, 8]];
+        read.forEach(([x, y], i) => { if (forced.dark(x, y)) { bits |= 1 << i; } });
+        assert.equal((bits ^ 0x5412) >>> 10, mask, 'mask ' + mask);
+    }
 });

@@ -265,6 +265,8 @@ const page =
     '.np .np-pick-title{font-size:18px;margin:0 0 10px;}' +
     '.np .np-log{font-size:15px;}' +
     '.np .np-copy{margin-top:12px;}' +
+    '.np .np-qr{display:block;margin:12px 0 8px;}' +
+    '.np .np-qr-url{font-size:18px;color:white;}' +
     '.np .np-drive{display:block;width:100%;height:auto;min-height:60px;margin:10px 0 0;padding:8px 14px;' +
     'text-align:left;background:#24435f;}' +
     '.np .np-area{position:absolute;min-width:2px;min-height:2px;background:#2f7fc4;border:1px solid #4aa3f0;' +

@@ -9,6 +9,7 @@ import {Settings, Home, Icon, Preview, ServiceSummary, PlatformSummary, Navigati
 import {SwipeDetails, UsbDetails, ServiceDetails, GuidanceDetails} from './ToolboxDetails';
 import {updateInfo} from './toolboxModel';
 import PhoneUpdate from './PhoneUpdate';
+import PhoneQr from './PhoneQr';
 
 const settingDescriptions = {
     'topswipe/ZONE_X0': ['Left edge (px)'],
@@ -314,6 +315,7 @@ export default function App({bridge, onClose, phone, http}) {
             {phone && <ServiceSummary app={current.apps[0]} compact/>}
             <ServiceDetails rows={rows} values={values.appserver} saved={saved.appserver} states={states}
                 edit={edit} latest={latest} renderRow={renderRow} remote={!!phone}/>
+            {!phone && <PhoneQr bridge={bridge} on={!!saved.appserver.PHONE} />}
         </div>;
     } else if (update) {
         body = <div>
