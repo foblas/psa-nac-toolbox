@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useLayoutEffect, useState} from 'react';
 import {qrCode} from './qr';
 
 // The App service view on the NAC: a QR code of the phone page's address
@@ -9,6 +9,14 @@ export default function PhoneQr({bridge, on}) {
     useEffect(() => bridge.request('GET', 'phone.json', null, (problem, data) => {
         setPhone(!problem && data && typeof data.on === 'boolean' ? data : null);
     }), [on]);
+    // The box arrives after the view is drawn. The view's Scroller (a shared copy) measures its content
+    // only when it renders or the window resizes, so say "resize": it shows the NAC's up/down buttons
+    // when the QR code makes the view taller than the screen.
+    useLayoutEffect(() => {
+        const event = document.createEvent('Event');
+        event.initEvent('resize', false, false);
+        window.dispatchEvent(event);
+    }, [phone && phone.url, phone && phone.on]);
 
     if (!phone) { return null; }
     let body;

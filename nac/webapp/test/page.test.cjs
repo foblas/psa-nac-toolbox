@@ -351,6 +351,30 @@ test('On the NAC the App service view shows a QR code of the phone address, foll
     }
 });
 
+test('The NAC gets its up/down buttons when the QR code makes the App service view overflow', async () => {
+    const data = DATA();
+    data.apps[0].settings = [{key: 'PHONE', type: 'bool', label: 'Phone and PC access', value: true, default: false}];
+    const t = open(data);
+    t.server.phone = {on: true, address: '192.168.100.29', url: 'http://192.168.100.29:18303/'};
+    // jsdom has no layout: the content is 300 px high, 800 px with the QR code, in a 400 px view
+    const proto = t.w.HTMLElement.prototype;
+    const isBody = el => el.className === 'sc-body' && el.parentNode.parentNode.className === 'st-main';
+    Object.defineProperty(proto, 'clientHeight', {configurable: true, get() { return isBody(this) ? 400 : 0; }});
+    Object.defineProperty(proto, 'scrollHeight', {configurable: true,
+        get() { return isBody(this) ? (this.querySelector('svg.np-qr') ? 800 : 300) : 0; }});
+    try {
+        await go(t, 'appserver');
+        await until(() => t.$('svg.np-qr'), 'the QR code');
+        await until(() => t.$('.st-main .sc-rail'), 'the scroll buttons');
+        const down = t.$('.st-main .sc-down');
+        assert.equal(down.disabled, false);
+        assert.equal(t.$('.st-main .sc-up').disabled, true);
+    } finally {
+        t.stop();
+        t.w.close();
+    }
+});
+
 test('No QR code without Wi-Fi, on a phone or from an older App service', async () => {
     const withAccess = () => {
         const data = DATA();
